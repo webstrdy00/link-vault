@@ -5,6 +5,12 @@ import { classifySnapshot } from "../supabase/functions/library-api/discovery-en
 // deterministic CI. A removed/changed/blocked post must fail, not silently pass.
 const cases = [
   {
+    service: "Threads / Android 공유",
+    url: "https://www.threads.com/share/BATTTx9GMO",
+    excerpt: "You've got mail: a postcard from Mars!",
+    titlePrefix: "You've got mail: a postcard from Mars!",
+  },
+  {
     service: "Threads / NASA",
     url: "https://www.threads.com/@nasa/post/DdXJKzbkqPg",
     excerpt: "You've got mail: a postcard from Mars!",

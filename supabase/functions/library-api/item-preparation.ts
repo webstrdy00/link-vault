@@ -77,6 +77,7 @@ export const SOURCE_VALUES = [
 export type ItemSource = typeof SOURCE_VALUES[number];
 
 export interface PreparedItem {
+  resolved_threads_post_url?: string;
   normalized_url: string;
   url_hash: string;
   source: ItemSource;

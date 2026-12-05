@@ -190,6 +190,68 @@ export function fetchMetadata(url: string): Promise<MetadataResult> {
   });
 }
 
+// Only ask the public Threads share endpoint. Never follow its Location here:
+// the caller needs an identity, not another network request or the page body.
+export function threadsShareUrl(raw: string): URL | null {
+  if (
+    !/^https:\/\/(?:www\.)?threads\.(?:com|net)(?::443)?\/share\/[A-Za-z0-9_-]+\/?(?:[?#].*)?$/iu
+      .test(raw)
+  ) return null;
+  return parseMetadataUrl(raw);
+}
+
+export async function resolveThreadsSharePost(
+  url: URL,
+  adapters: MetadataAdapters = {
+    dns: productionMetadataDnsResolver,
+    transport: productionMetadataTransport,
+  },
+): Promise<string | null> {
+  if (!threadsShareUrl(url.href)) return null;
+  const signal = AbortSignal.timeout(adapters.timeoutMs ?? 2500);
+  try {
+    const addresses = await resolvePublicAddresses(
+      url.hostname,
+      adapters.dns,
+      signal,
+    );
+    if (!addresses) return null;
+    const response = await requestOnce(adapters.transport, {
+      url,
+      addresses,
+      signal,
+    });
+    try {
+      if (!REDIRECT_STATUSES.has(response.status)) return null;
+      const location = headerValue(response.headers, "location");
+      if (
+        !location || location.length > 4096 ||
+        hasInvalidMetadataUrlCharacters(location)
+      ) {
+        return null;
+      }
+      const target = parseMetadataUrl(location);
+      if (
+        !target ||
+        !/^https:\/\/(?:www\.)?threads\.(?:com|net)$/u.test(target.origin) ||
+        !/^\/@[A-Za-z0-9_][A-Za-z0-9_.]{0,29}\/post\/[A-Za-z0-9_-]{1,128}\/?$/u
+          .test(target.pathname)
+      ) {
+        return null;
+      }
+      return target.origin + target.pathname;
+    } finally {
+      response.cancel?.();
+    }
+  } catch (error) {
+    // A shortener outage must not prevent saving the original URL.
+    if (
+      error instanceof MetadataFetchFailure && error.code !== "INTERNAL_ERROR"
+    ) return null;
+    throw error;
+  }
+}
+
 export async function fetchMetadataWithAdapters(
   originalUrl: string,
   adapters: MetadataAdapters,

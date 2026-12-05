@@ -748,9 +748,12 @@ test("all remote actions are immutable and jobs are bounded hosted Linux jobs", 
   }
 });
 
-test("Node uses version 24, locked install, npm cache, and registered offline tests", () => {
+test("Node uses the project runtime pin, locked install, npm cache, and registered offline tests", () => {
   const node = actionStep("actions/setup-node");
-  assert.equal(scalar(node, "node-version"), "24");
+  assert.equal(scalar(node, "node-version-file"), ".node-version");
+  const pin = readFileSync(new URL("../.node-version", import.meta.url), "utf8").trim();
+  assert.match(pin, /^24\.\d+\.\d+$/);
+  assert.ok(Number(pin.split(".")[1]) >= 23, "Node must include the 24.23 security baseline");
   assert.equal(scalar(node, "cache"), "npm");
   assert.equal(scalar(node, "cache-dependency-path"), "package-lock.json");
   assert.ok(commands.some((command) => /^npm\s+ci$/.test(command)));

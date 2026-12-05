@@ -68,6 +68,7 @@ LinkFileBox는 원문을 복제하는 대신 링크와 기억할 단서를 모�
 
 같은 링크를 반복 저장하면 기존 항목을 보여 줍니다. Instagram·Threads·X는 인식 가능한 동일 게시물의 주소 변형도 중복으로 처리합니다.
 중복 저장으로 기존 제목·메모·분류를 덮어쓰지 않습니다.
+Threads의 `/share/…` 주소는 공개 게시물로 이동하는 것을 확인할 수 있을 때 같은 게시물로 인식합니다. 확인할 수 없으면 원래 링크를 저장하며, 이미 따로 저장된 항목은 자동으로 합치지 않습니다.
 
 메모 없이 저장해도 확보한 설명이나 공유 글을 목록 미리보기로 보여줍니다.
 보관함과 검색 결과의 제목·미리보기는 두 줄 안에 표시하며 날짜는 저장일 기준입니다.
@@ -125,7 +126,7 @@ LinkFileBox는 원문을 복제하는 대신 링크와 기억할 단서를 모�
 
 ### 개발자용 로컬 실행
 
-Android Studio·JDK 17·Android SDK 35, Node.js 24와 Docker Desktop이 필요합니다.
+Android Studio·Android SDK 35와 Docker Desktop이 필요합니다. Gradle에 사용할 `JAVA_HOME`과 Android Studio의 Gradle JDK는 보안 패치가 적용된 JDK 17(17.0.21.1 이상)로 지정하고, Node.js는 저장소의 [`.node-version`](.node-version)과 같은 버전을 사용하세요.
 Google OAuth 등록, 로컬 서버 설정, 앱 연결 설정을 마친 후 빌드합니다.
 
 다음 순서로 진행하세요.
@@ -222,7 +223,7 @@ HTTP 80·HTTPS 443의 공개 도메인만 대상이며, 인증 정보가 포함�
 일반적인 문장 의미를 이해하는 검색은 아니며, 분류 규칙 개선은 새 수집·재분류에 적용됩니다. 기존 자료를 자동으로 일괄 재분류하지 않습니다.
 
 `npm run test:metadata-live`는 Threads·Instagram·X·Facebook·Bluesky·Mastodon의 공개 게시물
-8개를 실제 수집 코드로 조회하고, 브라우저에서 확인한 글 내용과 제목의 메뉴 혼입 여부를 검사합니다.
+8개의 게시물과 Android에서 받은 Threads 공유 주소 1개를 실제 수집 코드로 조회하고, 글 내용과 제목의 메뉴 혼입 여부를 검사합니다.
 확보한 한국어 제주 여행 게시물에 기존 분류기를 적용해 `travel` 분류도 확인합니다.
 외부 게시물 변경·삭제·접근 제한 시 실패할 수 있으므로 일반 CI와 분리한 선택 실행 검사입니다.
 이 검사는 제목·미리보기 설명의 수집 검증이며, 본문 전체·각 SNS 앱의 Android 공유·운영 배포 성공을 뜻하지 않습니다.
@@ -250,7 +251,7 @@ flowchart LR
 
 | 영역             | 기술                                                                                            |
 | ---------------- | ----------------------------------------------------------------------------------------------- |
-| Android UI       | Kotlin 2.1.0, Jetpack Compose, Material 3                                                       |
+| Android UI       | Kotlin, Jetpack Compose, Material 3                                                             |
 | 기기 저장·재전송 | Room 2.7.2, WorkManager 2.9.1                                                                   |
 | 인증·통신        | Credential Manager, Google Identity, Supabase Auth, Ktor                                        |
 | 이미지 인식      | 번들된 ML Kit 한국어·라틴 OCR                                                                   |

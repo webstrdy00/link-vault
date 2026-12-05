@@ -674,5 +674,28 @@ select throws_ok(
 );
 reset role;
 
+-- Owner B has capacity; do not alter the deliberately exhausted owner A fixture.
+create function pg_temp.save_threads(raw text, destination text)
+returns jsonb language sql as $$
+  select public.library_create_item(
+    '1a000000-0000-0000-0000-000000000002', gen_random_uuid(),
+    jsonb_build_object('url', raw),
+    pg_temp.social_prepared(raw) || '{"source":"threads"}'::jsonb ||
+      jsonb_strip_nulls(jsonb_build_object('resolved_threads_post_url', destination))
+  );
+$$;
+select is(pg_temp.save_threads('https://threads.com/share/first', null)->>'http_status',
+  '201', 'an unresolved share is saved without a guessed identity');
+select is(pg_temp.save_threads('https://threads.com/share/first', 'https://threads.com/@author/post/UniquePost')->>'http_status',
+  '200', 're-sharing the original learns its resolved identity without creating a row');
+select is(pg_temp.save_threads('https://threads.com/share/second', 'https://threads.com/@author/post/UniquePost')#>>'{item,url}',
+  'https://threads.com/share/first', 'two resolved tokens return the original saved URL');
+select is(pg_temp.save_threads('https://threads.net/@other/post/UniquePost', null)#>>'{item,url}',
+  'https://threads.com/share/first', 'a direct post matches the previously resolved share');
+select is(pg_temp.save_threads('https://threads.com/share/unknown', null)->>'http_status',
+  '201', 'another unverified opaque token is not silently merged');
+select throws_ok($$ select pg_temp.save_threads('https://threads.com/share/unverified','https://other.org/@author/post/UniquePost') $$,
+  'P0001', 'INVALID_PREPARED', 'reject a non-Threads destination');
+
 select * from finish();
 rollback;

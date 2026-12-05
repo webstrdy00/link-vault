@@ -1107,6 +1107,30 @@ Deno.test("POST items returns DB-selected new and duplicate statuses without int
   }
 });
 
+Deno.test("only approved shares resolve identity; keep raw URL and request body for replay", async () => {
+  const raw = "https://www.threads.com/share/Test";
+  const post = "https://www.threads.com/@writer/post/AbC";
+  for (const state of ["pending_approval", "deleting", "active"]) {
+    const gateway = new FakeGateway();
+    gateway.rpcResult = { data: { state }, error: null };
+    let resolutions = 0;
+    const handler = createHandler(gateway, undefined, undefined, (url) => {
+      assertEquals(url.href, raw);
+      resolutions++;
+      return Promise.resolve(post);
+    });
+    await handler(itemRequest({ url: raw, note: "keep" }));
+    assertEquals(resolutions, state === "active" ? 1 : 0);
+    const call = gateway.createCalls[0];
+    assertEquals(call.body, { url: raw, note: "keep" });
+    assertEquals(call.prepared.normalized_url, raw);
+    assertEquals(
+      call.prepared.resolved_threads_post_url,
+      state === "active" ? post : undefined,
+    );
+  }
+});
+
 Deno.test("POST items accepts only path-appropriate exact committed conflicts", async () => {
   for (const errorCodeValue of ["ITEM_LIMIT_REACHED", "URL_HASH_COLLISION"]) {
     const gateway = new FakeGateway();

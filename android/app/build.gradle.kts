@@ -1,18 +1,19 @@
 import java.net.URI
 import java.util.Base64
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.kotlin.kapt)
+    alias(libs.plugins.ksp)
 }
 
-kapt {
-    arguments {
-        arg("room.schemaLocation", "$projectDir/schemas")
-    }
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+    // Match the Java DAO implementations previously produced by kapt.
+    arg("room.generateKotlin", "false")
 }
 
 fun buildConfigValue(name: String): String = providers.gradleProperty(name)
@@ -122,13 +123,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
     if (providers.gradleProperty("localBackendTests").orNull == "true") {
         sourceSets.getByName("androidTest").java.srcDir("src/localBackendTest/java")
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -149,7 +152,7 @@ dependencies {
     implementation(libs.mlkit.text)
     implementation(libs.mlkit.text.korean)
     implementation(libs.androidx.exifinterface)
-    kapt(libs.androidx.room.compiler)
+    ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

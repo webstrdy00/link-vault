@@ -36,6 +36,7 @@ import {
   type VerifiedAccountDeletionUser,
 } from "./account-deletion.ts";
 import { type ExportItemsCall } from "./library-export.ts";
+import { resolveThreadsSharePost, threadsShareUrl } from "./metadata-engine.ts";
 
 const MAX_BOOTSTRAP_BODY_BYTES = 8 * 1024;
 const MAX_ITEM_BODY_BYTES = 64 * 1024;
@@ -209,6 +210,7 @@ export function createHandler(
   gateway: MemberGateway,
   scheduleClassification?: () => void,
   accountDeletionService?: AccountDeletionService,
+  resolveShare = resolveThreadsSharePost,
 ): (request: Request) => Promise<Response> {
   return async (request: Request): Promise<Response> => {
     const incomingRequestId = request.headers.get("x-request-id");
@@ -368,6 +370,20 @@ export function createHandler(
           throw error;
         }
 
+        const share = prepared.source === "threads" &&
+          threadsShareUrl(body.url);
+        if (share) {
+          const member = await callCallerRpc(gateway, {
+            authorization,
+            functionName: "member_me",
+            args: {},
+          });
+          if (member.error !== null) throw mapRpcFailure(member.error);
+          if (isObject(member.data) && member.data.state === "active") {
+            const target = await resolveShare(share);
+            if (target) prepared.resolved_threads_post_url = target;
+          }
+        }
         let rpcResult: RpcResult;
         try {
           rpcResult = await gateway.createItem({

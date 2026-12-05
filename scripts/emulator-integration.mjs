@@ -39,7 +39,7 @@ const fixtures = {
     classification: "unclassified",
   },
   threads: {
-    url: "https://www.threads.com/@nasa/post/DdXJKzbkqPg",
+    url: "https://www.threads.com/share/BATTTx9GMO",
     title: "You've got mail: a postcard from Mars!",
     metadata: "ready",
     classification: "unclassified",

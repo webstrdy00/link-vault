@@ -13,6 +13,8 @@ import {
   productionMetadataDnsResolver,
   productionMetadataTransport,
   type ResolvedAddress,
+  resolveThreadsSharePost,
+  threadsShareUrl,
 } from "./metadata-engine.ts";
 import {
   type ItemUpdateSnapshot,
@@ -129,6 +131,53 @@ async function metadataFailure(
 Deno.test("production metadata DNS and pinned HTTP/HTTPS transport adapters exist", () => {
   assert(typeof productionMetadataDnsResolver.resolve === "function");
   assert(typeof productionMetadataTransport.request === "function");
+});
+
+Deno.test("Threads share resolution accepts only a public post redirect and never follows it", async () => {
+  const url = new URL("https://www.threads.com/share/opaque");
+  for (
+    const [status, location, expected] of [
+      [
+        302,
+        "https://www.threads.com/@nasa/post/AbC?xmt=tracking",
+        "https://www.threads.com/@nasa/post/AbC",
+      ],
+      [200, "https://www.threads.com/@nasa/post/AbC", null],
+      [302, "https://www.threads.com/login", null],
+      [302, "https://other.org/@nasa/post/AbC", null],
+      [302, "https://www.threads.com/share/other", null],
+    ] as const
+  ) {
+    let cancelled = 0;
+    const transport = new FakeTransport([{
+      status,
+      headers: { location },
+      body: null,
+      cancel: () => {
+        cancelled++;
+      },
+    }]);
+    assertEquals(
+      await resolveThreadsSharePost(url, fakeAdapters(transport)),
+      expected,
+    );
+    assertEquals(transport.calls.length, 1);
+    assertEquals(cancelled, 1);
+  }
+  const noRequests = new FakeTransport([]);
+  assertEquals(
+    await resolveThreadsSharePost(
+      url,
+      fakeAdapters(
+        noRequests,
+        new FakeDns({ [url.hostname]: [{ address: "127.0.0.1", family: 4 }] }),
+      ),
+    ),
+    null,
+  );
+  assertEquals(noRequests.calls.length, 0);
+  assertEquals(threadsShareUrl("https://threads.com.evil.org/share/x"), null);
+  assertEquals(threadsShareUrl("https://threads.com/@nasa/post/AbC"), null);
 });
 
 Deno.test("production pinned transport validates addresses and owns body lifetime", async () => {

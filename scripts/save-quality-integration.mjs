@@ -110,9 +110,13 @@ try {
     assert.equal((await fixture.bootstrap(liveOwner)).status, 200);
     const posts = [
       {
-        url: "https://www.threads.com/@nasa/post/DdXJKzbkqPg",
+        url: "https://www.threads.com/share/BATTTx9GMO",
         phrase: "postcard from Mars",
         query: "postcard",
+        aliases: [
+          "https://www.threads.com/share/BASiMa_nBJ",
+          "https://www.threads.com/@nasa/post/DdXJKzbkqPg",
+        ],
       },
       {
         url: "https://x.com/NASAWebb/status/1999132374647427401",
@@ -139,6 +143,13 @@ try {
       const created = await api(liveOwner, "/items", "POST", { url: post.url });
       assert.equal(created.status, 201, "Store public URL without authored title or memo");
       post.id = created.body.item.id;
+      for (const url of post.aliases ?? []) {
+        const duplicate = await api(liveOwner, "/items", "POST", { url });
+        assert.equal(duplicate.status, 200, "A second share or direct post is a duplicate");
+        assert.equal(duplicate.body.duplicate, true);
+        assert.equal(duplicate.body.item.id, post.id);
+        assert.equal(duplicate.body.item.url, post.url, "Keep the first original link");
+      }
     }
     for (let batch = 0; batch < 3; batch++) {
       const result = await fixture.request(`${prefix}/internal/metadata`, {

@@ -75,6 +75,19 @@ function runCommands() {
 
 const commands = runCommands();
 
+test("deployment and backup SSH destinations come from Actions secrets", () => {
+  for (const [file, prefix] of [["deploy", "DEPLOY"], ["backup", "BACKUP"]]) {
+    const source = readFileSync(
+      new URL(`../.github/workflows/${file}.yml`, import.meta.url),
+      "utf8",
+    );
+    for (const suffix of ["HOST", "USER"]) {
+      const key = `${prefix}_${suffix}`;
+      assert.equal(scalar(source, key), "${{ secrets." + key + " }}", key);
+    }
+  }
+});
+
 test("CI runs ordinary PRs and supports a credential-free reusable call", () => {
   const triggers = block(workflow, "on");
   block(triggers, "pull_request");

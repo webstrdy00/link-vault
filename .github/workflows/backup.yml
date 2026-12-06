@@ -30,8 +30,8 @@ jobs:
         env:
           BACKUP_SSH_KEY: ${{ secrets.BACKUP_SSH_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.BACKUP_SSH_KNOWN_HOSTS }}
-          BACKUP_HOST: ${{ vars.BACKUP_HOST }}
-          BACKUP_USER: ${{ vars.BACKUP_USER }}
+          BACKUP_HOST: ${{ secrets.BACKUP_HOST }}
+          BACKUP_USER: ${{ secrets.BACKUP_USER }}
         run: |
           set -euo pipefail
           umask 077

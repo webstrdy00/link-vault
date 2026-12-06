@@ -689,6 +689,19 @@ test("CI runs ordinary PRs and supports a credential-free reusable call", () => 
   assert.equal(scalar(concurrency, "cancel-in-progress"), "true");
 });
 
+test("deployment and backup SSH destinations come from Actions secrets", () => {
+  for (const [file, prefix] of [["deploy", "DEPLOY"], ["backup", "BACKUP"]]) {
+    const source = readFileSync(
+      new URL(`../.github/workflows/${file}.yml`, import.meta.url),
+      "utf8",
+    );
+    for (const suffix of ["HOST", "USER"]) {
+      const key = `${prefix}_${suffix}`;
+      assert.equal(scalar(source, key), "${{ secrets." + key + " }}", key);
+    }
+  }
+});
+
 test("CI has read-only permissions and no production credentials or deployment", () => {
   assert.equal(workflow.match(/^ *permissions:/gm)?.length, 1);
   const permissions = block(workflow, "permissions");

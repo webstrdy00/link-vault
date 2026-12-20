@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,19 +31,25 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -49,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -67,20 +77,26 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.linkvault.app.auth.AccountClient
 import com.linkvault.app.library.LibraryItemSummary
+import com.linkvault.app.library.SignInRequiredContent
 import com.linkvault.app.library.codePointLength
 import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
+import com.linkvault.app.ui.ScreenTitle
+import com.linkvault.app.ui.StatusMessage
 import java.text.DateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.ZoneId
 import java.util.Date
 import kotlinx.coroutines.CancellationException
@@ -90,6 +106,7 @@ fun DiscoveryScreen(
     client: AccountClient,
     outbox: OutboxRepository,
     onBack: () -> Unit,
+    onSignIn: () -> Unit,
     onOpenItem: (String) -> Unit,
 ) {
     val sessionState by client.sessionState.collectAsState()
@@ -146,61 +163,74 @@ fun DiscoveryScreen(
     var showCategoryManagement by rememberSaveable { mutableStateOf(false) }
     BackHandler(onBack = onBack)
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .testTag("discovery-content"),
+        contentPadding = PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 96.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "검색",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            TextButton(
-                onClick = { showCategoryManagement = true },
-                enabled = state.availability is DiscoveryAvailability.Ready,
-            ) {
-                Text("분류 관리")
+        discoverySection("header") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ScreenTitle(
+                        text = "검색",
+                        modifier = Modifier.weight(1f),
+                    )
+                    // Category management needs an account; hide it instead of greying it out.
+                    if (state.availability is DiscoveryAvailability.Ready) {
+                        TextButton(onClick = { showCategoryManagement = true }) {
+                            Text("분류 관리")
+                        }
+                    }
+                }
+                HorizontalDivider()
             }
         }
-        HorizontalDivider()
 
         when (val availability = state.availability) {
-            DiscoveryAvailability.Checking -> DiscoveryLoading("로그인 계정을 확인하고 있어요.")
-            is DiscoveryAvailability.SignInRequired -> Text(
-                text = availability.message,
-                color = MaterialTheme.colorScheme.error,
-            )
+            DiscoveryAvailability.Checking -> discoverySection("checking") {
+                DiscoveryLoading("로그인 계정을 확인하고 있어요.")
+            }
+            is DiscoveryAvailability.SignInRequired -> discoverySection("sign-in") {
+                SignInRequiredContent(
+                    title = "로그인 후 보관한 링크를 검색할 수 있어요.",
+                    message = availability.message,
+                    onSignIn = onSignIn,
+                )
+            }
             DiscoveryAvailability.Ready -> {
                 state.sessionRecoveryMessage?.let { message ->
-                    Text(
-                        text = message,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    discoverySection("session-recovery") {
+                        StatusMessage(
+                            text = message,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-                SearchControls(
-                    state = state,
-                    onQueryChange = discoveryViewModel::updateQuery,
-                    onSubmit = discoveryViewModel::submitSearch,
-                    onCategorySelected = discoveryViewModel::selectCategory,
-                    onUnclassifiedChange = discoveryViewModel::setUnclassified,
-                    onSourceSelected = discoveryViewModel::selectSource,
-                    onDateFromChange = discoveryViewModel::updateDateFrom,
-                    onDateToChange = discoveryViewModel::updateDateTo,
-                    onAliasesChange = discoveryViewModel::setAliases,
-                    onNeedsCuesChange = discoveryViewModel::setNeedsCues,
-                    onClearFilters = discoveryViewModel::clearFiltersKeepingQuery,
-                )
-                HorizontalDivider()
-                SearchResults(
+                discoverySection("controls") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SearchControls(
+                            state = state,
+                            onQueryChange = discoveryViewModel::updateQuery,
+                            onSubmit = discoveryViewModel::submitSearch,
+                            onCategorySelected = discoveryViewModel::selectCategory,
+                            onUnclassifiedChange = discoveryViewModel::setUnclassified,
+                            onSourceSelected = discoveryViewModel::selectSource,
+                            onDateFromChange = discoveryViewModel::updateDateFrom,
+                            onDateToChange = discoveryViewModel::updateDateTo,
+                            onAliasesChange = discoveryViewModel::setAliases,
+                            onNeedsCuesChange = discoveryViewModel::setNeedsCues,
+                            onClearFilters = discoveryViewModel::clearFiltersKeepingQuery,
+                        )
+                        HorizontalDivider()
+                    }
+                }
+                searchResultItems(
                     state = state,
                     onOpenItem = onOpenItem,
                     onOpenAliasDisclosure = discoveryViewModel::openAliasDisclosure,
@@ -304,7 +334,6 @@ private fun SearchControls(
                         },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 16.sp,
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -320,7 +349,7 @@ private fun SearchControls(
                             if (filters.query.isBlank()) {
                                 Text(
                                     text = "제목, URL, 메모",
-                                    fontSize = 16.sp,
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -531,33 +560,31 @@ internal fun SearchFilterSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
+                    DateFilterField(
                         value = filters.dateFrom,
                         onValueChange = onDateFromChange,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("search-date-from"),
-                        label = { Text("시작") },
-                        placeholder = { Text("YYYY-MM-DD") },
+                        label = "시작",
+                        pickerLabel = "시작 날짜 달력에서 고르기",
                         isError = state.filterIssues.any {
                             it.field == DiscoveryFilterField.DATE_FROM ||
                                 it.field == DiscoveryFilterField.DATE_RANGE
                         },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = filters.dateTo,
-                        onValueChange = onDateToChange,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("search-date-to"),
-                        label = { Text("마지막") },
-                        placeholder = { Text("YYYY-MM-DD") },
+                            .testTag("search-date-from"),
+                    )
+                    DateFilterField(
+                        value = filters.dateTo,
+                        onValueChange = onDateToChange,
+                        label = "마지막",
+                        pickerLabel = "마지막 날짜 달력에서 고르기",
                         isError = state.filterIssues.any {
                             it.field == DiscoveryFilterField.DATE_TO ||
                                 it.field == DiscoveryFilterField.DATE_RANGE
                         },
-                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("search-date-to"),
                     )
                 }
                 dateIssues.forEach { issue ->
@@ -619,6 +646,65 @@ internal fun SearchFilterSheet(
                     Text("필터 적용")
                 }
             }
+        }
+    }
+}
+
+/** Typed YYYY-MM-DD stays possible; the calendar avoids hunting for "-" on a number pad. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateFilterField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    pickerLabel: String,
+    isError: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var showPicker by rememberSaveable { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        label = { Text(label) },
+        placeholder = { Text("YYYY-MM-DD") },
+        trailingIcon = {
+            IconButton(onClick = { showPicker = true }) {
+                Icon(Icons.Outlined.DateRange, contentDescription = pickerLabel)
+            }
+        },
+        isError = isError,
+        singleLine = true,
+    )
+    if (showPicker) {
+        val initialMillis = remember(value) {
+            runCatching {
+                LocalDate.parse(value.trim()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+            }.getOrNull()
+        }
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showPicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { millis ->
+                            onValueChange(
+                                Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString(),
+                            )
+                        }
+                        showPicker = false
+                    },
+                    enabled = pickerState.selectedDateMillis != null,
+                ) {
+                    Text("선택")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPicker = false }) { Text("취소") }
+            },
+        ) {
+            DatePicker(state = pickerState)
         }
     }
 }
@@ -700,12 +786,22 @@ private fun RemovableFilterChip(
     label: String,
     onRemove: () -> Unit,
 ) {
-    AssistChip(
+    InputChip(
+        selected = false,
         onClick = onRemove,
         label = { Text(label) },
-        modifier = Modifier.semantics {
-            contentDescription = "$label 지우기"
+        trailingIcon = {
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = null,
+                modifier = Modifier.size(InputChipDefaults.IconSize),
+            )
         },
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics {
+                contentDescription = "$label 지우기"
+            },
         shape = RoundedCornerShape(7.dp),
     )
 }
@@ -761,37 +857,55 @@ private fun ToggleRow(
     }
 }
 
-@Composable
-private fun SearchResults(
+/** A non-list block of the search screen, spaced like the old column layout. */
+private fun LazyListScope.discoverySection(
+    key: String,
+    content: @Composable () -> Unit,
+) {
+    item(key = key) {
+        Box(modifier = Modifier.padding(bottom = 12.dp)) { content() }
+    }
+}
+
+private fun LazyListScope.searchResultItems(
     state: DiscoveryUiState,
     onOpenItem: (String) -> Unit,
     onOpenAliasDisclosure: (String) -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier.testTag("search-results"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = if (state.appliedQuery.isLatestItemsQuery()) "최신 저장 항목" else "검색 결과",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (state.hasUnappliedSearchChanges()) {
+    discoverySection("results-heading") {
+        Column(
+            modifier = Modifier.testTag("search-results"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(
-                text = "지금 보이는 결과에는 위 변경사항이 아직 적용되지 않았어요.",
-                style = MaterialTheme.typography.bodySmall,
+                text = if (state.appliedQuery.isLatestItemsQuery()) "최신 저장 항목" else "검색 결과",
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (state.hasUnappliedSearchChanges()) {
+                Text(
+                    text = "지금 보이는 결과에는 위 변경사항이 아직 적용되지 않았어요.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+    }
 
-        when {
-            state.isSearchLoading && state.items.isEmpty() -> DiscoveryLoading("항목을 찾고 있어요.")
-            state.searchError != null && state.items.isEmpty() -> SearchFailure(state.searchError, onRetry)
-            state.items.isEmpty() -> {
-                Text("조건에 맞는 항목이 없어요.")
+    when {
+        state.isSearchLoading && state.items.isEmpty() -> discoverySection("results-loading") {
+            DiscoveryLoading("항목을 찾고 있어요.")
+        }
+        state.searchError != null && state.items.isEmpty() -> discoverySection("results-failure") {
+            SearchFailure(state.searchError, onRetry)
+        }
+        state.items.isEmpty() -> discoverySection("results-empty") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatusMessage("조건에 맞는 항목이 없어요.")
                 Text(
                     text = if (state.appliedQuery.isLatestItemsQuery()) {
                         "링크를 보관하면 제목과 메모로 다시 찾을 수 있어요."
@@ -802,23 +916,32 @@ private fun SearchResults(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            else -> {
+        }
+        else -> {
+            itemsIndexed(
+                items = state.items,
+                key = { _, item -> "result-${item.id}" },
+            ) { index, item ->
                 Column {
-                    state.items.forEachIndexed { index, item ->
-                        SearchResultCard(
-                            item = item,
-                            onOpen = { onOpenItem(item.id) },
-                            onOpenAliasDisclosure = { onOpenAliasDisclosure(item.id) },
-                        )
-                        if (index < state.items.lastIndex) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        }
+                    SearchResultCard(
+                        item = item,
+                        onOpen = { onOpenItem(item.id) },
+                        onOpenAliasDisclosure = { onOpenAliasDisclosure(item.id) },
+                    )
+                    if (index < state.items.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
-                state.searchError?.let { SearchFailure(it, onRetry) }
-                if (state.isSearchLoading) {
+            }
+            state.searchError?.let { error ->
+                discoverySection("results-error") { SearchFailure(error, onRetry) }
+            }
+            if (state.isSearchLoading) {
+                discoverySection("results-more-loading") {
                     DiscoveryLoading("다음 결과를 불러오고 있어요.")
-                } else if (state.hasMore && state.searchError == null) {
+                }
+            } else if (state.hasMore && state.searchError == null) {
+                discoverySection("results-load-more") {
                     OutlinedButton(onClick = onLoadMore, modifier = Modifier.fillMaxWidth()) {
                         Text("더 불러오기")
                     }
@@ -844,40 +967,38 @@ private fun SearchResultCard(
     ) {
         Text(
             text = "출처 · ${sourceDisplayName(item.source)}",
-            fontSize = 12.sp,
+            style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
             text = item.displayTitle?.takeUnless(String::isBlank) ?: item.url,
-            fontSize = 17.sp,
-            lineHeight = 24.sp,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
         item.noteExcerpt?.takeUnless(String::isBlank)?.let { excerpt ->
             Text(
                 text = excerpt,
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (item.categoryRefs.isEmpty()) {
             Text(
                 text = "미분류",
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
             Text(
                 text = item.categoryRefs.mapNotNull { it.name }.joinToString(),
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         item.cueLabel()?.let { label ->
             Text(
                 text = label,
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.labelMedium,
                 color = if (item.cueState == "limited" || item.cueState == "missing") {
                     MaterialTheme.colorScheme.error
                 } else {
@@ -888,7 +1009,7 @@ private fun SearchResultCard(
         if (item.matchType == "alias") {
             Text(
                 text = "별칭으로 찾음",
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -909,7 +1030,7 @@ private fun SearchResultCard(
 @Composable
 private fun SearchFailure(message: String, onRetry: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(message, color = MaterialTheme.colorScheme.error)
+        StatusMessage(message, color = MaterialTheme.colorScheme.error)
         Text(
             text = "오류가 난 결과를 기기에 보관된 전체 항목으로 바꾸어 표시하지 않았어요.",
             style = MaterialTheme.typography.bodySmall,
@@ -1043,13 +1164,13 @@ private fun CategoryManagement(
                 .fillMaxWidth()
                 .testTag("category-create"),
         ) {
-            Text("분류 만들기 요청 보관")
+            Text("분류 만들기")
         }
 
         state.categoryMutationNotice?.let {
-            Text(it, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            StatusMessage(it, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         }
-        state.categoryMutationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        state.categoryMutationError?.let { StatusMessage(it, color = MaterialTheme.colorScheme.error) }
 
         if (state.categoryOutboxEntries.isNotEmpty()) {
             Text("분류 변경 대기", fontWeight = FontWeight.Bold)
@@ -1101,11 +1222,8 @@ private fun CategoryCard(
             Text(category.name, fontWeight = FontWeight.SemiBold)
             Text("연결된 항목 ${category.itemCount}개")
             if (category.isSystem) {
-                Text(
-                    text = "기본 분류 · 시스템 코드 ${category.systemCode ?: "확인 중"}",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text("기본 분류는 서버에서 보호하므로 이름 변경과 삭제를 제공하지 않습니다.")
+                Text("기본 분류", style = MaterialTheme.typography.bodySmall)
+                Text("기본 분류는 이름을 바꾸거나 삭제할 수 없어요.")
             } else {
                 Text("직접 만든 분류", style = MaterialTheme.typography.bodySmall)
                 Row(
@@ -1125,6 +1243,9 @@ private fun CategoryCard(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("category-delete-${category.id}"),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
                     ) {
                         Text("삭제")
                     }
@@ -1162,7 +1283,7 @@ private fun CategoryOutboxCard(
                 -> OutlinedButton(onClick = onDiscard, modifier = Modifier.fillMaxWidth()) {
                     Text("대기 요청 버리기")
                 }
-                OutboxState.RETRY -> Text("같은 요청 ID와 내용으로 서버 재시도를 기다립니다.")
+                OutboxState.RETRY -> Text("연결되면 같은 내용으로 자동으로 다시 보내요.")
                 OutboxState.RUNNING -> Unit
                 OutboxState.SAVED -> Text("서버 반영 확인 중")
                 OutboxState.EXPIRED -> {
@@ -1211,7 +1332,7 @@ private fun CategoryOutboxCard(
                         }
                     } else if (entry.isCategoryRequestRetryableInUi()) {
                         Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-                            Text("같은 요청 다시 시도")
+                            Text("다시 시도")
                         }
                     }
                     if (
@@ -1247,7 +1368,7 @@ private fun RenameCategoryDialog(
         title = { Text("분류 이름 변경") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("서버가 이름의 정규화와 중복 여부를 최종 확인합니다.")
+                Text("같은 이름이 있는지 서버에서 한 번 더 확인해요.")
                 OutlinedTextField(
                     value = state.renameCategoryName,
                     onValueChange = onNameChange,
@@ -1269,7 +1390,7 @@ private fun RenameCategoryDialog(
                 onClick = onConfirm,
                 enabled = !state.isCategoryMutationInProgress,
             ) {
-                Text("이름 변경 요청 보관")
+                Text("이름 변경")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
@@ -1293,8 +1414,12 @@ private fun DeleteCategoryDialog(
             Button(
                 onClick = onConfirm,
                 enabled = !state.isCategoryMutationInProgress,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
             ) {
-                Text("분류만 삭제 요청 보관")
+                Text("분류만 삭제")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
@@ -1314,7 +1439,7 @@ private fun CategoryReconfirmationDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("확인할 작업: ${reconfirmation.description}")
-                Text("기존 요청을 자동 재사용하지 않습니다. 확인하면 같은 내용을 새 요청 ID로 기기에 보관합니다.")
+                Text("이전 요청은 다시 보내지 않아요. 확인하면 같은 내용으로 새로 요청해요.")
                 if (reconfirmation.method == "DELETE") {
                     Text("분류 연결만 삭제하며 링크 자체는 삭제하지 않습니다.")
                 }
@@ -1325,7 +1450,7 @@ private fun CategoryReconfirmationDialog(
                 onClick = onConfirm,
                 enabled = !state.isCategoryMutationInProgress,
             ) {
-                Text("확인하고 새 요청 만들기")
+                Text("확인하고 다시 요청")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
@@ -1386,7 +1511,7 @@ private fun DiscoveryLoading(message: String) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         CircularProgressIndicator(modifier = Modifier.size(22.dp))
-        Text(message)
+        StatusMessage(message)
     }
 }
 
@@ -1426,7 +1551,7 @@ private fun categoryQueueMessage(state: OutboxState): String = when (state) {
     OutboxState.FAILED -> "서버 반영 실패"
     OutboxState.CONFLICT -> "서버 최신 상태와 충돌"
     OutboxState.EXPIRED -> "요청 만료 · 사용자 확인 필요"
-    OutboxState.SAVED -> "서버 저장 완료 · 영수증 확인 중"
+    OutboxState.SAVED -> "서버 저장 완료 · 반영 확인 중"
 }
 
 private fun formatCachedAt(timestamp: Long): String =

@@ -28,7 +28,7 @@ class AccountViewModel internal constructor(
             restoreSession()
         } else {
             mutableUiState.value = AccountUiState.Unconfigured(
-                client.configurationMessage ?: "로그인 설정이 필요해요.",
+                client.configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
             )
         }
     }

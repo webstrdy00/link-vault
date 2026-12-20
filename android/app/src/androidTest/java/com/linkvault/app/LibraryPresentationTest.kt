@@ -147,9 +147,8 @@ class LibraryPresentationTest {
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         LibraryRootHeader(
-                            canRefresh = true,
-                            onAdd = {},
                             onRefresh = {},
+                            isRefreshing = false,
                             onDiscover = {},
                         )
                         Text(

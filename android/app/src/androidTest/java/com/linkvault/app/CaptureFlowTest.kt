@@ -108,7 +108,7 @@ class CaptureFlowTest {
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("root-discovery").assertIsSelected()
         compose.onNodeWithTag("root-account").performClick()
-        compose.onNodeWithText("계정").assertExists()
+        compose.onNodeWithTag("settings-title").assertExists()
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("root-account").assertIsSelected()
         compose.onNodeWithTag("root-library").performClick()
@@ -130,7 +130,7 @@ class CaptureFlowTest {
     fun visitingSettingsPreservesSharedInput() {
         share("https://example.com/remember")
         compose.onNodeWithTag("root-account").performClick()
-        compose.onNodeWithText("계정").assertExists()
+        compose.onNodeWithTag("settings-title").assertExists()
         openCapture()
         compose.onNodeWithText("URL 후보 1개").assertExists()
         compose.onNodeWithText("원문 열기").performScrollTo().assertIsEnabled()
@@ -144,7 +144,7 @@ class CaptureFlowTest {
         compose.onNodeWithText("공유 텍스트 또는 원문 URL")
             .assertTextContains("읽을 거리\n$url")
         compose.onNodeWithText("URL 후보 1개").assertExists()
-        compose.onNodeWithText("선택한 링크 보관").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("capture-save").performScrollTo().assertIsEnabled()
         compose.onNodeWithText("제목 (선택 사항)").assertDoesNotExist()
         compose.onNodeWithText("메모 (선택 사항)").assertDoesNotExist()
     }
@@ -181,7 +181,7 @@ class CaptureFlowTest {
         compose.onNodeWithText("공유 텍스트 또는 원문 URL")
             .assertTextContains("$subjectUrl\n$textUrl")
         compose.onNodeWithText("URL 후보 2개").assertExists()
-        compose.onNodeWithText("선택한 링크 보관").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("capture-save").performScrollTo().assertIsNotEnabled()
     }
 
     @Test

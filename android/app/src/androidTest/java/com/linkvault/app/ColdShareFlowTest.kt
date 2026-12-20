@@ -32,13 +32,13 @@ class ColdShareFlowTest {
             compose.onNodeWithTag("capture-screen").assertIsDisplayed()
             compose.onNodeWithText("공유 텍스트 또는 원문 URL")
                 .assertTextContains("공유한 기사 제목\n$url")
-            compose.onNodeWithText("선택한 링크 보관").performScrollTo().assertIsEnabled()
+            compose.onNodeWithTag("capture-save").performScrollTo().assertIsEnabled()
             scenario.recreate()
             compose.onNodeWithTag("capture-screen").assertIsDisplayed()
             compose.onNodeWithText("공유 텍스트 또는 원문 URL")
                 .assertTextContains("공유한 기사 제목\n$url")
             compose.onNodeWithText("URL 후보 1개").assertExists()
-            compose.onNodeWithText("선택한 링크 보관").performScrollTo().assertIsEnabled()
+            compose.onNodeWithTag("capture-save").performScrollTo().assertIsEnabled()
         }
     }
 

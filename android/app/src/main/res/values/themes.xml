@@ -2,6 +2,8 @@
 <resources>
     <style name="Theme.LinkVault" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
+        <!-- Matches VaultTheme background so the launch window does not flash a different color. -->
+        <item name="android:windowBackground">@color/window_background</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>

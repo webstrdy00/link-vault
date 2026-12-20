@@ -522,7 +522,7 @@ internal class AttachmentViewModel(
         ) { latest ->
             mutableUiState.value = mutableUiState.value.copy(
                 queueReview = AttachmentQueueReview(entry.operationId, latest.version!!),
-                message = "최신 링크를 확인했어요. 아래 버튼을 눌러야 새 요청 ID로 다시 첨부해요.",
+                message = "최신 링크를 확인했어요. 아래 버튼을 누르면 새로 첨부해요.",
                 refreshGeneration = mutableUiState.value.refreshGeneration + 1L,
             )
         }
@@ -600,7 +600,7 @@ internal class AttachmentViewModel(
                     targetStillCurrent = targetStillCurrent,
                 ),
                 message = if (targetStillCurrent) {
-                    "최신 링크를 확인했어요. 아래 버튼을 눌러야 새 요청 ID로 다시 전송해요."
+                    "최신 링크를 확인했어요. 아래 버튼을 누르면 새로 보내요."
                 } else {
                     "대상 이미지가 바뀌었어요. 이전 요청은 현재 이미지에 적용하지 않아요."
                 },

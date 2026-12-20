@@ -13,6 +13,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.linkvault.app.R
@@ -93,37 +94,59 @@ private val DarkColors = darkColorScheme(
     onErrorContainer = Color(0xFFFFDAD5),
 )
 
+// Korean wraps between syllables by default. Phrase word breaking keeps words whole on
+// API 33+; older releases ignore it and keep the platform behavior.
+private val HeadingLineBreak = LineBreak.Heading.copy(wordBreak = LineBreak.WordBreak.Phrase)
+private val ParagraphLineBreak = LineBreak.Paragraph.copy(wordBreak = LineBreak.WordBreak.Phrase)
+private val LabelLineBreak = LineBreak.Simple.copy(wordBreak = LineBreak.WordBreak.Phrase)
+
 private val VaultTypography = Typography(
     headlineMedium = TextStyle(
         fontFamily = VaultFontFamily, fontWeight = FontWeight.Bold,
         fontSize = 30.sp, lineHeight = 38.sp, letterSpacing = (-0.6).sp,
+        lineBreak = HeadingLineBreak,
     ),
     headlineSmall = TextStyle(
         fontFamily = VaultFontFamily, fontWeight = FontWeight.SemiBold,
         fontSize = 24.sp, lineHeight = 32.sp, letterSpacing = (-0.4).sp,
+        lineBreak = HeadingLineBreak,
     ),
     titleLarge = TextStyle(
         fontFamily = VaultFontFamily, fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp,
+        lineBreak = HeadingLineBreak,
     ),
     titleMedium = TextStyle(
         fontFamily = VaultFontFamily, fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = (-0.2).sp,
+        lineBreak = HeadingLineBreak,
     ),
-    bodyLarge = TextStyle(fontFamily = VaultFontFamily, fontSize = 15.sp, lineHeight = 24.sp),
-    bodyMedium = TextStyle(fontFamily = VaultFontFamily, fontSize = 13.sp, lineHeight = 20.sp),
-    bodySmall = TextStyle(fontFamily = VaultFontFamily, fontSize = 12.sp, lineHeight = 18.sp),
+    bodyLarge = TextStyle(
+        fontFamily = VaultFontFamily, fontSize = 15.sp, lineHeight = 24.sp,
+        lineBreak = ParagraphLineBreak,
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = VaultFontFamily, fontSize = 14.sp, lineHeight = 21.sp,
+        lineBreak = ParagraphLineBreak,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = VaultFontFamily, fontSize = 12.sp, lineHeight = 18.sp,
+        lineBreak = ParagraphLineBreak,
+    ),
     labelLarge = TextStyle(
         fontFamily = VaultFontFamily, fontWeight = FontWeight.Medium,
-        fontSize = 13.sp, lineHeight = 20.sp,
+        fontSize = 14.sp, lineHeight = 20.sp,
+        lineBreak = LabelLineBreak,
     ),
     labelMedium = TextStyle(
         fontFamily = VaultFontFamily, fontWeight = FontWeight.Medium,
         fontSize = 12.sp, lineHeight = 18.sp,
+        lineBreak = LabelLineBreak,
     ),
     labelSmall = TextStyle(
         fontFamily = VaultFontFamily, fontWeight = FontWeight.Medium,
         fontSize = 11.sp, lineHeight = 16.sp,
+        lineBreak = LabelLineBreak,
     ),
 )
 

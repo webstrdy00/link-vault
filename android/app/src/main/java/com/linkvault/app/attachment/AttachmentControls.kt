@@ -19,6 +19,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -51,6 +52,8 @@ import com.linkvault.app.library.LibraryItemDetail
 import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
+import com.linkvault.app.ui.SectionTitle
+import com.linkvault.app.ui.StatusMessage
 
 @Composable
 fun AttachmentControls(
@@ -127,11 +130,7 @@ fun AttachmentControls(
 
     HorizontalDivider()
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(
-            text = "이미지 첨부",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-        )
+        SectionTitle("이미지 첨부")
         if (!state.sessionValid) {
             Text(
                 text = "로그인이 바뀌어 첨부 자료를 화면에서 지웠어요.",
@@ -196,14 +195,14 @@ fun AttachmentControls(
         }
 
         state.message?.let {
-            Text(
+            StatusMessage(
                 text = it,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         state.actionError?.let {
-            Text(
+            StatusMessage(
                 text = it,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
@@ -401,7 +400,7 @@ private fun StatusLine(message: String, busy: Boolean) {
                 strokeWidth = 2.dp,
             )
         }
-        Text(
+        StatusMessage(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -463,7 +462,7 @@ private fun AttachmentButtons(
     val hasActiveAsset = state.item.activeAsset != null
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (incomingImageUri != null) {
-            Button(
+            FilledTonalButton(
                 onClick = { onImportShared(incomingImageUri) },
                 enabled = state.canChooseImage &&
                     state.queuedIncomingUri != incomingImageUri.toString(),
@@ -476,7 +475,7 @@ private fun AttachmentButtons(
                 Text("공유 이미지 첨부")
             }
         }
-        Button(
+        FilledTonalButton(
             onClick = onPick,
             enabled = state.canChooseImage,
             shape = EditorialShape,
@@ -485,7 +484,7 @@ private fun AttachmentButtons(
                 .heightIn(min = 48.dp)
                 .testTag(if (hasActiveAsset) "attachment-replace" else "attachment-pick"),
         ) {
-            Text(if (hasActiveAsset) "교체" else "이미지 첨부")
+            Text(if (hasActiveAsset) "이미지 교체" else "이미지 첨부")
         }
         if (hasActiveAsset) {
             OutlinedButton(
@@ -500,7 +499,7 @@ private fun AttachmentButtons(
                     .heightIn(min = 48.dp)
                     .testTag("attachment-delete"),
             ) {
-                Text("삭제")
+                Text("이미지 삭제")
             }
         }
         if (state.item.activeAsset != null && state.item.ocrState == "failed") {
@@ -513,7 +512,7 @@ private fun AttachmentButtons(
                     .heightIn(min = 48.dp)
                     .testTag("attachment-ocr-retry"),
             ) {
-                Text("OCR 다시 시도")
+                Text("이미지 글자 다시 읽기")
             }
         }
         if (state.supportsMetadataRetry) {
@@ -526,12 +525,12 @@ private fun AttachmentButtons(
                     .heightIn(min = 48.dp)
                     .testTag("metadata-retry"),
             ) {
-                Text("메타데이터 다시 조회")
+                Text("링크 정보 다시 가져오기")
             }
         }
         if (state.item.version == null) {
             Text(
-                text = "첨부를 바꾸려면 서버 버전이 포함된 최신 상세 정보가 필요해요.",
+                text = "최신 정보를 불러온 뒤 이미지를 바꿀 수 있어요.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )

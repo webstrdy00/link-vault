@@ -440,7 +440,7 @@ class EnrichmentIntegrationTest {
             )
             assertEquals(firstAssetId, (failedOcr.getValue("active_asset") as JsonObject)
                 .getValue("id").jsonPrimitive.content)
-            compose.onNodeWithText("보관함 목록").performScrollTo().performClick()
+            clickTag("library-nav-back")
             openFixtureDetail()
             awaitText("OCR은 실패했지만 서버의 이미지는 정상적으로 유지돼요.")
             clickTag("attachment-ocr-retry")

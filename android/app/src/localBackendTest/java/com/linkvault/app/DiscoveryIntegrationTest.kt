@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -113,7 +114,8 @@ class DiscoveryIntegrationTest {
             node.config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.Off
         }
         awaitMatcher(uncheckedToggle)
-        compose.onNode(uncheckedToggle, useUnmergedTree = true).performClick()
+        // On short landscape screens the toggle sits below the sheet's scroll viewport.
+        compose.onNode(uncheckedToggle, useUnmergedTree = true).performScrollTo().performClick()
         clickTag("search-filter-apply", scrollTo = false)
     }
 
@@ -152,7 +154,11 @@ class DiscoveryIntegrationTest {
 
     @Test
     fun realDiscoveryControlsPersistWorkerBackedState(): Unit = runBlocking {
-        check(BuildConfig.DEBUG && BuildConfig.SUPABASE_URL == "http://10.0.2.2:18021")
+        // Emulator host alias, or the adb-reverse loopback tunnel on a physical test device.
+        check(BuildConfig.DEBUG && BuildConfig.SUPABASE_URL in setOf(
+            "http://10.0.2.2:18021",
+            "http://127.0.0.1:18021",
+        ))
         val arguments = InstrumentationRegistry.getArguments()
         val email = checkNotNull(arguments.getString("fixtureEmail"))
         val password = checkNotNull(arguments.getString("fixturePassword"))
@@ -206,7 +212,7 @@ class DiscoveryIntegrationTest {
                 clickTag("search-item-$aliasItemId")
                 awaitText("카카오톡 프로필 사진 엑셀")
                 clickTag("current-category-$workCategoryId")
-                awaitText("표현: 엑셀 · 필드: user_title")
+                awaitText(EXCEL_REASON)
                 compose.onNodeWithText("신뢰도", substring = true).assertDoesNotExist()
                 compose.onNodeWithText("점수", substring = true).assertDoesNotExist()
 
@@ -221,13 +227,15 @@ class DiscoveryIntegrationTest {
                 closeCategoryManagement()
 
                 clickTag("search-item-$aliasItemId")
+                awaitText("분류 관리")
+                compose.onNodeWithText("분류 관리").performScrollTo().performClick()
                 awaitText("직접 선택 (1 / 5)")
                 clickTag("classification-choice-$workCategoryId")
                 clickTag("classification-choice-$customCategoryId")
                 awaitText("직접 선택 (1 / 5)")
-                compose.onNodeWithText("선택한 분류 저장").performScrollTo().performClick()
+                compose.onNodeWithText("선택 저장").performScrollTo().performClick()
                 awaitText("분류를 저장했어요.")
-                awaitText("직접 선택한 분류")
+                awaitText(MANUAL_SELECTION_LABEL)
                 awaitTag("current-category-$customCategoryId")
                 compose.onNodeWithTag(
                     "current-category-$workCategoryId",
@@ -235,7 +243,7 @@ class DiscoveryIntegrationTest {
                 ).assertDoesNotExist()
 
                 compose.onNodeWithText("자동 분류 다시 적용").performScrollTo().performClick()
-                awaitText("직접 만든 분류는 유지하고, 기본 분류를 다시 적용합니다.")
+                awaitText("직접 만든 분류는 유지하고 기본 분류를 다시 정리해요.")
                 val ownerId = checkNotNull(application.accountClient.sessionUserId())
                 val reapplyTrace = ReapplyOutboxTrace(aliasItemId)
                 val traceReady = CompletableDeferred<Unit>()
@@ -247,13 +255,13 @@ class DiscoveryIntegrationTest {
                 }
                 traceReady.await()
                 try {
-                    compose.onNodeWithText("확인")
+                    compose.onNodeWithText("다시 적용")
                         .performScrollTo()
                         .assertIsEnabled()
                         .performClick()
                     awaitTag("current-category-$workCategoryId")
                     awaitTag("current-category-$customCategoryId")
-                    awaitNoText("직접 선택한 분류")
+                    awaitNoText(MANUAL_SELECTION_LABEL)
                 } catch (error: Throwable) {
                     val screenshot = captureFixtureScreenshot()
                     val serverState = readReapplyServerState(
@@ -271,12 +279,19 @@ class DiscoveryIntegrationTest {
                     traceJob.cancelAndJoin()
                 }
                 clickTag("current-category-$workCategoryId")
-                awaitText("표현: 엑셀 · 필드: user_title")
+                awaitText(EXCEL_REASON)
 
                 clickRoot("root-discovery")
                 awaitTag("search-query")
                 compose.onNodeWithTag("search-query").performTextReplacement("")
                 applyNeedsCuesFilter()
+                // Results are lazy; rows below the viewport are not composed until scrolled to.
+                compose.waitUntil(timeoutMillis = UI_TIMEOUT_MILLIS) {
+                    runCatching {
+                        compose.onNodeWithTag("discovery-content")
+                            .performScrollToNode(hasTestTag("search-item-$cueItemId"))
+                    }.isSuccess
+                }
                 clickTag("search-item-$cueItemId")
                 awaitText(CUE_PROMPT)
                 compose.onNodeWithText("나중에").performScrollTo().performClick()
@@ -291,13 +306,13 @@ class DiscoveryIntegrationTest {
                 compose.onNodeWithText("더보기").performScrollTo().performClick()
                 awaitText("제목·메모 수정")
                 compose.onNodeWithText("제목·메모 수정").performScrollTo().performClick()
-                awaitText("수정 요청 보관")
-                compose.onNodeWithText("나중에 찾을 메모")
+                awaitText("변경 사항 저장")
+                compose.onNodeWithTag("edit-note")
                     .performScrollTo()
                     .performTextReplacement("메모")
-                compose.onNodeWithText("수정 요청 보관").performScrollTo().performClick()
+                compose.onNodeWithText("변경 사항 저장").performScrollTo().performClick()
                 awaitText("제목·메모를 저장했어요.")
-                compose.onNodeWithText("수정 닫기").performScrollTo().performClick()
+                compose.onNodeWithTag("library-nav-back").performClick()
                 awaitText(CUE_PROMPT)
             }
         } finally {
@@ -410,7 +425,9 @@ class DiscoveryIntegrationTest {
     private companion object {
         const val UI_TIMEOUT_MILLIS = 60_000L
         const val CUSTOM_CATEGORY_NAME = "에뮬레이터분류"
-        const val CUE_PROMPT = "나중에 어떤 말로 찾을까요?"
+        const val CUE_PROMPT = "검색을 위한 메모"
+        const val EXCEL_REASON = "분류에 반영된 표현 · 엑셀"
+        const val MANUAL_SELECTION_LABEL = "직접 선택"
         const val REAPPLY_SCREENSHOT_PATH = "/data/local/tmp/link-vault-reapply.png"
         val FIXED_CLASSIFICATION_STATES = setOf(
             "pending",

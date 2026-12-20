@@ -5,11 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -27,7 +30,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -40,6 +47,8 @@ import com.linkvault.app.auth.AccountClientException
 import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
+import com.linkvault.app.ui.SectionTitle
+import com.linkvault.app.ui.StatusMessage
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
@@ -120,13 +129,9 @@ fun ClassificationControls(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "카테고리",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
+            SectionTitle("분류")
             TextButton(onClick = { showCategoryManagement = !showCategoryManagement }) {
-                Text(if (showCategoryManagement) "관리 닫기" else "카테고리 관리")
+                Text(if (showCategoryManagement) "관리 닫기" else "분류 관리")
             }
         }
         if (state.item.manualOverride == true) {
@@ -151,12 +156,12 @@ fun ClassificationControls(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.small,
             ) {
-                Text("카테고리 다시 불러오기")
+                Text("분류 다시 불러오기")
             }
         }
         if (state.missingSelectedCategoryIds.isNotEmpty() && !showCategoryManagement) {
             Text(
-                text = "더 이상 사용할 수 없는 카테고리가 선택되어 있어요.",
+                text = "더 이상 사용할 수 없는 분류가 선택되어 있어요.",
                 color = MaterialTheme.colorScheme.error,
             )
             OutlinedButton(
@@ -164,7 +169,7 @@ fun ClassificationControls(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.small,
             ) {
-                Text("카테고리 확인")
+                Text("분류 확인")
             }
         }
 
@@ -177,14 +182,14 @@ fun ClassificationControls(
         )
 
         state.message?.let { message ->
-            Text(
+            StatusMessage(
                 text = message,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold,
             )
         }
         state.actionError?.let { message ->
-            Text(message, color = MaterialTheme.colorScheme.error)
+            StatusMessage(message, color = MaterialTheme.colorScheme.error)
         }
 
         if (state.item.needsCuePrompt()) {
@@ -201,7 +206,7 @@ fun ClassificationControls(
                         fontWeight = FontWeight.Bold,
                     )
                     Text("나중에 떠올릴 만한 말을 메모에 남기면 더 쉽게 찾을 수 있어요.")
-                    Button(
+                    FilledTonalButton(
                         onClick = onEditNote,
                         enabled = !state.hasUnresolvedControlRequest,
                         modifier = Modifier.fillMaxWidth(),
@@ -226,12 +231,12 @@ fun ClassificationControls(
         if (showCategoryManagement) {
             HorizontalDivider()
             Text(
-                text = "카테고리 관리",
+                text = "분류 관리",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
             if (state.categoriesLoading && !state.hasCategorySnapshot) {
-                Text("카테고리를 불러오고 있어요.")
+                Text("분류를 불러오고 있어요.")
             }
             if (state.categoriesFromCache) {
                 val fetchedAt = state.categoriesFetchedAt?.let(::formatClassificationCacheTime)
@@ -249,40 +254,26 @@ fun ClassificationControls(
                     fontWeight = FontWeight.SemiBold,
                 )
                 state.categories.forEach { category ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = category.id in state.selectedCategoryIds,
-                            onCheckedChange = { controlsViewModel.toggleCategory(category.id) },
-                            enabled = !state.categorySelectionLocked,
-                            modifier = Modifier.testTag("classification-choice-${category.id}"),
-                        )
-                        Text(category.name)
-                    }
+                    CategoryCheckboxRow(
+                        label = category.name,
+                        checked = category.id in state.selectedCategoryIds,
+                        enabled = !state.categorySelectionLocked,
+                        onToggle = { controlsViewModel.toggleCategory(category.id) },
+                        modifier = Modifier.testTag("classification-choice-${category.id}"),
+                    )
                 }
-                state.missingSelectedCategoryIds.forEach { categoryId ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = true,
-                            onCheckedChange = { controlsViewModel.toggleCategory(categoryId) },
-                            enabled = !state.categorySelectionLocked,
-                        )
-                        Text(
-                            text = "사용할 수 없는 카테고리 · $categoryId",
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
+                state.missingSelectedCategoryIds.forEachIndexed { index, categoryId ->
+                    CategoryCheckboxRow(
+                        label = "더 이상 없는 분류 ${index + 1}",
+                        checked = true,
+                        enabled = !state.categorySelectionLocked,
+                        onToggle = { controlsViewModel.toggleCategory(categoryId) },
+                        labelColor = MaterialTheme.colorScheme.error,
+                    )
                 }
                 if (state.missingSelectedCategoryIds.isNotEmpty()) {
                     Text(
-                        text = "사용할 수 없는 카테고리를 해제한 뒤 다시 확인해 주세요.",
+                        text = "사용할 수 없는 분류를 해제한 뒤 다시 확인해 주세요.",
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -302,7 +293,7 @@ fun ClassificationControls(
                         Text("선택 저장")
                     }
                 } else {
-                    Text("최신 내용과 카테고리를 확인했어요. 선택을 검토한 뒤 다시 저장해 주세요.")
+                    Text("최신 내용과 분류를 확인했어요. 선택을 검토한 뒤 다시 저장해 주세요.")
                     Button(
                         onClick = controlsViewModel::confirmCategoriesAgain,
                         enabled = !state.categoryQueuing &&
@@ -332,7 +323,7 @@ fun ClassificationControls(
                             text = "자동 분류 다시 적용",
                             fontWeight = FontWeight.Bold,
                         )
-                        Text("직접 만든 카테고리는 유지하고 기본 카테고리를 다시 정리해요.")
+                        Text("직접 만든 분류는 유지하고 기본 분류를 다시 정리해요.")
                         Button(
                             onClick = controlsViewModel::confirmReclassify,
                             enabled = state.item.version != null &&
@@ -368,6 +359,38 @@ fun ClassificationControls(
     }
 }
 
+/** The whole row toggles, so TalkBack reads the name with the checked state and the label is tappable. */
+@Composable
+private fun CategoryCheckboxRow(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    labelColor: Color = Color.Unspecified,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onValueChange = { onToggle() },
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        Text(label, color = labelColor)
+    }
+}
+
 @Composable
 private fun CurrentCategoryReasons(
     item: LibraryItemDetail,
@@ -376,30 +399,38 @@ private fun CurrentCategoryReasons(
 ) {
     if (item.categoryRefs.isEmpty()) {
         Text(
-            text = "아직 카테고리가 없어요.",
+            text = "아직 분류가 없어요.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            text = "현재 카테고리",
+            text = "현재 분류",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.labelMedium,
         )
         item.categoryRefs.forEachIndexed { index, category ->
             val key = category.id ?: "category-$index"
+            val expanded = expandedCategoryId == key
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onCategoryClick(key) }
+                    .heightIn(min = 48.dp)
+                    .clickable(
+                        onClickLabel = if (expanded) "분류 설명 접기" else "분류 설명 보기",
+                        role = Role.Button,
+                    ) { onCategoryClick(key) }
+                    .semantics {
+                        stateDescription = if (expanded) "설명 펼침" else "설명 접힘"
+                    }
                     .testTag("current-category-$key")
-                    .padding(vertical = 7.dp),
+                    .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = category.name?.takeUnless(String::isBlank) ?: "이름 없는 카테고리",
+                    text = category.name?.takeUnless(String::isBlank) ?: "이름 없는 분류",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                 )
@@ -441,7 +472,7 @@ private fun ControlOutboxContent(
 ) {
     if (state.entries.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("카테고리 동기화", fontWeight = FontWeight.Bold)
+        Text("분류 동기화", fontWeight = FontWeight.Bold)
         state.entries.forEach { entry ->
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1369,10 +1400,10 @@ private fun OutboxEntry.controlKind(): ControlKind? = when {
 }
 
 private fun OutboxEntry.controlLabel(): String = when (controlKind()) {
-    ControlKind.CATEGORIES -> "카테고리 변경"
+    ControlKind.CATEGORIES -> "분류 변경"
     ControlKind.CUE_DISMISS -> "찾기 질문 나중에 보기"
     ControlKind.RECLASSIFY -> "자동 분류 다시 적용"
-    null -> "카테고리 변경"
+    null -> "분류 변경"
 }
 
 private fun OutboxState.controlQueueMessage(): String = when (this) {

@@ -7,6 +7,7 @@ import com.linkvault.app.attachment.AttachmentRepository
 import com.linkvault.app.auth.AccountAuthenticationRequiredException
 import com.linkvault.app.auth.AccountClient
 import com.linkvault.app.auth.AccountClientException
+import com.linkvault.app.auth.SIGN_IN_UNAVAILABLE_MESSAGE
 import com.linkvault.app.storage.CachedItem
 import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
@@ -72,7 +73,7 @@ class LibraryViewModel internal constructor(
         when {
             !client.isConfigured -> mutableUiState.value = mutableUiState.value.copy(
                 availability = LibraryAvailability.SignInRequired(
-                    client.configurationMessage ?: "로그인 설정이 필요해요.",
+                    client.configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
                 ),
                 isListLoading = false,
             )
@@ -2515,7 +2516,7 @@ private fun OutboxEntry.failureMessage(): String = when (errorCode) {
     "ITEM_NOT_FOUND" -> "보관한 링크를 찾지 못했어요. 목록을 새로고침해 주세요."
     "INVALID_BODY", "INVALID_REQUEST_BODY" -> "보관할 내용을 서버가 받지 못했어요. 입력 내용을 확인해 주세요."
     "ITEM_LIMIT_REACHED" -> "보관 가능한 링크 수를 모두 사용했어요."
-    "IDEMPOTENCY_MISMATCH" -> "같은 요청 ID에 다른 내용이 연결되어 저장하지 않았어요."
+    "IDEMPOTENCY_MISMATCH" -> "이전 요청과 내용이 달라 저장하지 않았어요."
     "ITEM_DELETED" -> "이미 삭제된 링크는 다시 처리할 수 없어요."
     "RATE_LIMITED" -> "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
     "DEPENDENCY_UNAVAILABLE" -> "서버가 일시적으로 요청을 처리할 수 없어요. 다시 시도해 주세요."
@@ -2542,7 +2543,7 @@ private fun AccountClientException.safeLibraryMessage(): String = when (code) {
     "VERSION_CONFLICT" -> "변경 충돌이 발생했어요. 최신 내용을 확인해 주세요."
     "INVALID_BODY" -> "보관할 내용을 서버가 받지 못했어요. 입력 내용을 확인해 주세요."
     "ITEM_LIMIT_REACHED" -> "보관 가능한 링크 수를 모두 사용했어요."
-    "IDEMPOTENCY_MISMATCH" -> "같은 요청 ID에 다른 내용이 연결되어 저장하지 않았어요."
+    "IDEMPOTENCY_MISMATCH" -> "이전 요청과 내용이 달라 저장하지 않았어요."
     "ITEM_DELETED" -> "이미 삭제된 링크는 다시 처리할 수 없어요."
     "RATE_LIMITED" -> "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
     "DEPENDENCY_UNAVAILABLE" -> "서버가 일시적으로 요청을 처리할 수 없어요. 다시 시도해 주세요."

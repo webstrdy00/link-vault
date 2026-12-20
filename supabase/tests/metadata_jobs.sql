@@ -1363,5 +1363,174 @@ select throws_ok(
   'failure storage accepts only the fixed short metadata error taxonomy'
 );
 
+-- Cue state after metadata processing ends without new text.
+update public.processing_jobs
+set next_run_at = pg_catalog.clock_timestamp() + interval '1 day'
+where kind = 'metadata'
+  and state in ('queued', 'retry');
+
+create function pg_temp.seed_cue_item(
+  p_item_id uuid,
+  p_job_id uuid,
+  p_cue_state text,
+  p_cue_flags jsonb
+)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+  perform pg_temp.seed_metadata_item(p_item_id, p_job_id);
+  update public.item_search
+  set cue_state = p_cue_state,
+      cue_flags = p_cue_flags
+  where item_id = p_item_id;
+end;
+$$;
+
+select pg_temp.seed_cue_item(
+  '56000000-0000-0000-0000-000000000001',
+  '66000000-0000-0000-0000-000000000001',
+  'pending',
+  '[]'::jsonb
+);
+insert into metadata_receipts (label, payload)
+values ('cue-terminal', public.library_claim_metadata_jobs(1));
+insert into metadata_receipts (label, payload)
+select 'cue-terminal-version', pg_catalog.jsonb_build_object('version', version)
+from public.items
+where id = '56000000-0000-0000-0000-000000000001';
+select is(
+  public.library_fail_metadata_job(
+    '66000000-0000-0000-0000-000000000001',
+    (select (payload #>> '{jobs,0,lease_token}')::uuid from metadata_receipts where label = 'cue-terminal'),
+    'ACCESS_DENIED',
+    null
+  ) ->> 'state',
+  'failed',
+  'a pending-cue item fails metadata permanently'
+);
+select ok(
+  (
+    select cue_state = 'missing' and cue_flags = '["metadata_failed"]'::jsonb
+    from public.item_search
+    where item_id = '56000000-0000-0000-0000-000000000001'
+  )
+  and (
+    select item.version = (receipt.payload ->> 'version')::integer + 1
+    from public.items as item, metadata_receipts as receipt
+    where item.id = '56000000-0000-0000-0000-000000000001'
+      and receipt.label = 'cue-terminal-version'
+  ),
+  'terminal metadata failure turns the pending cue into missing with a metadata_failed flag in one version'
+);
+
+select pg_temp.seed_cue_item(
+  '56000000-0000-0000-0000-000000000002',
+  '66000000-0000-0000-0000-000000000002',
+  'pending',
+  '[]'::jsonb
+);
+insert into metadata_receipts (label, payload)
+values ('cue-retry', public.library_claim_metadata_jobs(1));
+select is(
+  public.library_fail_metadata_job(
+    '66000000-0000-0000-0000-000000000002',
+    (select (payload #>> '{jobs,0,lease_token}')::uuid from metadata_receipts where label = 'cue-retry'),
+    'NETWORK_ERROR',
+    null
+  ) ->> 'state',
+  'retry',
+  'a retryable metadata failure is rescheduled'
+);
+select ok(
+  (
+    select cue_state = 'pending' and cue_flags = '[]'::jsonb
+    from public.item_search
+    where item_id = '56000000-0000-0000-0000-000000000002'
+  ),
+  'a scheduled metadata retry keeps the cue pending'
+);
+
+select pg_temp.seed_cue_item(
+  '56000000-0000-0000-0000-000000000003',
+  '66000000-0000-0000-0000-000000000003',
+  'limited',
+  '["generic_title", "short_text"]'::jsonb
+);
+insert into metadata_receipts (label, payload)
+values ('cue-limited', public.library_claim_metadata_jobs(1));
+select is(
+  public.library_fail_metadata_job(
+    '66000000-0000-0000-0000-000000000003',
+    (select (payload #>> '{jobs,0,lease_token}')::uuid from metadata_receipts where label = 'cue-limited'),
+    'INVALID_CONTENT',
+    null
+  ) ->> 'state',
+  'failed',
+  'an item with existing text fails metadata permanently'
+);
+select is(
+  (
+    select pg_catalog.jsonb_build_object('state', cue_state, 'flags', cue_flags)
+    from public.item_search
+    where item_id = '56000000-0000-0000-0000-000000000003'
+  ),
+  '{"state": "limited", "flags": ["generic_title", "metadata_failed", "short_text"]}'::jsonb,
+  'terminal failure keeps a text-derived cue state and inserts the flag in canonical order'
+);
+
+select pg_temp.seed_cue_item(
+  '56000000-0000-0000-0000-000000000004',
+  '66000000-0000-0000-0000-000000000004',
+  'pending',
+  '[]'::jsonb
+);
+insert into metadata_receipts (label, payload)
+values ('cue-empty-completion', public.library_claim_metadata_jobs(1));
+insert into metadata_receipts (label, payload)
+select 'cue-empty-completion-version', pg_catalog.jsonb_build_object('version', version)
+from public.items
+where id = '56000000-0000-0000-0000-000000000004';
+select is(
+  public.library_complete_metadata_job(
+    '66000000-0000-0000-0000-000000000004',
+    (select (payload #>> '{jobs,0,lease_token}')::uuid from metadata_receipts where label = 'cue-empty-completion'),
+    (select (payload ->> 'version')::integer from metadata_receipts where label = 'cue-empty-completion-version'),
+    pg_temp.metadata_result(null, null, null, 'partial'),
+    pg_temp.metadata_prepared(
+      '14000000-0000-0000-0000-000000000001',
+      '56000000-0000-0000-0000-000000000004',
+      (select (payload ->> 'version')::integer from metadata_receipts where label = 'cue-empty-completion-version'),
+      null,
+      null,
+      null
+    ) || '{"cue_state": "missing", "cue_flags": []}'::jsonb
+  ) ->> 'state',
+  'succeeded',
+  'a completion without new text still commits'
+);
+select ok(
+  (
+    select cue_state = 'missing' and cue_flags = '[]'::jsonb and text_revision = 1
+    from public.item_search
+    where item_id = '56000000-0000-0000-0000-000000000004'
+  )
+  and (
+    select item.version = (receipt.payload ->> 'version')::integer + 1
+      and item.text_revision = 1
+    from public.items as item, metadata_receipts as receipt
+    where item.id = '56000000-0000-0000-0000-000000000004'
+      and receipt.label = 'cue-empty-completion-version'
+  ),
+  'a completion without new text applies the finished cue without a new text revision'
+);
+
+select is(
+  private.cue_flags_with('["short_text", "generic_title"]'::jsonb, 'generic_title'),
+  '["generic_title", "short_text"]'::jsonb,
+  'adding an existing cue flag neither duplicates it nor breaks canonical order'
+);
+
 select * from finish();
 rollback;

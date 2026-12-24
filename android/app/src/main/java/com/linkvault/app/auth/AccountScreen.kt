@@ -55,6 +55,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.linkvault.app.R
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.ui.ScreenTitle
+import com.linkvault.app.ui.formatBytes
 import com.linkvault.app.ui.SectionTitle
 import com.linkvault.app.ui.StatusMessage
 
@@ -399,6 +400,7 @@ private fun ActiveContent(
         val usage = summary.usage
         if (limits != null && usage != null) {
             Text("사용 중인 항목 ${usage.activeItemCount}개 / ${limits.items}개")
+            Text("이미지 용량 ${formatBytes(usage.usedImageBytes)} / ${formatBytes(limits.imageBytes)}")
         } else {
             Text(
                 "사용량 정보를 확인할 수 없어요.",

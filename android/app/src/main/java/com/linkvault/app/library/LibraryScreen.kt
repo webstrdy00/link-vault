@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
@@ -109,6 +110,7 @@ fun LibraryScreen(
     incomingImageUri: Uri? = null,
     onIncomingImageConsumed: () -> Unit = {},
     onAdd: (() -> Unit)? = null,
+    onSaveAcceptedChange: (Boolean) -> Unit = {},
 ) {
     val sessionState by client.sessionState.collectAsState()
     val ownerId = sessionState.ownerId
@@ -142,9 +144,17 @@ fun LibraryScreen(
     )
     val onBackFromDetail =
         if (initialItemId != null) onBack else libraryViewModel::closeDetail
+    var confirmDiscardEdit by rememberSaveable { mutableStateOf(false) }
+    val leaveEdit: () -> Unit = {
+        if (state.edit?.hasUnsavedChanges == true) {
+            confirmDiscardEdit = true
+        } else {
+            libraryViewModel.cancelEdit()
+        }
+    }
     val navigateBack: () -> Unit = {
         when {
-            state.edit != null -> libraryViewModel.cancelEdit()
+            state.edit != null -> leaveEdit()
             state.delete != null -> libraryViewModel.cancelDeleteConfirmation()
             state.detail !is LibraryDetailState.None -> onBackFromDetail()
             else -> onBack()
@@ -161,6 +171,21 @@ fun LibraryScreen(
     }
     LaunchedEffect(libraryViewModel, state.receiptsAwaitingAcknowledgement) {
         libraryViewModel.acknowledgeSavedReceipts(state.receiptsAwaitingAcknowledgement)
+    }
+
+    val saveAccepted = state.saveStatus is LibrarySaveStatus.Queued ||
+        state.saveStatus is LibrarySaveStatus.Saved
+    LaunchedEffect(saveAccepted) {
+        onSaveAcceptedChange(saveAccepted)
+    }
+    if (confirmDiscardEdit && state.edit?.hasUnsavedChanges == true) {
+        DiscardEditDialog(
+            onDiscard = {
+                confirmDiscardEdit = false
+                libraryViewModel.cancelEdit()
+            },
+            onKeepEditing = { confirmDiscardEdit = false },
+        )
     }
 
     val rootAdd = onAdd.takeIf { state.detail is LibraryDetailState.None }
@@ -183,6 +208,7 @@ fun LibraryScreen(
                         state.edit != null || state.delete != null -> "상세로 돌아가기"
                         initialItemId != null -> "검색 결과로 돌아가기"
                         state.detail !is LibraryDetailState.None -> "보관함 목록으로 돌아가기"
+                        saveAccepted -> "보관함으로 돌아가기"
                         else -> "링크 입력으로 돌아가기"
                     },
                     onNavigate = navigateBack,
@@ -196,6 +222,15 @@ fun LibraryScreen(
                             ) {
                                 Icon(Icons.Outlined.Refresh, contentDescription = "보관함 새로고침")
                             }
+                        }
+                        val loaded = state.detail as? LibraryDetailState.Loaded
+                        if (isReady && loaded != null && state.edit == null) {
+                            DetailMoreMenu(
+                                item = loaded.item,
+                                enabled = state.delete == null,
+                                onBeginEdit = libraryViewModel::beginEdit,
+                                onBeginDelete = libraryViewModel::beginDelete,
+                            )
                         }
                     },
                 )
@@ -327,14 +362,12 @@ fun LibraryScreen(
                                         edit = state.edit,
                                         delete = state.delete,
                                         onOpenOriginal = onOpenOriginal,
-                                        onBeginEdit = libraryViewModel::beginEdit,
                                         onEditTitleChange = libraryViewModel::updateEditTitle,
                                         onEditNoteChange = libraryViewModel::updateEditNote,
                                         onSaveEdit = libraryViewModel::saveEdit,
-                                        onCancelEdit = libraryViewModel::cancelEdit,
+                                        onCancelEdit = leaveEdit,
                                         onLoadLatest = libraryViewModel::loadLatestForEdit,
                                         onConfirmAgain = libraryViewModel::confirmEditAgain,
-                                        onBeginDelete = libraryViewModel::beginDelete,
                                         onCancelDelete = libraryViewModel::cancelDeleteConfirmation,
                                         onConfirmDelete = libraryViewModel::confirmDelete,
                                         onLoadLatestDelete = libraryViewModel::loadLatestForDelete,
@@ -525,6 +558,7 @@ internal fun LibraryRootHeader(
                     .testTag("library-search"),
                 shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1012,10 +1046,9 @@ internal fun LibraryItemCard(
     item: LibraryItemSummary,
     onOpenDetail: (String) -> Unit,
 ) {
-    val source = item.source?.takeUnless(String::isBlank)?.let { value ->
-        DiscoverySource.entries.firstOrNull { it.apiValue == value }?.displayName ?: value
-    }
-    val date = formatLibraryDate(item.updatedAt ?: item.createdAt)
+    val source = sourceDisplayName(item.source)
+    // The list is ordered by saved time, so the visible date must be the same one.
+    val date = formatLibraryDate(item.createdAt)
     val categoryNames = item.categoryRefs.mapNotNull { it.name?.takeUnless(String::isBlank) }
     Column {
         Column(
@@ -1191,6 +1224,12 @@ private fun EmptyLibraryContent(
     }
 }
 
+private fun sourceDisplayName(source: String?): String? = source
+    ?.takeUnless(String::isBlank)
+    ?.let { value ->
+        DiscoverySource.entries.firstOrNull { it.apiValue == value }?.displayName ?: value
+    }
+
 private fun sourceMonogram(source: String): String {
     when (source) {
         "네이버 블로그" -> return "N"
@@ -1262,25 +1301,99 @@ private fun DetailFailureContent(
 }
 
 @Composable
+private fun DiscardEditDialog(
+    onDiscard: () -> Unit,
+    onKeepEditing: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onKeepEditing,
+        title = { Text("변경 내용을 버릴까요?") },
+        text = { Text("저장하지 않은 제목과 메모는 되돌릴 수 없어요.") },
+        confirmButton = {
+            TextButton(
+                onClick = onDiscard,
+                modifier = Modifier.testTag("edit-discard"),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+            ) {
+                Text("버리기")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onKeepEditing,
+                modifier = Modifier.testTag("edit-keep"),
+            ) {
+                Text("계속 수정")
+            }
+        },
+    )
+}
+
+@Composable
+private fun DetailMoreMenu(
+    item: LibraryItemDetail,
+    enabled: Boolean,
+    onBeginEdit: () -> Unit,
+    onBeginDelete: () -> Unit,
+) {
+    var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            enabled = enabled,
+            modifier = Modifier.testTag("detail-more"),
+        ) {
+            Icon(Icons.Outlined.MoreVert, contentDescription = "더보기")
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text("제목·메모 수정") },
+                onClick = {
+                    expanded = false
+                    onBeginEdit()
+                },
+                enabled = item.version != null,
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = "링크 삭제",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onBeginDelete()
+                },
+                enabled = item.version != null,
+                modifier = Modifier.testTag("delete-item"),
+            )
+        }
+    }
+}
+
+@Composable
 private fun DetailContent(
     detail: LibraryDetailState.Loaded,
     edit: LibraryEditUiState?,
     delete: LibraryDeleteUiState?,
     onOpenOriginal: (String) -> Unit,
-    onBeginEdit: () -> Unit,
     onEditTitleChange: (String) -> Unit,
     onEditNoteChange: (String) -> Unit,
     onSaveEdit: () -> Unit,
     onCancelEdit: () -> Unit,
     onLoadLatest: () -> Unit,
     onConfirmAgain: () -> Unit,
-    onBeginDelete: () -> Unit,
     onCancelDelete: () -> Unit,
     onConfirmDelete: () -> Unit,
     onLoadLatestDelete: () -> Unit,
 ) {
     val item = detail.item
-    var showMoreMenu by rememberSaveable(item.id) { mutableStateOf(false) }
     var showSavedContent by rememberSaveable(item.id) { mutableStateOf(false) }
     var showProcessingDetails by rememberSaveable(item.id) { mutableStateOf(false) }
     val deleteStatus = delete?.status
@@ -1338,47 +1451,6 @@ private fun DetailContent(
             return@Column
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box {
-                TextButton(
-                    onClick = { showMoreMenu = true },
-                    enabled = delete == null,
-                ) {
-                    Text("더보기")
-                }
-                DropdownMenu(
-                    expanded = showMoreMenu,
-                    onDismissRequest = { showMoreMenu = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("제목·메모 수정") },
-                        onClick = {
-                            showMoreMenu = false
-                            onBeginEdit()
-                        },
-                        enabled = item.version != null,
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "링크 삭제",
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        onClick = {
-                            showMoreMenu = false
-                            onBeginDelete()
-                        },
-                        enabled = item.version != null,
-                        modifier = Modifier.testTag("delete-item"),
-                    )
-                }
-            }
-        }
         if (detail.isCached) {
             Text(
                 text = "마지막 동기화 · ${detail.fetchedAt?.let(::formatCachedAt) ?: "시각 확인 불가"}",
@@ -1387,8 +1459,8 @@ private fun DetailContent(
             )
         }
         val sourceAndDate = listOfNotNull(
-            item.source?.takeUnless(String::isBlank),
-            formatLibraryDate(item.updatedAt ?: item.createdAt),
+            sourceDisplayName(item.source),
+            formatLibraryDate(item.createdAt)?.let { "$it 저장" },
         )
         if (sourceAndDate.isNotEmpty()) {
             Text(

@@ -837,7 +837,7 @@ private class ClassificationControlsViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                showActionError(error.classificationMessage("요청을 다시 대기열에 넣지 못했어요."))
+                showActionError(error.classificationMessage("요청을 다시 보내지 못했어요."))
             }
         }
     }

@@ -188,6 +188,16 @@ section {
 .policy-contact p:last-child {
   margin-bottom: 0;
 }
+.policy-jump a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 16px;
+  background: white;
+  border: 1px solid #075c48;
+  border-radius: 8px;
+  font-weight: 700;
+}
 .policy-back {
   max-width: none;
   margin: 24px 0 0;
@@ -278,6 +288,22 @@ li + li {
   }
   h1 br {
     display: none;
+  }
+  .draft {
+    padding-block: 12px;
+    line-height: 1.6;
+  }
+  .hero {
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .hero svg {
+    width: 56px;
+    height: 56px;
+  }
+  .hero .eyebrow,
+  .hero h1 {
+    margin-block: 8px;
   }
   .policy-heading,
   .policy-content {

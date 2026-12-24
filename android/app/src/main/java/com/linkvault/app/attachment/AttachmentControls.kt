@@ -54,6 +54,7 @@ import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
 import com.linkvault.app.ui.SectionTitle
 import com.linkvault.app.ui.StatusMessage
+import com.linkvault.app.ui.formatBytes
 
 @Composable
 fun AttachmentControls(
@@ -231,7 +232,7 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
         ) {
             when {
                 state.item.activeAsset != null ->
-                    Text("서버에 저장된 활성 이미지가 있어요.")
+                    Text("서버에 저장된 이미지가 있어요.")
                 state.localStage != AttachmentLocalStage.IDLE ||
                     state.pendingAttachments.isNotEmpty() ->
                     Text("새 이미지를 준비하거나 전송하고 있어요.")
@@ -243,11 +244,11 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
             }
             when (state.localStage) {
                 AttachmentLocalStage.PREPARING -> StatusLine(
-                    message = "선택한 원본은 바꾸지 않고 기기 안에서 업로드 사본을 준비하고 있어요.",
+                    message = "이미지를 보낼 준비를 하고 있어요. 원본은 바뀌지 않아요.",
                     busy = true,
                 )
                 AttachmentLocalStage.OCR_RUNNING ->
-                    Text("업로드 사본을 기기에 준비했어요.")
+                    Text("이미지를 보낼 준비를 마쳤어요.")
                 AttachmentLocalStage.QUEUED -> Text("기기에 보관됨 · 전송 대기 중")
                 AttachmentLocalStage.FAILED -> Text(
                     "기기에서 이미지를 준비하지 못했어요.",
@@ -266,10 +267,10 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
             }
         }
 
-        AttachmentInfoSection(title = "텍스트 인식 (OCR)") {
+        AttachmentInfoSection(title = "이미지 속 글자") {
             when {
                 state.localStage == AttachmentLocalStage.OCR_RUNNING ->
-                    StatusLine("기기에서 OCR을 실행하고 있어요.", busy = true)
+                    StatusLine("이미지 속 글자를 읽고 있어요.", busy = true)
                 state.item.activeAsset != null -> Text(
                     ocrStatusMessage(state.item),
                     style = if (state.item.ocrState == "failed") {
@@ -284,18 +285,18 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
                     },
                 )
                 state.localOcrFailed -> Text(
-                    "OCR은 실패했지만 이미지 준비나 업로드 실패를 뜻하지 않아요.",
+                    "글자를 읽지 못했어요. 이미지 첨부에는 영향이 없어요.",
                     color = MaterialTheme.colorScheme.error,
                 )
                 else -> Text(
-                    "이미지를 첨부하면 글자를 인식해 검색 가능한 텍스트로 저장해요.",
+                    "이미지를 첨부하면 이미지 속 글자로도 검색할 수 있어요.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (state.localOcrFailed && state.item.activeAsset != null) {
                 Text(
-                    "OCR은 실패했지만 이미지 준비나 업로드 실패를 뜻하지 않아요.",
+                    "글자를 읽지 못했어요. 이미지 첨부에는 영향이 없어요.",
                     color = MaterialTheme.colorScheme.error,
                 )
             }
@@ -352,7 +353,7 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
                         }
                         if (state.item.extractionMeta.hasTruncatedText) {
                             Text(
-                                "수집된 메타데이터 일부는 저장 길이 제한에 맞춰 잘렸어요.",
+                                "링크 정보가 길어 일부만 저장했어요.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -555,7 +556,7 @@ private fun DeleteConfirmation(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "이 이미지를 삭제할까요? 확인한 버전으로만 요청하며, 서버 처리가 끝날 때까지 기존 이미지를 보여요.",
+                text = "이 이미지를 삭제할까요? 삭제가 끝날 때까지는 이미지가 보일 수 있어요.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
@@ -632,7 +633,7 @@ private fun PendingAttachmentContent(
                 )
                 if (pending.ocrState == AttachmentOcrState.FAILED) {
                     Text(
-                        "OCR은 실패했지만 이미지 업로드는 계속할 수 있어요.",
+                        "글자를 읽지 못했지만 이미지는 계속 보낼 수 있어요.",
                         color = if (needsAttention) {
                             MaterialTheme.colorScheme.onErrorContainer
                         } else {
@@ -675,7 +676,7 @@ private fun PendingAttachmentContent(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp),
                         ) {
-                            Text("기기 사본과 대기 작업 버리기")
+                            Text("첨부 취소하고 버리기")
                         }
                     }
                     AttachmentStage.CONFLICT -> {
@@ -691,7 +692,7 @@ private fun PendingAttachmentContent(
                                 Text("최신 내용 확인")
                             }
                         } else {
-                            Text("준비한 기기 사본은 보존돼 있어요. 자동으로 버전을 바꾸지 않았어요.")
+                            Text("준비한 이미지는 기기에 그대로 있어요. 최신 내용을 확인했다면 다시 첨부해 주세요.")
                             Button(
                                 onClick = onConfirmAgain,
                                 enabled = enabled,
@@ -700,7 +701,7 @@ private fun PendingAttachmentContent(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp),
                             ) {
-                                Text("확인한 버전으로 새 첨부 요청")
+                                Text("다시 첨부")
                             }
                         }
                         TextButton(
@@ -711,11 +712,11 @@ private fun PendingAttachmentContent(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp),
                         ) {
-                            Text("기기 사본과 대기 작업 버리기")
+                            Text("첨부 취소하고 버리기")
                         }
                     }
                     AttachmentStage.EXPIRED -> {
-                        Text("만료된 기기 사본은 다시 사용할 수 없어요. 버린 뒤 이미지를 새로 선택해 주세요.")
+                        Text("보낼 수 있는 시간이 지났어요. 버린 뒤 이미지를 새로 선택해 주세요.")
                         TextButton(
                             onClick = onDiscard,
                             enabled = enabled,
@@ -724,7 +725,7 @@ private fun PendingAttachmentContent(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp),
                         ) {
-                            Text("만료된 대기 작업 버리기")
+                            Text("버리기")
                         }
                     }
                     else -> Unit
@@ -834,7 +835,7 @@ private fun PendingCommandContent(
                                 Text("최신 내용 확인")
                             }
                         } else if (review.targetStillCurrent) {
-                            Text("자동으로 최신 버전에 다시 적용하지 않았어요.")
+                            Text("최신 내용을 확인했다면 다시 요청해 주세요.")
                             Button(
                                 onClick = onConfirmAgain,
                                 enabled = enabled,
@@ -843,7 +844,7 @@ private fun PendingCommandContent(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp),
                             ) {
-                                Text("확인한 버전으로 새 요청")
+                                Text("다시 요청")
                             }
                         } else {
                             Text(
@@ -875,42 +876,42 @@ private fun activeAssetDescription(asset: LibraryActiveAsset): String =
 
 private fun ocrStatusMessage(item: LibraryItemDetail): String = when (item.ocrState) {
     "ready" -> if (item.activeAsset?.ocrTruncated == true) {
-        "OCR 텍스트를 저장 길이 제한에 맞춰 저장했어요."
+        "이미지 속 글자가 많아 일부만 저장했어요."
     } else {
-        "OCR 텍스트가 저장돼 있어요."
+        "이미지 속 글자를 저장했어요. 검색에 사용돼요."
     }
-    "failed" -> "OCR은 실패했지만 서버의 이미지는 정상적으로 유지돼요."
-    "not_requested" -> "저장된 OCR 텍스트가 없어요."
-    "pending" -> "OCR 상태를 확인하고 있어요."
-    else -> "OCR 상태를 확인할 수 없어요."
+    "failed" -> "글자를 읽지 못했어요. 이미지는 그대로 저장돼 있어요."
+    "not_requested" -> "저장된 이미지 속 글자가 없어요."
+    "pending" -> "이미지 속 글자를 확인하고 있어요."
+    else -> "이미지 속 글자 상태를 확인할 수 없어요."
 }
 
 internal fun metadataStatusMessage(item: LibraryItemDetail): String = when (item.metadataState) {
-    "ready" -> "메타데이터 조회를 완료했어요. 페이지 전체 보존을 의미하지는 않아요."
-    "partial" -> "일부 메타데이터만 저장됐어요."
-    "unsupported" -> "링크 정보를 가져오지 못했어요. 다시 조회해 현재 지원 여부를 확인할 수 있어요."
-    "failed" -> "메타데이터 조회를 완료하지 못했어요."
-    "queued" -> "서버에서 메타데이터 조회를 기다리고 있어요."
-    "running" -> "서버에서 메타데이터를 조회하고 있어요."
-    else -> "메타데이터 상태를 확인할 수 없어요."
+    "ready" -> "링크 정보를 가져왔어요. 페이지 전체가 저장되지는 않아요."
+    "partial" -> "링크 정보를 일부만 가져왔어요."
+    "unsupported" -> "이 링크의 정보를 가져올 수 없어요. 나중에 다시 시도할 수 있어요."
+    "failed" -> "링크 정보를 가져오지 못했어요."
+    "queued" -> "링크 정보를 가져오려고 기다리고 있어요."
+    "running" -> "링크 정보를 가져오고 있어요."
+    else -> "링크 정보 상태를 확인할 수 없어요."
 }
 
 private fun AttachmentStage.queueMessage(): String = when (this) {
-    AttachmentStage.RESERVE -> "서버 공간 예약 대기 중"
+    AttachmentStage.RESERVE -> "전송 준비 중"
     AttachmentStage.UPLOAD -> "이미지 전송 중"
-    AttachmentStage.COMPLETE -> "서버 검증 완료 요청 중"
-    AttachmentStage.SAVED -> "서버 업로드 완료 적용 중"
+    AttachmentStage.COMPLETE -> "전송 확인 중"
+    AttachmentStage.SAVED -> "저장 마무리 중"
     AttachmentStage.RETRY -> "연결되면 다시 전송"
     AttachmentStage.WAITING_LOGIN -> "로그인 후 전송"
-    AttachmentStage.CONFLICT -> "최신 버전과 충돌 · 확인 필요"
-    AttachmentStage.EXPIRED -> "요청 만료 · 확인 필요"
+    AttachmentStage.CONFLICT -> "다른 변경과 겹침 · 확인 필요"
+    AttachmentStage.EXPIRED -> "시간 초과 · 확인 필요"
     AttachmentStage.FAILED -> "이미지 전송 실패"
 }
 
 private fun OutboxEntry.attachmentCommandLabel(): String = when {
     method == "DELETE" -> "이미지 삭제"
-    method == "PATCH" -> "OCR 저장"
-    else -> "메타데이터 다시 조회"
+    method == "PATCH" -> "이미지 속 글자 저장"
+    else -> "링크 정보 다시 가져오기"
 }
 
 private fun OutboxState.commandQueueMessage(): String = when (this) {
@@ -919,16 +920,16 @@ private fun OutboxState.commandQueueMessage(): String = when (this) {
     OutboxState.RETRY -> "연결되면 다시 전송"
     OutboxState.WAITING_LOGIN -> "로그인 후 전송"
     OutboxState.FAILED -> "서버 요청 실패"
-    OutboxState.CONFLICT -> "최신 버전과 충돌"
-    OutboxState.EXPIRED -> "요청 만료 · 최신 내용 확인 필요"
-    OutboxState.SAVED -> "서버 응답 적용 중"
+    OutboxState.CONFLICT -> "다른 변경과 겹침 · 확인 필요"
+    OutboxState.EXPIRED -> "시간 초과 · 확인 필요"
+    OutboxState.SAVED -> "저장 마무리 중"
 }
 
 private fun attachmentFailureMessage(code: String): String = when (code) {
     "VERSION_CONFLICT" -> "다른 변경이 먼저 저장되어 최신 내용 확인이 필요해요."
     "ASSET_RESERVATION_EXISTS" -> "이미 다른 이미지 첨부가 진행 중이에요."
     "STORAGE_LIMIT_REACHED" -> "이미지 저장 용량 한도에 도달했어요."
-    "RESERVATION_EXPIRED" -> "서버 이미지 공간 예약이 만료됐어요."
+    "RESERVATION_EXPIRED" -> "이미지를 보낼 수 있는 시간이 지났어요."
     "RATE_LIMITED" -> "요청이 많아 잠시 뒤 다시 시도해야 해요."
     else -> "이미지 작업을 완료하지 못했어요."
 }
@@ -936,15 +937,9 @@ private fun attachmentFailureMessage(code: String): String = when (code) {
 internal fun commandFailureMessage(code: String): String = when (code) {
     "VERSION_CONFLICT" -> "다른 변경이 먼저 저장되어 최신 내용 확인이 필요해요."
     "ASSET_NOT_ACTIVE" -> "대상 이미지가 더 이상 현재 이미지가 아니에요."
-    "METADATA_UNSUPPORTED" -> "이 주소는 메타데이터 조회를 지원하지 않아요."
+    "METADATA_UNSUPPORTED" -> "이 주소는 링크 정보를 가져올 수 없어요."
     "RATE_LIMITED" -> "요청이 많아 잠시 뒤 다시 시도해야 해요."
     else -> "서버 요청을 완료하지 못했어요."
-}
-
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1_000_000L -> "%.1f MB".format(bytes / 1_000_000.0)
-    bytes >= 1_000L -> "%.1f KB".format(bytes / 1_000.0)
-    else -> "$bytes B"
 }
 
 private val ATTACHMENT_UPLOADING_STAGES = setOf(

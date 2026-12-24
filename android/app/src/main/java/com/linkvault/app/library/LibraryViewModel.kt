@@ -1735,7 +1735,7 @@ class LibraryViewModel internal constructor(
                         deletionNotice = if (receipt.alreadyDeleted) {
                             "서버에 이미 없던 링크를 이 기기에서도 삭제 완료로 정리했어요. 되돌릴 수 없어요."
                         } else {
-                            "링크를 목록에서 숨겼어요. 서버가 저장된 사본을 백그라운드에서 물리적으로 정리 중이며 되돌릴 수 없어요."
+                            "링크를 목록에서 숨겼어요. 저장된 자료를 정리하는 중이며 되돌릴 수 없어요."
                         },
                     )
                     if (deletion?.itemId == deletedId) {
@@ -2372,7 +2372,12 @@ data class LibraryEditUiState(
     val form: LibraryEditForm,
     val status: LibraryEditStatus = LibraryEditStatus.Idle,
     val latestError: String? = null,
-)
+) {
+    /** True while leaving the form would lose text that no request has captured yet. */
+    val hasUnsavedChanges: Boolean
+        get() = status.allowsEditing() &&
+            (form.title != originalTitle.orEmpty() || form.note != originalNote.orEmpty())
+}
 
 data class LibraryDeleteUiState(
     val itemId: String,

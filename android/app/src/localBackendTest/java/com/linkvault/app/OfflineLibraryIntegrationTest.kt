@@ -167,7 +167,7 @@ class OfflineLibraryIntegrationTest {
             }.exceptionOrNull()
             assertTrue(rejected is com.linkvault.app.auth.AccountClientException)
             assertEquals(owner, app.accountClient.sessionUserId())
-            compose.onNodeWithText("더보기").performScrollTo().performClick()
+            compose.onNodeWithTag("detail-more").performClick()
             compose.onNodeWithText("제목·메모 수정").performScrollTo().performClick()
             val current = app.accountClient.libraryRequest(owner, "/items/${argument("fixtureItemId")}")
             app.accountClient.libraryRequest(

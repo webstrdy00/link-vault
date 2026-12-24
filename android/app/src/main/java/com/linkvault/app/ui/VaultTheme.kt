@@ -134,17 +134,17 @@ private val VaultTypography = Typography(
         lineBreak = ParagraphLineBreak,
     ),
     labelLarge = TextStyle(
-        fontFamily = VaultFontFamily, fontWeight = FontWeight.Medium,
+        fontFamily = VaultFontFamily, fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp, lineHeight = 20.sp,
         lineBreak = LabelLineBreak,
     ),
     labelMedium = TextStyle(
-        fontFamily = VaultFontFamily, fontWeight = FontWeight.Medium,
+        fontFamily = VaultFontFamily, fontWeight = FontWeight.Normal,
         fontSize = 12.sp, lineHeight = 18.sp,
         lineBreak = LabelLineBreak,
     ),
     labelSmall = TextStyle(
-        fontFamily = VaultFontFamily, fontWeight = FontWeight.Medium,
+        fontFamily = VaultFontFamily, fontWeight = FontWeight.Normal,
         fontSize = 11.sp, lineHeight = 16.sp,
         lineBreak = LabelLineBreak,
     ),

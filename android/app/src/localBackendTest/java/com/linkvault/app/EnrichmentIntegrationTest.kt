@@ -250,14 +250,14 @@ class EnrichmentIntegrationTest {
             compose.onNodeWithText("세부 정보 보기").performScrollTo().performClick()
         }
         val possibleMessages = listOf(
-            "메타데이터 조회를 완료했어요. 페이지 전체 보존을 의미하지는 않아요.",
-            "일부 메타데이터만 저장됐어요.",
-            "링크 정보를 가져오지 못했어요. 다시 조회해 현재 지원 여부를 확인할 수 있어요.",
-            "메타데이터 조회를 완료하지 못했어요.",
+            "링크 정보를 가져왔어요. 페이지 전체가 저장되지는 않아요.",
+            "링크 정보를 일부만 가져왔어요.",
+            "이 링크의 정보를 가져올 수 없어요. 나중에 다시 시도할 수 있어요.",
+            "링크 정보를 가져오지 못했어요.",
             // A retryable fetch failure (the fixture host never resolves) waits in the queue.
-            "서버에서 메타데이터 조회를 기다리고 있어요.",
-            "서버에서 메타데이터를 조회하고 있어요.",
-            "메타데이터 상태를 확인할 수 없어요.",
+            "링크 정보를 가져오려고 기다리고 있어요.",
+            "링크 정보를 가져오고 있어요.",
+            "링크 정보 상태를 확인할 수 없어요.",
         )
         assertTrue(
             "metadata has a separate bounded UI state",
@@ -421,7 +421,7 @@ class EnrichmentIntegrationTest {
             openFixtureDetail()
             awaitText("이미지 첨부 ·", substring = true)
             setNetwork(enabled = true)
-            awaitText("서버에 저장된 활성 이미지가 있어요.", timeoutMillis = SERVER_TIMEOUT_MILLIS)
+            awaitText("서버에 저장된 이미지가 있어요.", timeoutMillis = SERVER_TIMEOUT_MILLIS)
             awaitTag("attachment-preview", timeoutMillis = SERVER_TIMEOUT_MILLIS)
             awaitPreviewImage()
             assertMetadataUiIsIndependent()
@@ -451,9 +451,9 @@ class EnrichmentIntegrationTest {
             // The top bar is fixed, so there is no scroll container to scroll it into view.
             compose.onNodeWithTag("library-nav-back").performClick()
             openFixtureDetail()
-            awaitText("OCR은 실패했지만 서버의 이미지는 정상적으로 유지돼요.")
+            awaitText("글자를 읽지 못했어요. 이미지는 그대로 저장돼 있어요.")
             clickTag("attachment-ocr-retry")
-            awaitText("OCR 텍스트가 저장돼 있어요.", timeoutMillis = SERVER_TIMEOUT_MILLIS)
+            awaitText("이미지 속 글자를 저장했어요. 검색에 사용돼요.", timeoutMillis = SERVER_TIMEOUT_MILLIS)
             val retriedOcr = currentItem()
             assertEquals("ready", retriedOcr.getValue("ocr_state").jsonPrimitive.content)
             assertEquals(firstAssetId, (retriedOcr.getValue("active_asset") as JsonObject)
@@ -480,7 +480,7 @@ class EnrichmentIntegrationTest {
                 .performScrollTo()
                 .performClick()
             openFixtureDetail()
-            awaitText("서버에 저장된 활성 이미지가 있어요.")
+            awaitText("서버에 저장된 이미지가 있어요.")
             val beforeReplacement = currentItem()
             val expectedReplacementVersion = beforeReplacement.getValue("version").jsonPrimitive.long
             val firstAssetId = (beforeReplacement.getValue("active_asset") as JsonObject)

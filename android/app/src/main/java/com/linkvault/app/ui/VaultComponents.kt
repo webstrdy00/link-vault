@@ -26,6 +26,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 
+/** Decimal units, matching the byte limits the server reports. */
+internal fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_000_000L -> "%.1f MB".format(bytes / 1_000_000.0)
+    bytes >= 1_000L -> "%.1f KB".format(bytes / 1_000.0)
+    else -> "$bytes B"
+}
+
 /** Single entry point for adding a link, shared by every root tab so it stays in one place. */
 @Composable
 fun CaptureFab(

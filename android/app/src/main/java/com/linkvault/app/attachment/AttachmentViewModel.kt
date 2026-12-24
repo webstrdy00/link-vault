@@ -236,7 +236,7 @@ internal class AttachmentViewModel(
         ) {
             if (activeId != awaitedAsset) {
                 mutableUiState.value = mutableUiState.value.copy(
-                    message = "완료된 이미지보다 더 새로운 활성 이미지가 있어 이전 완료를 적용하지 않았어요.",
+                    message = "더 최근 이미지가 있어 이전 이미지로 바꾸지 않았어요.",
                 )
             }
             awaitingAssetId = null
@@ -274,7 +274,7 @@ internal class AttachmentViewModel(
                 (previousCommandReview != null &&
                     item.version != previousCommandReview.reviewedVersion)
             ) {
-                "링크 버전이 다시 바뀌었어요. 최신 내용을 다시 확인해 주세요."
+                "링크 내용이 다시 바뀌었어요. 최신 내용을 다시 확인해 주세요."
             } else {
                 mutableUiState.value.message
             },
@@ -335,9 +335,9 @@ internal class AttachmentViewModel(
                     queuedIncomingOperationId = token.operationId.takeIf { isIncomingImage },
                     queuedIncomingUri = uri.toString().takeIf { isIncomingImage },
                     message = if (ocr.state == OcrState.FAILED) {
-                        "이미지는 전송 대기열에 보관했어요. OCR은 실패했지만 이미지 업로드는 계속돼요."
+                        "이미지를 기기에 보관했고 연결되면 보내요. 이미지 속 글자는 읽지 못했어요."
                     } else {
-                        "이미지와 기기 OCR 결과를 전송 대기열에 보관했어요."
+                        "이미지와 이미지 속 글자를 기기에 보관했어요. 연결되면 보내요."
                     },
                     actionError = null,
                 )
@@ -348,7 +348,7 @@ internal class AttachmentViewModel(
                 mutableUiState.value = mutableUiState.value.copy(
                     localStage = AttachmentLocalStage.FAILED,
                     localOcrFailed = false,
-                    actionError = error.attachmentMessage("이미지를 준비해 대기열에 보관하지 못했어요."),
+                    actionError = error.attachmentMessage("이미지를 기기에 보관하지 못했어요."),
                 )
             } finally {
                 if (!queueOwnsFile) runCatching { preparedFile?.delete() }
@@ -462,9 +462,9 @@ internal class AttachmentViewModel(
                     localOcrFailed = ocr.state == OcrState.FAILED,
                     actionRunning = false,
                     message = if (ocr.state == OcrState.FAILED) {
-                        "OCR을 완료하지 못한 상태를 저장 대기열에 보관했어요. 이미지는 그대로 유지돼요."
+                        "이미지 속 글자를 읽지 못했어요. 이미지는 그대로예요."
                     } else {
-                        "새 OCR 결과를 저장 대기열에 보관했어요."
+                        "새로 읽은 글자를 기기에 보관했어요. 연결되면 보내요."
                     },
                 )
             } catch (error: CancellationException) {
@@ -474,7 +474,7 @@ internal class AttachmentViewModel(
                 mutableUiState.value = mutableUiState.value.copy(
                     localStage = AttachmentLocalStage.IDLE,
                     actionRunning = false,
-                    actionError = error.attachmentMessage("현재 이미지를 받아 OCR을 다시 실행하지 못했어요."),
+                    actionError = error.attachmentMessage("이미지 속 글자를 다시 읽지 못했어요."),
                 )
             } finally {
                 downloadedBytes?.fill(0)
@@ -489,9 +489,9 @@ internal class AttachmentViewModel(
         val entry = mutableUiState.value.pendingAttachments.firstOrNull {
             it.operationId == operationId && it.stage == AttachmentStage.FAILED
         } ?: return
-        launchAction("이미지 전송을 다시 대기열에 넣지 못했어요.") {
+        launchAction("이미지 전송을 다시 시작하지 못했어요.") {
             attachments.retry(boundOwner, entry.operationId)
-            mutableUiState.value = mutableUiState.value.copy(message = "이미지 전송을 다시 대기열에 넣었어요.")
+            mutableUiState.value = mutableUiState.value.copy(message = "이미지를 다시 보낼게요.")
         }
     }
 
@@ -501,13 +501,13 @@ internal class AttachmentViewModel(
         val entry = mutableUiState.value.pendingAttachments.firstOrNull {
             it.operationId == operationId && it.stage in DISCARDABLE_ATTACHMENT_STAGES
         } ?: return
-        launchAction("이미지 대기 작업을 버리지 못했어요.") {
+        launchAction("이미지 첨부를 취소하지 못했어요.") {
             attachments.discard(boundOwner, entry.operationId)
             mutableUiState.value = mutableUiState.value.copy(
                 queueReview = null,
                 localStage = AttachmentLocalStage.IDLE,
                 localOcrFailed = false,
-                message = "이미지 대기 작업과 기기 사본을 버렸어요. 서버의 기존 이미지는 그대로예요.",
+                message = "이미지 첨부를 취소했어요. 이미 저장된 이미지는 그대로예요.",
             )
         }
     }
@@ -537,7 +537,7 @@ internal class AttachmentViewModel(
             it.operationId == review.operationId &&
                 it.stage == AttachmentStage.CONFLICT
         } ?: return
-        launchAction("이미지 첨부를 새 요청으로 다시 만들지 못했어요.") {
+        launchAction("이미지를 다시 첨부하지 못했어요.") {
             val replacement = attachments.confirmLatest(
                 ownerId = boundOwner,
                 oldOperationId = entry.operationId,
@@ -549,7 +549,7 @@ internal class AttachmentViewModel(
             mutableUiState.value = mutableUiState.value.copy(
                 queueReview = null,
                 localStage = AttachmentLocalStage.QUEUED,
-                message = "확인한 최신 버전으로 새 이미지 첨부 요청을 만들었어요.",
+                message = "이미지를 기기에 보관했어요. 연결되면 다시 보내요.",
             )
         }
     }
@@ -561,9 +561,9 @@ internal class AttachmentViewModel(
             it.requestId == requestId && it.state == OutboxState.FAILED &&
                 it.errorCode?.let(RETRYABLE_COMMAND_ERRORS::contains) == true
         } ?: return
-        launchAction("요청을 다시 대기열에 넣지 못했어요.") {
+        launchAction("요청을 다시 보내지 못했어요.") {
             outbox.retry(boundOwner, entry.requestId)
-            mutableUiState.value = mutableUiState.value.copy(message = "요청을 다시 대기열에 넣었어요.")
+            mutableUiState.value = mutableUiState.value.copy(message = "요청을 다시 보낼게요.")
         }
     }
 
@@ -659,9 +659,9 @@ internal class AttachmentViewModel(
                     },
                     commandReview = null,
                     message = when (kind) {
-                        AttachmentCommandKind.DELETE -> "이미지 삭제 요청을 이 기기에 보관했어요. 기존 이미지는 서버 처리가 끝날 때까지 보여요."
-                        AttachmentCommandKind.OCR -> "OCR 저장 요청을 이 기기에 보관했어요."
-                        AttachmentCommandKind.METADATA -> "메타데이터 다시 조회 요청을 이 기기에 보관했어요."
+                        AttachmentCommandKind.DELETE -> "이미지 삭제 요청을 기기에 보관했어요. 삭제가 끝날 때까지는 이미지가 보일 수 있어요."
+                        AttachmentCommandKind.OCR -> "이미지 속 글자를 기기에 보관했어요. 연결되면 보내요."
+                        AttachmentCommandKind.METADATA -> "링크 정보를 다시 가져오는 요청을 기기에 보관했어요. 연결되면 보내요."
                     },
                 )
             } catch (error: CancellationException) {
@@ -713,7 +713,7 @@ internal class AttachmentViewModel(
             awaitingAssetAfterVersion = entry.baseExpectedVersion
             mutableUiState.value = mutableUiState.value.copy(
                 localStage = AttachmentLocalStage.IDLE,
-                message = "이미지 업로드를 서버가 완료했어요. 새 활성 이미지를 확인하고 있어요.",
+                message = "이미지를 서버에 저장했어요. 화면을 새로 고치고 있어요.",
                 actionError = null,
                 refreshGeneration = mutableUiState.value.refreshGeneration + 1L,
             )
@@ -726,7 +726,7 @@ internal class AttachmentViewModel(
             consumedAttachmentReceipts -= entry.operationId
             if (!identityMatches()) return
             mutableUiState.value = mutableUiState.value.copy(
-                actionError = error.attachmentMessage("완료된 이미지 업로드를 화면에 반영하지 못했어요."),
+                actionError = error.attachmentMessage("이미지는 저장했지만 화면을 새로 고치지 못했어요."),
             )
         }
     }
@@ -777,7 +777,7 @@ internal class AttachmentViewModel(
             consumedOutboxReceipts -= entry.requestId
             if (!identityMatches()) return
             mutableUiState.value = mutableUiState.value.copy(
-                actionError = error.attachmentMessage("서버 완료 응답을 화면에 반영하지 못했어요."),
+                actionError = error.attachmentMessage("요청은 끝났지만 화면을 새로 고치지 못했어요."),
             )
         }
     }
@@ -790,13 +790,13 @@ internal class AttachmentViewModel(
         if (mutableUiState.value.item.activeAsset?.id == targetAssetId) {
             awaitingDeletedAssetId = targetAssetId
             mutableUiState.value = mutableUiState.value.copy(
-                message = "서버가 이미지 삭제를 접수했어요. 완료될 때까지 기존 이미지를 보여요.",
+                message = "이미지 삭제를 접수했어요. 삭제가 끝날 때까지는 이미지가 보일 수 있어요.",
                 actionError = null,
                 refreshGeneration = mutableUiState.value.refreshGeneration + 1L,
             )
         } else {
             mutableUiState.value = mutableUiState.value.copy(
-                message = "이전 이미지의 삭제 완료 응답이라 현재 이미지에는 적용하지 않았어요.",
+                message = "이전 이미지를 삭제했어요. 현재 이미지는 그대로예요.",
                 actionError = null,
             )
         }
@@ -811,7 +811,7 @@ internal class AttachmentViewModel(
             ?: throw IllegalArgumentException("OCR receipt path is invalid.")
         if (mutableUiState.value.item.activeAsset?.id != targetAssetId) {
             mutableUiState.value = mutableUiState.value.copy(
-                message = "이전 이미지의 OCR 완료 응답이라 현재 이미지에는 적용하지 않았어요.",
+                message = "이전 이미지에서 읽은 글자라 현재 이미지에는 적용하지 않았어요.",
                 actionError = null,
             )
             return
@@ -822,7 +822,7 @@ internal class AttachmentViewModel(
         }
         if (!isAtLeastVersion(detail, mutableUiState.value.item)) {
             mutableUiState.value = mutableUiState.value.copy(
-                message = "더 최신인 링크 상세가 있어 이전 OCR 완료 응답을 다시 적용하지 않았어요.",
+                message = "더 최신 내용이 있어 이전에 읽은 글자는 적용하지 않았어요.",
                 actionError = null,
             )
             return
@@ -834,9 +834,9 @@ internal class AttachmentViewModel(
         mutableUiState.value = mutableUiState.value.copy(
             localOcrFailed = detail.ocrState == "failed",
             message = if (detail.ocrState == "failed") {
-                "OCR 실패 상태를 저장했어요. 서버의 이미지는 그대로예요."
+                "이미지 속 글자를 읽지 못했어요. 이미지는 그대로예요."
             } else {
-                "새 OCR 결과를 저장했어요."
+                "새로 읽은 글자를 저장했어요."
             },
             actionError = null,
             refreshGeneration = mutableUiState.value.refreshGeneration + 1L,
@@ -849,7 +849,7 @@ internal class AttachmentViewModel(
         UUID.fromString(jobId)
         awaitingMetadata = true
         mutableUiState.value = mutableUiState.value.copy(
-            message = "서버가 메타데이터 다시 조회를 접수했어요. 완료 상태를 확인하고 있어요.",
+            message = "링크 정보를 다시 가져오고 있어요.",
             actionError = null,
             refreshGeneration = mutableUiState.value.refreshGeneration + 1L,
         )
@@ -1295,10 +1295,10 @@ private fun Throwable.attachmentMessage(fallback: String): String = when (this) 
         ImagePreparationFailure.ANIMATED_IMAGE -> "움직이는 이미지는 첨부할 수 없어요."
         ImagePreparationFailure.INVALID_IMAGE -> "이미지를 안전하게 열지 못했어요."
         ImagePreparationFailure.PIXEL_LIMIT_EXCEEDED -> "이미지 해상도가 너무 커요."
-        ImagePreparationFailure.OUTPUT_TOO_LARGE -> "업로드용으로 줄인 이미지가 여전히 너무 커요."
+        ImagePreparationFailure.OUTPUT_TOO_LARGE -> "이미지를 줄여도 여전히 너무 커요."
         ImagePreparationFailure.OUTPUT_WRITE_FAILED,
         ImagePreparationFailure.INVALID_DESTINATION,
-        -> "기기 안에 업로드용 이미지를 준비하지 못했어요."
+        -> "보낼 이미지를 준비하지 못했어요."
     }
     else -> fallback
 }

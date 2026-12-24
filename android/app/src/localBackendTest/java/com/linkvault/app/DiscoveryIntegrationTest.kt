@@ -303,7 +303,7 @@ class DiscoveryIntegrationTest {
                 expandProcessingDetails()
                 compose.onNodeWithText(CUE_PROMPT).assertDoesNotExist()
 
-                compose.onNodeWithText("더보기").performScrollTo().performClick()
+                compose.onNodeWithTag("detail-more").performClick()
                 awaitText("제목·메모 수정")
                 compose.onNodeWithText("제목·메모 수정").performScrollTo().performClick()
                 awaitText("변경 사항 저장")

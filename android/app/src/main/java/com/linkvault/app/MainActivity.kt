@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -183,6 +185,7 @@ class MainActivity : ComponentActivity() {
         var discoveryEntryId by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
         var saveUrl by rememberSaveable { mutableStateOf<String?>(null) }
         var saveSharedText by rememberSaveable { mutableStateOf("") }
+        var captureAccepted by rememberSaveable { mutableStateOf(false) }
 
         var input by rememberSaveable { mutableStateOf(capture.text) }
         var selectedUrl by rememberSaveable { mutableStateOf(capture.selectedUrl) }
@@ -208,7 +211,21 @@ class MainActivity : ComponentActivity() {
         var routedSessionGeneration by rememberSaveable { mutableStateOf<Long?>(null) }
         var routedSessionOwner by rememberSaveable { mutableStateOf<String?>(null) }
 
+        /** Clears the typed capture once its save request is durable, so it is not offered again. */
+        fun discardAcceptedCapture(): Boolean {
+            if (!captureAccepted) return false
+            captureAccepted = false
+            draftTouched = true
+            input = ""
+            selectedUrl = null
+            inputLimitExceeded = false
+            openError = null
+            app.persistCapture("", null)
+            return true
+        }
+
         fun openRoot(destination: RootDestination) {
+            discardAcceptedCapture()
             showCapture = false
             saveFlowActive = false
             showPrivacy = false
@@ -216,8 +233,17 @@ class MainActivity : ComponentActivity() {
             selectedRootOrdinal = destination.ordinal
         }
 
+        fun leaveSaveFlow() {
+            saveFlowActive = false
+            if (discardAcceptedCapture()) {
+                selectedRootOrdinal = RootDestination.LIBRARY.ordinal
+            } else {
+                showCapture = true
+            }
+        }
+
         fun closePrivateRoutes() {
-            val returnToCapture = saveFlowActive
+            val returnToCapture = saveFlowActive && !discardAcceptedCapture()
             saveFlowActive = false
             discoveryItemId = null
             saveUrl = null
@@ -276,6 +302,7 @@ class MainActivity : ComponentActivity() {
                 openError = null
                 selectedSharedImageIndex = if (capture.imageUris.size == 1) 0 else null
                 if (capture.isExternalShare) {
+                    captureAccepted = false
                     saveFlowActive = false
                     showPrivacy = false
                     discoveryItemId = null
@@ -292,10 +319,7 @@ class MainActivity : ComponentActivity() {
 
         BackHandler(enabled = showCapture || saveFlowActive || discoveryItemId != null) {
             when {
-                saveFlowActive -> {
-                    saveFlowActive = false
-                    showCapture = true
-                }
+                saveFlowActive -> leaveSaveFlow()
                 discoveryItemId != null -> discoveryItemId = null
                 showCapture -> showCapture = false
             }
@@ -315,11 +339,16 @@ class MainActivity : ComponentActivity() {
                     app.incomingImageStore.consume(draftId)
                 }
             }
+            // The shared image now belongs to an item; stop offering the same share again.
+            this@MainActivity.capture =
+                this@MainActivity.capture.copy(imageUris = emptyList(), isImageShare = false)
+            setIntent(Intent(this@MainActivity, MainActivity::class.java))
         }
         val openSaveFlow: (String?, String) -> Unit = { url, sharedText ->
             saveEntryId = UUID.randomUUID().toString()
             saveUrl = url
             saveSharedText = sharedText
+            captureAccepted = false
             showCapture = false
             showPrivacy = false
             discoveryItemId = null
@@ -378,7 +407,8 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(contentPadding)
-                    .consumeWindowInsets(contentPadding),
+                    .consumeWindowInsets(contentPadding)
+                    .centeredContentWidth(),
             ) {
                 when {
                     showCapture -> CaptureContent(
@@ -441,10 +471,8 @@ class MainActivity : ComponentActivity() {
                                 sharedText = saveSharedText,
                                 incomingImageUri = incomingImageDraft?.uri,
                                 onIncomingImageConsumed = consumeIncomingImage,
-                                onBack = {
-                                    saveFlowActive = false
-                                    showCapture = true
-                                },
+                                onBack = { leaveSaveFlow() },
+                                onSaveAcceptedChange = { accepted -> captureAccepted = accepted },
                                 onSignIn = { openRoot(RootDestination.ACCOUNT) },
                                 onOpenOriginal = openFromLibrary,
                             )
@@ -650,7 +678,7 @@ class MainActivity : ComponentActivity() {
                     shape = MaterialTheme.shapes.medium,
                 ) {
                     Text(
-                        text = "원문 URL을 확인하고 링크를 선택한 뒤 보관하세요. 원문 열기는 저장하지 않고 브라우저로 이동합니다.",
+                        text = "링크를 확인하고 ‘다음’을 누른 뒤, 이어지는 화면에서 저장하세요. 원문 열기는 저장하지 않고 브라우저로 이동합니다.",
                         modifier = Modifier.padding(16.dp),
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
@@ -660,7 +688,7 @@ class MainActivity : ComponentActivity() {
             if (capture.isImageShare) {
                 if (capture.imageUris.isEmpty()) {
                     Text(
-                        text = "이미지 공유 요청을 받았습니다. 사용할 수 있는 콘텐츠 URI가 없습니다.",
+                        text = "공유한 이미지를 불러올 수 없어요. 원래 앱에서 다시 공유해 주세요.",
                         color = MaterialTheme.colorScheme.error,
                     )
                 } else {
@@ -713,7 +741,7 @@ class MainActivity : ComponentActivity() {
                             text = "공유 이미지를 임시로 가져왔습니다.",
                             fontWeight = FontWeight.SemiBold,
                         )
-                        Text("원본은 변경하지 않았습니다. 이 임시 복사본은 24시간 동안 보관됩니다.")
+                        Text("원본은 변경하지 않았습니다. 가져온 이미지는 24시간 동안 임시로 보관됩니다.")
                         OutlinedButton(
                             onClick = { onAttachImportedImage(targetUrl, input) },
                             shape = MaterialTheme.shapes.small,
@@ -794,7 +822,7 @@ class MainActivity : ComponentActivity() {
                     .testTag("capture-save"),
                 shape = MaterialTheme.shapes.small,
             ) {
-                Text(if (parsed.urls.size > 1) "선택한 링크 보관" else "링크 보관")
+                Text("다음")
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -841,7 +869,7 @@ class MainActivity : ComponentActivity() {
             border = if (selected) {
                 BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             } else {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             },
             shape = MaterialTheme.shapes.medium,
         ) {
@@ -879,15 +907,15 @@ class MainActivity : ComponentActivity() {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                 )
             },
             colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                 selectedTextColor = MaterialTheme.colorScheme.onSurface,
                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                indicatorColor = MaterialTheme.colorScheme.primary,
             ),
             modifier = Modifier.testTag(testTag),
         )
@@ -902,6 +930,7 @@ class MainActivity : ComponentActivity() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .centeredContentWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -977,7 +1006,7 @@ class MainActivity : ComponentActivity() {
     private fun incomingImageErrorMessage(reason: IncomingImageCaptureFailure): String =
         when (reason) {
             IncomingImageCaptureFailure.INVALID_URI ->
-                "공유 이미지 주소를 사용할 수 없어요. content URI로 다시 공유해 주세요."
+                "공유한 이미지를 불러올 수 없어요. 원래 앱에서 다시 공유해 주세요."
             IncomingImageCaptureFailure.UNSUPPORTED_MIME_TYPE ->
                 "PNG, JPEG 또는 WebP 이미지만 가져올 수 있어요."
             IncomingImageCaptureFailure.SOURCE_UNAVAILABLE ->
@@ -1048,6 +1077,14 @@ class MainActivity : ComponentActivity() {
         return uris.distinctBy { uri -> uri.toString() }
     }
 }
+
+/** Keeps lines readable and controls within reach on tablets; phones are narrower than this. */
+private val CONTENT_MAX_WIDTH = 640.dp
+
+private fun Modifier.centeredContentWidth(): Modifier =
+    wrapContentWidth(Alignment.CenterHorizontally)
+        .widthIn(max = CONTENT_MAX_WIDTH)
+        .fillMaxWidth()
 
 private enum class RootDestination {
     LIBRARY,

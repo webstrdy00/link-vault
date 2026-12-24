@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -297,7 +296,7 @@ private fun SearchControls(
     val queryIssues = state.filterIssues.filter { it.field == DiscoveryFilterField.QUERY }
     val keyboardController = LocalSoftwareKeyboardController.current
     var showFilters by rememberSaveable { mutableStateOf(false) }
-    val searchShape = RoundedCornerShape(9.dp)
+    val searchShape = MaterialTheme.shapes.small
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Surface(
             modifier = Modifier
@@ -306,7 +305,7 @@ private fun SearchControls(
                 .border(
                     width = 1.dp,
                     color = if (queryIssues.isEmpty()) {
-                        MaterialTheme.colorScheme.outlineVariant
+                        MaterialTheme.colorScheme.outline
                     } else {
                         MaterialTheme.colorScheme.error
                     },
@@ -401,7 +400,7 @@ private fun SearchControls(
             OutlinedButton(
                 onClick = { showFilters = true },
                 modifier = Modifier.heightIn(min = 48.dp),
-                shape = RoundedCornerShape(8.dp),
+                shape = MaterialTheme.shapes.small,
                 contentPadding = PaddingValues(horizontal = 12.dp),
             ) {
                 val count = filters.activeFilterCount()
@@ -628,7 +627,7 @@ internal fun SearchFilterSheet(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                 ) {
                     Text("필터 지우기")
                 }
@@ -641,7 +640,7 @@ internal fun SearchFilterSheet(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("search-filter-apply"),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                 ) {
                     Text("필터 적용")
                 }
@@ -802,7 +801,7 @@ private fun RemovableFilterChip(
             .semantics {
                 contentDescription = "$label 지우기"
             },
-        shape = RoundedCornerShape(7.dp),
+        shape = MaterialTheme.shapes.small,
     )
 }
 
@@ -817,7 +816,7 @@ private fun FilterChoice(
         onClick = onClick,
         label = { Text(label) },
         modifier = Modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(7.dp),
+        shape = MaterialTheme.shapes.small,
         colors = FilterChipDefaults.filterChipColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             selectedContainerColor = MaterialTheme.colorScheme.onSurface,
@@ -825,7 +824,7 @@ private fun FilterChoice(
         ),
         border = BorderStroke(
             1.dp,
-            if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+            if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
         ),
     )
 }

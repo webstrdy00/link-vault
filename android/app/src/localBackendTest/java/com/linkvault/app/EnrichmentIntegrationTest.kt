@@ -233,8 +233,14 @@ class EnrichmentIntegrationTest {
         val itemId = fixtureItemId()
         awaitTag("detail-$itemId")
         clickTag("detail-$itemId")
-        awaitText("처리 정보 보기")
-        compose.onNodeWithText("처리 정보 보기").performScrollTo().performClick()
+        compose.waitUntil(UI_TIMEOUT_MILLIS) {
+            compose.onAllNodesWithText("처리 정보 보기").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("처리 정보 접기").fetchSemanticsNodes().isNotEmpty()
+        }
+        // Reopening the same item keeps its saved expansion, so only expand when collapsed.
+        if (compose.onAllNodesWithText("처리 정보 보기").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithText("처리 정보 보기").performScrollTo().performClick()
+        }
         awaitText("처리 정보")
         awaitText("링크 정보 ·", substring = true)
     }
@@ -246,8 +252,10 @@ class EnrichmentIntegrationTest {
         val possibleMessages = listOf(
             "메타데이터 조회를 완료했어요. 페이지 전체 보존을 의미하지는 않아요.",
             "일부 메타데이터만 저장됐어요.",
-            "이 주소는 자동 메타데이터 조회를 지원하지 않아요.",
+            "링크 정보를 가져오지 못했어요. 다시 조회해 현재 지원 여부를 확인할 수 있어요.",
             "메타데이터 조회를 완료하지 못했어요.",
+            // A retryable fetch failure (the fixture host never resolves) waits in the queue.
+            "서버에서 메타데이터 조회를 기다리고 있어요.",
             "서버에서 메타데이터를 조회하고 있어요.",
             "메타데이터 상태를 확인할 수 없어요.",
         )
@@ -440,7 +448,8 @@ class EnrichmentIntegrationTest {
             )
             assertEquals(firstAssetId, (failedOcr.getValue("active_asset") as JsonObject)
                 .getValue("id").jsonPrimitive.content)
-            clickTag("library-nav-back")
+            // The top bar is fixed, so there is no scroll container to scroll it into view.
+            compose.onNodeWithTag("library-nav-back").performClick()
             openFixtureDetail()
             awaitText("OCR은 실패했지만 서버의 이미지는 정상적으로 유지돼요.")
             clickTag("attachment-ocr-retry")

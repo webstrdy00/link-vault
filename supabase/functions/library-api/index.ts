@@ -14,6 +14,7 @@ import { createHandler, type MemberGateway, type RpcCall } from "./handler.ts";
 import {
   createMetadataHandler,
   isInternalMetadataPath,
+  type MetadataBatchResult,
   type MetadataGateway,
   runMetadataBatch,
 } from "./metadata-worker.ts";
@@ -526,6 +527,8 @@ const classificationHandler = createClassificationHandler(
 const metadataHandler = createMetadataHandler(
   metadataGateway,
   supabaseServiceRoleKey,
+  undefined,
+  (summary) => waitUntil(classifyAfterMetadata(summary)),
 );
 const assetCleanupHandler = createAssetCleanupHandler(
   gateway,
@@ -556,16 +559,31 @@ Deno.serve((request) => {
   return publicHandler(request);
 });
 
-function scheduleBackgroundWork(): void {
+function waitUntil(promise: Promise<unknown>): void {
   const edgeRuntime = (
     globalThis as typeof globalThis & {
       EdgeRuntime?: { waitUntil(promise: Promise<unknown>): void };
     }
   ).EdgeRuntime;
-  edgeRuntime?.waitUntil(
+  edgeRuntime?.waitUntil(promise);
+}
+
+// Completed metadata queues a classification job for the new text. Run it now
+// instead of leaving it for the next once-a-minute scheduler pass.
+function classifyAfterMetadata(summary: MetadataBatchResult): Promise<unknown> {
+  if (summary.succeeded === 0) return Promise.resolve();
+  return runClassificationBatch(classificationGateway, 5).catch(() =>
+    undefined
+  );
+}
+
+function scheduleBackgroundWork(): void {
+  waitUntil(
     Promise.all([
       runClassificationBatch(classificationGateway, 5).catch(() => undefined),
-      runMetadataBatch(metadataGateway, 5).catch(() => undefined),
+      runMetadataBatch(metadataGateway, 5)
+        .then(classifyAfterMetadata)
+        .catch(() => undefined),
       runDeletionBatch(maintenanceGateway, 2)
         .catch(() => undefined)
         .then(() => runAssetCleanupBatch(gateway, 5))

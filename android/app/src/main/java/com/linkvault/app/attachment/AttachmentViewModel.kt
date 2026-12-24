@@ -12,6 +12,7 @@ import com.linkvault.app.auth.AccountClient
 import com.linkvault.app.auth.AccountClientException
 import com.linkvault.app.library.LibraryActiveAsset
 import com.linkvault.app.library.LibraryItemDetail
+import com.linkvault.app.library.ProcessingPoll
 import com.linkvault.app.library.parseLibraryDetailResponse
 import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
@@ -916,11 +917,12 @@ internal class AttachmentViewModel(
         if (!visible || pollingJob?.isActive == true || !shouldPoll()) return
         val boundOwner = ownerId ?: return
         pollingJob = viewModelScope.launch {
-            val deadline = System.nanoTime() + POLL_DURATION_MILLIS * NANOS_PER_MILLISECOND
+            val deadline = System.nanoTime() + ProcessingPoll.DURATION_MILLIS * NANOS_PER_MILLISECOND
             while (visible && identityMatches() && shouldPoll()) {
                 val remainingBeforeDelay = (deadline - System.nanoTime()) / NANOS_PER_MILLISECOND
                 if (remainingBeforeDelay <= 0L) break
-                delay(POLL_INTERVAL_MILLIS.coerceAtMost(remainingBeforeDelay))
+                val elapsed = ProcessingPoll.DURATION_MILLIS - remainingBeforeDelay
+                delay(ProcessingPoll.delayMillis(elapsed).coerceAtMost(remainingBeforeDelay))
                 if (!visible || !identityMatches() || !shouldPoll()) return@launch
                 val remaining = (deadline - System.nanoTime()) / NANOS_PER_MILLISECOND
                 if (remaining <= 0L) break
@@ -1101,8 +1103,6 @@ internal class AttachmentViewModel(
     }
 
     companion object {
-        private const val POLL_INTERVAL_MILLIS = 5_000L
-        private const val POLL_DURATION_MILLIS = 180_000L
         private const val NANOS_PER_MILLISECOND = 1_000_000L
 
         fun factory(

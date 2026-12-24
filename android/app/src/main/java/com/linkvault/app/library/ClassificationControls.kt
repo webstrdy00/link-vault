@@ -1213,12 +1213,13 @@ private class ClassificationControlsViewModel(
         val boundOwner = ownerId ?: return
         pollingJob = viewModelScope.launch {
             val deadlineNanos = System.nanoTime() +
-                CLASSIFICATION_POLL_DURATION_MILLIS * NANOS_PER_MILLISECOND
+                ProcessingPoll.DURATION_MILLIS * NANOS_PER_MILLISECOND
             while (true) {
                 val beforeDelayMillis =
                     (deadlineNanos - System.nanoTime()) / NANOS_PER_MILLISECOND
                 if (beforeDelayMillis <= 0L) break
-                delay(CLASSIFICATION_POLL_INTERVAL_MILLIS.coerceAtMost(beforeDelayMillis))
+                val elapsedMillis = ProcessingPoll.DURATION_MILLIS - beforeDelayMillis
+                delay(ProcessingPoll.delayMillis(elapsedMillis).coerceAtMost(beforeDelayMillis))
                 if (!visible || !identityMatches()) return@launch
                 try {
                     val requestBudgetMillis =
@@ -1344,8 +1345,6 @@ private class ClassificationControlsViewModel(
     }
 
     companion object {
-        private const val CLASSIFICATION_POLL_INTERVAL_MILLIS = 5_000L
-        private const val CLASSIFICATION_POLL_DURATION_MILLIS = 60_000L
         private const val NANOS_PER_MILLISECOND = 1_000_000L
 
         fun factory(

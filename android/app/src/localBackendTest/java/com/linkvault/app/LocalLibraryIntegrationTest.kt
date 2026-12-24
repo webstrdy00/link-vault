@@ -103,6 +103,7 @@ class LocalLibraryIntegrationTest {
                     compose.onNodeWithText("승인 상태 다시 확인").performScrollTo().performClick()
                 }
                 awaitText("로그인했어요")
+                clickRoot("root-library")
                 clickRoot("root-capture")
                 compose.onNodeWithText("공유 텍스트 또는 원문 URL").performScrollTo()
                     .performTextReplacement(fixtureUrl)

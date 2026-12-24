@@ -80,7 +80,6 @@ import com.linkvault.app.capture.ParseResult
 import com.linkvault.app.discovery.DiscoveryScreen
 import com.linkvault.app.library.LibraryScreen
 import com.linkvault.app.privacy.PrivacyScreen
-import com.linkvault.app.ui.CaptureFab
 import com.linkvault.app.ui.NestedTopBar
 import com.linkvault.app.ui.StatusMessage
 import com.linkvault.app.ui.VaultTheme
@@ -335,14 +334,6 @@ class MainActivity : ComponentActivity() {
         }
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
-            floatingActionButton = {
-                // The library root draws the same button itself so it can hide it while a detail is open.
-                if (!showCapture && !saveFlowActive && !showPrivacy && discoveryItemId == null &&
-                    selectedRoot != RootDestination.LIBRARY
-                ) {
-                    CaptureFab(onClick = openCapture)
-                }
-            },
             bottomBar = {
                 Column {
                     if (!showCapture && !saveFlowActive && !showPrivacy &&

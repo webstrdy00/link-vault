@@ -200,7 +200,7 @@ fun DiscoveryScreen(
                 SignInRequiredContent(
                     title = "로그인 후 보관한 링크를 검색할 수 있어요.",
                     message = availability.message,
-                    onSignIn = onSignIn,
+                    onSignIn = onSignIn.takeIf { client.isConfigured },
                 )
             }
             DiscoveryAvailability.Ready -> {

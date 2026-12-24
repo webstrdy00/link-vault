@@ -102,8 +102,13 @@ class CaptureFlowTest {
     }
 
     @Test
-    fun librarySearchEntryAndSettingsTabSurviveRecreation() {
-        compose.onNodeWithTag("library-search").performClick()
+    fun signedOutLibraryHidesAccountOnlyEntriesAndTabsSurviveRecreation() {
+        // This build has no sign-in configuration, so search and the dead-end sign-in button stay hidden.
+        compose.onNodeWithText("로그인 후 보관함을 사용할 수 있어요.").assertExists()
+        compose.onNodeWithTag("library-search").assertDoesNotExist()
+        compose.onNodeWithTag("sign-in-required-action").assertDoesNotExist()
+        compose.onNodeWithTag("root-discovery").performClick()
+        compose.onNodeWithTag("sign-in-required-action").assertDoesNotExist()
         compose.onNodeWithTag("root-discovery").assertIsSelected()
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("root-discovery").assertIsSelected()
@@ -131,7 +136,9 @@ class CaptureFlowTest {
         share("https://example.com/remember")
         compose.onNodeWithTag("root-account").performClick()
         compose.onNodeWithTag("settings-title").assertExists()
-        openCapture()
+        // Adding is a library action; other tabs resume the pending draft instead.
+        compose.onNodeWithTag("root-capture").assertDoesNotExist()
+        compose.onNodeWithText("이어쓰기").performClick()
         compose.onNodeWithText("URL 후보 1개").assertExists()
         compose.onNodeWithText("원문 열기").performScrollTo().assertIsEnabled()
     }

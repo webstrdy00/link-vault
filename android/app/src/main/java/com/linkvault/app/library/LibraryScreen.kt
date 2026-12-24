@@ -217,7 +217,7 @@ fun LibraryScreen(
                         LibraryRootHeader(
                             onRefresh = if (isReady) libraryViewModel::refresh else null,
                             isRefreshing = state.isListLoading,
-                            onDiscover = onDiscover,
+                            onDiscover = if (isReady) onDiscover else null,
                         )
                     }
                 }
@@ -247,7 +247,7 @@ fun LibraryScreen(
                         SignInRequiredContent(
                             title = "로그인 후 보관함을 사용할 수 있어요.",
                             message = availability.message,
-                            onSignIn = onSignIn,
+                            onSignIn = onSignIn.takeIf { client.isConfigured },
                         )
                     }
 
@@ -471,7 +471,7 @@ private fun NetworkCapabilities.isValidatedInternet(): Boolean =
 internal fun LibraryRootHeader(
     onRefresh: (() -> Unit)?,
     isRefreshing: Boolean,
-    onDiscover: () -> Unit,
+    onDiscover: (() -> Unit)?,
 ) {
     Column {
         Row(
@@ -514,54 +514,62 @@ internal fun LibraryRootHeader(
                 }
             }
         }
-        Surface(
-            onClick = onDiscover,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 18.dp)
-                .heightIn(min = 48.dp)
-                .testTag("library-search"),
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.surfaceContainer,
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        // Search needs a signed-in account too; signed-out users get the sign-in prompt instead.
+        if (onDiscover != null) {
+            Surface(
+                onClick = onDiscover,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 18.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("library-search"),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainer,
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "제목, 메모로 찾기",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "제목, 메모로 찾기",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
         }
     }
 }
 
-/** Shown wherever a signed-out user reaches a screen that needs an account. */
+/**
+ * Shown wherever a signed-out user reaches a screen that needs an account.
+ * [onSignIn] is null when this build cannot sign in at all, so no dead-end button is offered.
+ */
 @Composable
 internal fun SignInRequiredContent(
     title: String,
     message: String,
-    onSignIn: () -> Unit,
+    onSignIn: (() -> Unit)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle(title)
         Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Button(
-            onClick = onSignIn,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("sign-in-required-action"),
-            shape = MaterialTheme.shapes.small,
-        ) {
-            Text("로그인")
+        if (onSignIn != null) {
+            Button(
+                onClick = onSignIn,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sign-in-required-action"),
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Text("로그인")
+            }
         }
     }
 }

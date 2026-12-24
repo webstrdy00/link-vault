@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_background">#191B17</color>
+    <color name="brand_card">#EEEFE9</color>
+    <color name="brand_edge">#EDAA55</color>
 </resources>

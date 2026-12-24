@@ -58,13 +58,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -512,9 +508,10 @@ internal fun LibraryRootHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = BookmarkOutlineIcon,
+                painter = painterResource(R.drawable.ic_brand_mark),
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(22.dp),
+                tint = Color.Unspecified,
             )
             Text(
                 text = stringResource(R.string.app_name),
@@ -1189,9 +1186,10 @@ private fun EmptyLibraryContent(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = BookmarkOutlineIcon,
+                    painter = painterResource(R.drawable.ic_brand_mark),
                     contentDescription = null,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(32.dp),
+                    tint = Color.Unspecified,
                 )
             }
         }
@@ -1240,29 +1238,6 @@ private fun sourceMonogram(source: String): String {
     if (trimmed.isEmpty()) return ""
     return String(Character.toChars(trimmed.codePointAt(0))).uppercase()
 }
-
-private val BookmarkOutlineIcon = ImageVector.Builder(
-    name = "BookmarkOutline",
-    defaultWidth = 24.dp,
-    defaultHeight = 24.dp,
-    viewportWidth = 24f,
-    viewportHeight = 24f,
-).apply {
-    path(
-        fill = null,
-        stroke = SolidColor(Color.Black),
-        strokeLineWidth = 1.7f,
-        strokeLineCap = StrokeCap.Round,
-        strokeLineJoin = StrokeJoin.Round,
-    ) {
-        moveTo(6f, 3f)
-        lineTo(18f, 3f)
-        lineTo(18f, 21f)
-        lineTo(12f, 17f)
-        lineTo(6f, 21f)
-        close()
-    }
-}.build()
 
 @Composable
 private fun ListFailure(

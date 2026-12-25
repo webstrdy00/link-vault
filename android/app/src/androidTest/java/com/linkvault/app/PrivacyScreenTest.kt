@@ -84,7 +84,8 @@ class PrivacyScreenTest {
         compose.onNodeWithText("30일 경과와 삭제 기록 내보내기 확인", substring = true).assertExists()
         compose.onNodeWithText("모든 사본의 삭제나 완료 시각을 보장하지 않습니다.", substring = true)
             .assertExists()
-        compose.onNodeWithText("순환 목표를 넘겨 보존됩니다.", substring = true).assertExists()
+        compose.onNodeWithText("기존 서버 스냅샷을 자동 정리하지 않습니다.", substring = true)
+            .assertExists()
         compose.onNodeWithText("법적 적합성을 보증하지 않습니다.", substring = true).assertExists()
     }
 
@@ -103,7 +104,7 @@ class PrivacyScreenTest {
         compose.onNodeWithTag("account-privacy").performClick()
         compose.onNodeWithTag("privacy-deletion-link").performScrollTo()
         compose.onNodeWithTag("privacy-back").assertIsDisplayed().performClick()
-        compose.onNodeWithText("계정").assertIsDisplayed()
+        compose.onNodeWithTag("settings-title").assertIsDisplayed()
         compose.onNodeWithTag("privacy-screen").assertDoesNotExist()
     }
 
@@ -113,7 +114,7 @@ class PrivacyScreenTest {
         compose.onNodeWithTag("root-library").performClick()
         compose.onNodeWithTag("privacy-screen").assertDoesNotExist()
         compose.onNodeWithTag("root-account").performClick()
-        compose.onNodeWithText("계정").assertIsDisplayed()
+        compose.onNodeWithTag("settings-title").assertIsDisplayed()
         compose.onNodeWithTag("privacy-screen").assertDoesNotExist()
     }
 

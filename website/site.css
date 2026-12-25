@@ -14,6 +14,7 @@ body {
   color: var(--navy);
   font-family: system-ui,sans-serif;
   line-height: 1.8;
+  word-break: keep-all;
   overflow-wrap: anywhere;
 }
 a {
@@ -48,7 +49,18 @@ header {
 nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 20px;
+  gap: 8px 20px;
+}
+header nav a,
+footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+header nav a[aria-current="page"] {
+  font-weight: 700;
+  text-decoration-thickness: 3px;
+  text-underline-offset: .35em;
 }
 .draft {
   background: #fff0ca;
@@ -134,8 +146,31 @@ section {
   margin-bottom: 0;
 }
 .policy-content h2 {
-  font-size: 1.15rem;
+  font-size: 1.35rem;
   color: #075c48;
+}
+.policy-content h3 {
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+.policy-toc {
+  display: block;
+  padding: 16px 20px;
+  background: #f5f8f7;
+  border: 1px solid #dce6e0;
+  border-radius: 12px;
+}
+.policy-toc ol {
+  margin: 0;
+  padding-left: 1.5em;
+}
+.policy-toc li + li {
+  margin-top: 0;
+}
+.policy-toc a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
 }
 .policy-content ul,
 .policy-content ol {
@@ -152,6 +187,16 @@ section {
 }
 .policy-contact p:last-child {
   margin-bottom: 0;
+}
+.policy-jump a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 16px;
+  background: white;
+  border: 1px solid #075c48;
+  border-radius: 8px;
+  font-weight: 700;
 }
 .policy-back {
   max-width: none;
@@ -173,6 +218,15 @@ section {
   color: #142b3d;
   font: inherit;
   cursor: pointer;
+}
+.account-deletion .account-controls #account-send {
+  border-color: #9b2424;
+  background: #9b2424;
+  color: white;
+  font-weight: 700;
+}
+.account-deletion .account-controls #account-send:focus-visible {
+  outline-color: #9b2424;
 }
 .account-deletion .account-controls button:disabled {
   cursor: not-allowed;
@@ -234,6 +288,22 @@ li + li {
   }
   h1 br {
     display: none;
+  }
+  .draft {
+    padding-block: 12px;
+    line-height: 1.6;
+  }
+  .hero {
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .hero svg {
+    width: 56px;
+    height: 56px;
+  }
+  .hero .eyebrow,
+  .hero h1 {
+    margin-block: 8px;
   }
   .policy-heading,
   .policy-content {

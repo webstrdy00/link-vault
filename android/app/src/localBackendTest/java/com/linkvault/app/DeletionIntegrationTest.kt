@@ -165,12 +165,12 @@ class DeletionIntegrationTest {
     }
 
     private fun beginDelete() {
-        clickText("더보기")
+        clickTag("detail-more")
         clickTag("delete-item")
     }
 
     private fun backToList() {
-        clickText("보관함 목록")
+        clickTag("library-nav-back")
     }
 
     private fun receiptFile() = File(app.filesDir, RECEIPT_FILE)
@@ -361,7 +361,7 @@ class DeletionIntegrationTest {
             openLibrary()
             awaitItemTombstone(ownerId, acceptedItemId)
             awaitText(
-                "링크를 목록에서 숨겼어요. 서버가 저장된 사본을 백그라운드에서 물리적으로 정리 중이며 되돌릴 수 없어요.",
+                "링크를 목록에서 숨겼어요. 저장된 자료를 정리하는 중이며 되돌릴 수 없어요.",
                 timeoutMillis = SERVER_TIMEOUT_MILLIS,
             )
             compose.onNodeWithTag("detail-$acceptedItemId").assertDoesNotExist()
@@ -576,8 +576,8 @@ class DeletionIntegrationTest {
         check(BuildConfig.DEBUG && BuildConfig.GOOGLE_WEB_CLIENT_ID.isBlank())
         launchFixture {
             clickTag("root-account")
-            awaitText("로그인 설정이 필요해요")
-            awaitText("Google 웹 클라이언트 ID 설정이 필요해요.")
+            awaitText("지금은 로그인할 수 없어요.", substring = true)
+            awaitText("Google 웹 클라이언트 ID 설정 필요", substring = true)
             assertNull(app.accountClient.sessionUserId())
             assertEquals(0, app.outboxRepository.retainedCount())
         }

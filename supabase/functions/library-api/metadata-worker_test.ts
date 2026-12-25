@@ -11,6 +11,7 @@ import {
   createMetadataHandler,
   type FailMetadataCall,
   isInternalMetadataPath,
+  type MetadataBatchResult,
   type MetadataCompletionResult,
   type MetadataFetcher,
   type MetadataGateway,
@@ -384,10 +385,12 @@ Deno.test("internal metadata endpoint uses exact service auth and a strict bound
 
   const gateway = new FakeMetadataGateway();
   gateway.claimResult = { data: { jobs: [] }, error: null };
+  const completedBatches: MetadataBatchResult[] = [];
   const handler = createMetadataHandler(
     gateway,
     "service-secret",
     () => Promise.resolve(metadataResult()),
+    (summary) => completedBatches.push(summary),
   );
 
   for (
@@ -407,6 +410,7 @@ Deno.test("internal metadata endpoint uses exact service auth and a strict bound
     assertEquals(await response.json(), { error_code: "UNAUTHENTICATED" });
   }
   assertEquals(gateway.claimedLimits, []);
+  assertEquals(completedBatches, []);
 
   const accepted = await handler(internalRequest(
     new Headers({
@@ -417,7 +421,10 @@ Deno.test("internal metadata endpoint uses exact service auth and a strict bound
   ));
   assertEquals(accepted.status, 200);
   assertEquals(gateway.claimedLimits, [10]);
-  assertEquals((await accepted.json() as { claimed: number }).claimed, 0);
+  const acceptedSummary = await accepted.json() as MetadataBatchResult;
+  assertEquals(acceptedSummary.claimed, 0);
+  // The follow-up hook sees exactly the batch the worker reported.
+  assertEquals(completedBatches, [acceptedSummary]);
 
   for (const body of [{ limit: 11 }, { limit: 1, token: "no" }, {}]) {
     const response = await handler(internalRequest(
@@ -503,6 +510,8 @@ Deno.test("internal metadata endpoint uses exact service auth and a strict bound
   assertEquals(await unavailable.json(), {
     error_code: "METADATA_WORKER_UNAVAILABLE",
   });
+  // Rejected and failed requests never trigger the follow-up work.
+  assertEquals(completedBatches, [acceptedSummary]);
 });
 
 function metadataJob(): ClaimedMetadataJob {

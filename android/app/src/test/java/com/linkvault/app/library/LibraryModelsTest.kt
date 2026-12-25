@@ -14,6 +14,27 @@ class LibraryModelsTest {
     private val requestId = "11111111-2222-4333-8444-555555555555"
 
     @Test
+    fun leavingAnEditWarnsOnlyWhileItsTextWouldBeLost() {
+        val untouched = LibraryEditUiState(
+            itemId = "item",
+            expectedVersion = 1L,
+            originalTitle = null,
+            originalNote = "메모",
+            form = LibraryEditForm(title = "", note = "메모"),
+        )
+        assertFalse(untouched.hasUnsavedChanges)
+
+        val changed = untouched.copy(form = untouched.form.copy(note = ""))
+        assertTrue(changed.hasUnsavedChanges)
+        assertTrue(untouched.copy(form = untouched.form.copy(title = "제목")).hasUnsavedChanges)
+        assertTrue(changed.copy(status = LibraryEditStatus.Failed(null, "실패")).hasUnsavedChanges)
+
+        // Once a request holds the text, leaving no longer loses it.
+        assertFalse(changed.copy(status = LibraryEditStatus.Queued(requestId)).hasUnsavedChanges)
+        assertFalse(changed.copy(status = LibraryEditStatus.Saved("저장")).hasUnsavedChanges)
+    }
+
+    @Test
     fun validationCountsUnicodeCodePointsAtEveryServerLimit() {
         val urlPrefix = "https://example.com/"
         val maximumUrl = urlPrefix + "a".repeat(LIBRARY_URL_MAX_CODE_POINTS - urlPrefix.length)

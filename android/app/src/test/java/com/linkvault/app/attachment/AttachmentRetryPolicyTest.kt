@@ -164,19 +164,19 @@ class AttachmentRetryPolicyTest {
     @Test
     fun metadataProgressAndFailureMessagesReflectServerStates() {
         assertEquals(
-            "서버에서 메타데이터 조회를 기다리고 있어요.",
+            "링크 정보를 가져오려고 기다리고 있어요.",
             metadataStatusMessage(item(metadataState = "queued")),
         )
         assertEquals(
-            "서버에서 메타데이터를 조회하고 있어요.",
+            "링크 정보를 가져오고 있어요.",
             metadataStatusMessage(item(metadataState = "running")),
         )
         assertEquals(
-            "메타데이터 조회를 완료하지 못했어요.",
+            "링크 정보를 가져오지 못했어요.",
             metadataStatusMessage(item(metadataState = "failed")),
         )
         assertEquals(
-            "링크 정보를 가져오지 못했어요. 다시 조회해 현재 지원 여부를 확인할 수 있어요.",
+            "이 링크의 정보를 가져올 수 없어요. 나중에 다시 시도할 수 있어요.",
             metadataStatusMessage(item(metadataState = "unsupported")),
         )
     }
@@ -248,7 +248,7 @@ class AttachmentRetryPolicyTest {
     @Test
     fun disallowedMetadataRetryExplainsUnsupportedAddress() {
         assertEquals(
-            "이 주소는 메타데이터 조회를 지원하지 않아요.",
+            "이 주소는 링크 정보를 가져올 수 없어요.",
             commandFailureMessage("METADATA_UNSUPPORTED"),
         )
     }

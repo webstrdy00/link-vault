@@ -375,11 +375,16 @@ export function createMetadataHandler(
   gateway: MetadataGateway,
   serviceRoleKey: string,
   fetcher: MetadataFetcher = fetchMetadata,
+  onBatchCompleted: (summary: MetadataBatchResult) => void = () => {},
 ): (request: Request) => Promise<Response> {
   return createInternalBatchHandler(
     serviceRoleKey,
     MAX_BATCH_LIMIT,
-    (limit) => runMetadataBatch(gateway, limit, fetcher),
+    async (limit) => {
+      const summary = await runMetadataBatch(gateway, limit, fetcher);
+      onBatchCompleted(summary);
+      return summary;
+    },
     "METADATA_WORKER_UNAVAILABLE",
   );
 }

@@ -4,28 +4,24 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.linkvault.app.R
+import com.linkvault.app.ui.NestedTopBar
+import com.linkvault.app.ui.SectionTitle
 
 @Composable
 fun PrivacyScreen(
@@ -35,24 +31,13 @@ fun PrivacyScreen(
     BackHandler(onBack = onBack)
 
     Column(modifier = Modifier.fillMaxSize().testTag("privacy-screen")) {
-        Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(
-                onClick = onBack,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.heightIn(min = 48.dp).testTag("privacy-back"),
-            ) {
-                Text(stringResource(R.string.privacy_back))
-            }
-            Text(
-                text = stringResource(R.string.privacy_title),
-                modifier = Modifier.semantics { heading() }.testTag("privacy-title"),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-        }
+        NestedTopBar(
+            title = stringResource(R.string.privacy_title),
+            navigationLabel = stringResource(R.string.privacy_back),
+            onNavigate = onBack,
+            navigationTag = "privacy-back",
+            titleTag = "privacy-title",
+        )
         HorizontalDivider()
         Column(
             modifier = Modifier
@@ -68,6 +53,14 @@ fun PrivacyScreen(
             )
             PrivacySection(R.string.privacy_operator_title) {
                 PrivacyText(R.string.privacy_operator)
+                TextButton(
+                    onClick = { onOpenExternalUrl("mailto:$SUPPORT_EMAIL") },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("privacy-contact-email"),
+                ) {
+                    Text(stringResource(R.string.privacy_contact_email))
+                }
             }
             PrivacySection(R.string.privacy_data_title) {
                 PrivacyText(R.string.privacy_data)
@@ -111,18 +104,15 @@ fun PrivacyScreen(
     }
 }
 
+private const val SUPPORT_EMAIL = "support@linkfilebox.com"
+
 @Composable
 private fun PrivacySection(
     @StringRes title: Int,
     content: @Composable () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = stringResource(title),
-            modifier = Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
+        SectionTitle(stringResource(title))
         content()
     }
 }

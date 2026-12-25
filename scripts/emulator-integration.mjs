@@ -14,6 +14,8 @@ assert.equal(
 const fixtureEmail = `emulator-${randomUUID()}@example.test`;
 const fixturePassword = `Local-emulator-${randomUUID()}`;
 const fixtureKind = process.env.LINK_VAULT_TEST_FIXTURE ?? "generic";
+// Real public posts depend on each service's current response; re-verify them with
+// `npm run test:metadata-live` before treating a failure as an app regression.
 const fixtures = {
   generic: {
     url: `https://example.com/?capture-fixture=${randomUUID()}`,
@@ -33,7 +35,48 @@ const fixtures = {
     metadata: "ready",
     classification: "automatic",
   },
+  // Photo post.
+  "instagram-photo": {
+    url: "https://www.instagram.com/p/DYkt640kyfV/",
+    title: "Stopped by Mars, took some photos",
+    metadata: "ready",
+    classification: "unclassified",
+  },
+  // Video post; the post text arrives as the description.
+  "bluesky-video": {
+    url: "https://bsky.app/profile/stsci.edu/post/3n4q4hlbewb2d",
+    title: "Space Telescope Science Institute",
+    metadata: "ready",
+    classification: "unclassified",
+  },
+  // Photo post whose page only yields the generic "X" title.
+  "x-generic": {
+    url: "https://x.com/NASAWebb/status/1999132374647427401",
+    title: "X",
+    metadata: "partial",
+    classification: "unclassified",
+    // Only URL words remain once the generic title is ignored.
+    cue: "limited",
+  },
+  // Photo post whose page exceeds the fetch limit, so metadata fails terminally.
+  "facebook-failed": {
+    url:
+      "https://www.facebook.com/NASA/posts/first-stop-mars-next-stop-psyche-on-may-15-our-psyche-spacecraft-swung-by-mars-o/1530907268404644",
+    title: null,
+    metadata: "failed",
+    classification: "unclassified",
+    cue: "missing",
+  },
 };
+const metadataLabels = { ready: "완료", partial: "일부만 가져옴", failed: "실패" };
+const classificationLabels = {
+  automatic: "자동 정리됨",
+  unclassified: "분류 없음",
+};
+// The Windows runner joins arguments into one cmd.exe line; base64url keeps spaces,
+// quotes, `%` and Hangul out of it.
+const encodeArgument = (value) => Buffer.from(value, "utf8").toString("base64url");
+const cueLabels = { missing: "메모 보완 가능", limited: "메모 보완 가능", available: "완료" };
 assert.ok(Object.hasOwn(fixtures, fixtureKind), "Unknown device test fixture");
 const fixture = fixtures[fixtureKind];
 const fixtureUrl = fixture.url;
@@ -131,7 +174,22 @@ try {
     `-Pandroid.testInstrumentationRunnerArguments.fixtureEmail=${fixtureEmail}`,
     `-Pandroid.testInstrumentationRunnerArguments.fixturePassword=${fixturePassword}`,
     `-Pandroid.testInstrumentationRunnerArguments.fixtureUrl=${fixtureUrl}`,
-    `-Pandroid.testInstrumentationRunnerArguments.fixtureKind=${fixtureKind}`,
+    `-Pandroid.testInstrumentationRunnerArguments.metadataLabel=${
+      encodeArgument(metadataLabels[fixture.metadata])
+    }`,
+    `-Pandroid.testInstrumentationRunnerArguments.classificationLabel=${
+      encodeArgument(classificationLabels[fixture.classification])
+    }`,
+    ...(fixture.title === null ? [] : [
+      `-Pandroid.testInstrumentationRunnerArguments.expectedTitle=${
+        encodeArgument(fixture.title)
+      }`,
+    ]),
+    ...(fixture.cue === undefined ? [] : [
+      `-Pandroid.testInstrumentationRunnerArguments.cueLabel=${
+        encodeArgument(cueLabels[fixture.cue])
+      }`,
+    ]),
   ];
   const env = {
     ...process.env,
@@ -284,10 +342,14 @@ try {
     null,
     "URL-only UI save requires no manual title",
   );
-  assert.ok(
-    detail.data.fetched_title?.includes(fixture.title),
-    "public title reached the saved item",
-  );
+  if (fixture.title === null) {
+    assert.equal(detail.data.fetched_title, null, "failed fetch stores no title");
+  } else {
+    assert.ok(
+      detail.data.fetched_title?.includes(fixture.title),
+      "public title reached the saved item",
+    );
+  }
   assert.equal(
     detail.data.metadata_state,
     fixture.metadata,
@@ -302,6 +364,22 @@ try {
     assert.ok(
       detail.data.category_refs.some((category) => category.name === "여행"),
     );
+  }
+  if (fixture.cue !== undefined) {
+    assert.equal(detail.data.cue_state, fixture.cue, "finished processing settled the cue");
+    if (fixture.cue !== "available") {
+      const needsCues = await api(
+        `/functions/v1/library-api/v1/items?${
+          new URLSearchParams({ limit: "50", needs_cues: "true" })
+        }`,
+        { token: accessToken },
+      );
+      assert.equal(needsCues.status, 200);
+      assert.ok(
+        needsCues.data.items.some((item) => item.id === detail.data.id),
+        "the item is listed by the needs-cues search filter",
+      );
+    }
   }
   console.log(
     "PASS device UI -> real Auth session -> Edge API -> PostgreSQL -> reload",

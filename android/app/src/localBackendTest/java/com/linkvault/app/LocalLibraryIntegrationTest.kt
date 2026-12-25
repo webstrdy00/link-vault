@@ -1,6 +1,7 @@
 package com.linkvault.app
 
 import android.content.Intent
+import java.util.Base64
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsEnabled
@@ -66,13 +67,14 @@ class LocalLibraryIntegrationTest {
         val email = checkNotNull(arguments.getString("fixtureEmail"))
         val password = checkNotNull(arguments.getString("fixturePassword"))
         val fixtureUrl = checkNotNull(arguments.getString("fixtureUrl"))
-        val fixtureKind = arguments.getString("fixtureKind") ?: "generic"
-        val expectedTitle = when (fixtureKind) {
-            "generic" -> "Example Domain"
-            "threads" -> "You've got mail: a postcard from Mars!"
-            "instagram-travel" -> "가을에 제주여행 가고 싶은 사람"
-            else -> error("Unknown device test fixture")
+        // The runner base64url-encodes labels so cmd.exe never sees spaces or Hangul.
+        fun decoded(name: String): String? = arguments.getString(name)?.let {
+            String(Base64.getUrlDecoder().decode(it), Charsets.UTF_8)
         }
+        val expectedTitle = decoded("expectedTitle")
+        val metadataLabel = checkNotNull(decoded("metadataLabel"))
+        val classificationLabel = checkNotNull(decoded("classificationLabel"))
+        val cueLabel = decoded("cueLabel")
         val sessionClient = createSupabaseClient(
             BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_PUBLISHABLE_KEY,
         ) {
@@ -101,30 +103,25 @@ class LocalLibraryIntegrationTest {
                     compose.onNodeWithText("승인 상태 다시 확인").performScrollTo().performClick()
                 }
                 awaitText("로그인했어요")
+                clickRoot("root-library")
                 clickRoot("root-capture")
                 compose.onNodeWithText("공유 텍스트 또는 원문 URL").performScrollTo()
                     .performTextReplacement(fixtureUrl)
-                compose.onNodeWithText("선택한 링크 보관").performScrollTo().performClick()
+                compose.onNodeWithTag("capture-save").performScrollTo().performClick()
                 awaitText("저장")
                 compose.onNodeWithText("제목 (선택 사항)").assertDoesNotExist()
                 compose.onNodeWithText("메모 (선택 사항)").assertDoesNotExist()
                 compose.onNodeWithText("저장").performScrollTo().assertIsEnabled().performClick()
                 awaitText("저장했어요.")
-                compose.onNodeWithText("새로고침").performScrollTo().performClick()
+                compose.onNodeWithTag("library-refresh").performClick()
                 openSingleSavedItem()
                 awaitText("처리 정보 보기")
                 compose.onNodeWithText("처리 정보 보기").performScrollTo().performClick()
                 awaitText("처리 정보")
-                awaitText(expectedTitle, substring = true, timeoutMillis = 180_000)
-                awaitText(if (fixtureKind == "generic") "링크 정보 · 일부만 가져옴" else "링크 정보 · 완료")
-                val classificationLabel = if (fixtureKind == "instagram-travel") {
-                    "자동 분류 · 자동 정리됨"
-                } else {
-                    "자동 분류 · 분류 없음"
-                }
-                compose.waitUntil(timeoutMillis = 180_000) {
-                    compose.onAllNodesWithText(classificationLabel).fetchSemanticsNodes().isNotEmpty()
-                }
+                expectedTitle?.let { awaitText(it, substring = true, timeoutMillis = 180_000) }
+                awaitText("링크 정보 · $metadataLabel", timeoutMillis = 180_000)
+                awaitText("자동 분류 · $classificationLabel", timeoutMillis = 180_000)
+                cueLabel?.let { awaitText("검색 준비 · $it", timeoutMillis = 180_000) }
             }
         } finally {
             sessionClient.auth.clearSession()

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher version of ic_brand_mark. Also the monochrome layer, which reads only the alpha channel. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="28.84" android:translateY="28.84" android:scaleX="1.0539" android:scaleY="1.0539">
+        <path android:fillType="evenOdd"
+            android:pathData="M10,3 H32 A6,6 0,0 1,38,9 V33 A6,6 0,0 1,32,39 H10 A6,6 0,0 1,4,33 V9 A6,6 0,0 1,10,3 Z M13,9.2 A2.8,2.8 0,0 0,13,14.8 H26.2 V18.2 H13 A2.8,2.8 0,0 0,10.2,21 V30 A2.8,2.8 0,0 0,13,32.8 H29 A2.8,2.8 0,0 0,29,27.2 H15.8 V23.8 H29 A2.8,2.8 0,0 0,31.8,21 V12 A2.8,2.8 0,0 0,29,9.2 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="0"
+                    android:startY="3"
+                    android:endX="0"
+                    android:endY="39"
+                    android:startColor="#4A7D59"
+                    android:endColor="#28492F" />
+            </aapt:attr>
+        </path>
+        <path android:strokeWidth="3.5" android:strokeLineCap="round"
+            android:pathData="M42,11 V33 A10,10 0,0 1,32,43 H11">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="0"
+                    android:startY="11"
+                    android:endX="0"
+                    android:endY="43"
+                    android:startColor="#F3A044"
+                    android:endColor="#DD7419" />
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

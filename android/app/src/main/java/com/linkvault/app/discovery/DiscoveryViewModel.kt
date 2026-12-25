@@ -7,6 +7,7 @@ import com.linkvault.app.auth.AccountAuthenticationRequiredException
 import com.linkvault.app.auth.AccountClient
 import com.linkvault.app.auth.AccountClientException
 import com.linkvault.app.auth.AccountSessionState
+import com.linkvault.app.auth.SIGN_IN_UNAVAILABLE_MESSAGE
 import com.linkvault.app.library.LibraryItemSummary
 import com.linkvault.app.storage.CachedCategories
 import com.linkvault.app.storage.OutboxEntry
@@ -63,7 +64,7 @@ class DiscoveryViewModel internal constructor(
         when {
             !client.isConfigured -> mutableUiState.value = mutableUiState.value.copy(
                 availability = DiscoveryAvailability.SignInRequired(
-                    client.configurationMessage ?: "로그인 설정이 필요해요.",
+                    client.configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
                 ),
                 isSearchLoading = false,
                 isCategoriesLoading = false,
@@ -418,7 +419,7 @@ class DiscoveryViewModel internal constructor(
             outbox.retry(requestOwner, requestId)
             if (!responseBelongsTo(token)) return@mutateCategoryEntry
             mutableUiState.value = mutableUiState.value.copy(
-                categoryMutationNotice = "같은 요청 ID와 내용을 그대로 다시 전송합니다.",
+                categoryMutationNotice = "같은 내용으로 다시 보내요.",
                 categoryMutationError = null,
             )
         }
@@ -562,7 +563,7 @@ class DiscoveryViewModel internal constructor(
                 mutableUiState.value = mutableUiState.value.copy(
                     isCategoryMutationInProgress = false,
                     categoryReconfirmation = null,
-                    categoryMutationNotice = "확인한 내용으로 새 요청 ID를 만들었어요. 서버 확인 전 상태입니다.",
+                    categoryMutationNotice = "확인한 내용으로 새로 요청했어요. 서버 반영을 기다리고 있어요.",
                 )
             } catch (error: CancellationException) {
                 throw error
@@ -1347,7 +1348,7 @@ internal fun OutboxEntry.categoryFailureMessage(): String = when (errorCode) {
     "SYSTEM_CATEGORY_READONLY" -> "기본 분류의 이름을 바꾸거나 삭제할 수 없어요."
     "BETA_ACCESS_REQUIRED" -> "이 계정은 아직 베타 이용 승인을 받지 못했어요."
     "ACCOUNT_DELETING" -> "계정 삭제가 진행 중이라 분류를 변경할 수 없어요."
-    "IDEMPOTENCY_MISMATCH" -> "같은 요청 ID에 다른 내용이 연결돼 있어요. 최신 목록을 확인하고 새 요청을 만들어야 합니다."
+    "IDEMPOTENCY_MISMATCH" -> "이전 요청과 내용이 달라 처리하지 않았어요. 최신 목록을 확인하고 새 요청을 만들어야 합니다."
     "VERSION_CONFLICT" -> "서버의 최신 상태와 충돌했어요. 최신 분류를 확인하고 새 요청을 만들어야 합니다."
     "RATE_LIMITED" -> "요청이 너무 많아요. 서버가 안내한 시각 이후 같은 요청으로 다시 시도합니다."
     "DEPENDENCY_UNAVAILABLE" -> "서버가 일시적으로 요청을 처리하지 못했어요. 같은 요청으로 다시 시도합니다."

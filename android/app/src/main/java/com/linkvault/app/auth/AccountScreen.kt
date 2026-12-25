@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -16,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -23,6 +26,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ProvideTextStyle
@@ -36,9 +42,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -46,12 +54,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.linkvault.app.R
 import com.linkvault.app.storage.OutboxRepository
+import com.linkvault.app.ui.ScreenTitle
+import com.linkvault.app.ui.formatBytes
+import com.linkvault.app.ui.SectionTitle
+import com.linkvault.app.ui.StatusMessage
 
 @Composable
 fun AccountScreen(
     client: AccountClient,
     outbox: OutboxRepository,
-    onBack: () -> Unit,
     onOpenPrivacy: () -> Unit,
 ) {
     val factory = remember(client, outbox) { AccountViewModel.factory(client, outbox) }
@@ -83,28 +94,12 @@ fun AccountScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = when (state) {
-                        is AccountUiState.ConfirmLogout -> accountViewModel::cancelLogout
-                        is AccountUiState.ConfirmAccountDeletion ->
-                            accountViewModel::cancelAccountDeletion
-                        else -> onBack
-                    },
-                    shape = EditorialShape,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text("뒤로")
-                }
-                Text(
-                    text = "계정",
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            ScreenTitle(
+                text = "설정",
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("settings-title"),
+            )
             TextButton(
                 onClick = {
                     fontLicenseText = context.assets
@@ -125,16 +120,22 @@ fun AccountScreen(
         }
         HorizontalDivider()
 
-        TextButton(
-            onClick = onOpenPrivacy,
-            shape = EditorialShape,
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.privacy_title)) },
+            supportingContent = { Text("어떤 정보를 어떻게 처리하는지 확인해요.") },
+            trailingContent = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onOpenPrivacy)
                 .testTag("account-privacy"),
-        ) {
-            Text(stringResource(R.string.privacy_title))
-        }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         when (val currentState = state) {
             is AccountUiState.Loading -> LoadingContent(
@@ -275,7 +276,7 @@ private fun LoadingContent(
                 modifier = Modifier.size(24.dp),
                 strokeWidth = 2.dp,
             )
-            Text(state.message)
+            StatusMessage(state.message)
             if (state.canCancel) {
                 TextButton(
                     onClick = onCancel,
@@ -302,7 +303,7 @@ private fun LoginContent(
             fontWeight = FontWeight.SemiBold,
         )
         message?.let {
-            Text(
+            StatusMessage(
                 text = it,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -399,6 +400,7 @@ private fun ActiveContent(
         val usage = summary.usage
         if (limits != null && usage != null) {
             Text("사용 중인 항목 ${usage.activeItemCount}개 / ${limits.items}개")
+            Text("이미지 용량 ${formatBytes(usage.usedImageBytes)} / ${formatBytes(limits.imageBytes)}")
         } else {
             Text(
                 "사용량 정보를 확인할 수 없어요.",
@@ -439,7 +441,7 @@ private fun ErrorContent(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        Text(
+        StatusMessage(
             text = state.message,
             color = MaterialTheme.colorScheme.error,
         )
@@ -481,11 +483,14 @@ private fun ErrorContent(
 private fun UnconfiguredContent(message: String) {
     SettingsGroup(title = "로그인 상태") {
         Text(
-            text = "로그인 설정이 필요해요",
+            text = message,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        Text(message, color = MaterialTheme.colorScheme.error)
+        Text(
+            text = "앱 연결 설정이 완료되면 Google 계정으로 로그인할 수 있어요.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -667,12 +672,12 @@ private fun DeletionAcceptedContent(
         Text("이 계정은 더 이상 보관함을 이용할 수 없어요.")
         Text("운영 자료 정리는 72시간 이내를 목표로 하지만 완료 시간을 보장하지 않아요.")
         if (!state.localDataCleared) {
-            Text(
-                "LOCAL_DATA_CLEAR_FAILED: 서버 삭제는 접수됐지만 이 기기의 대기 자료를 지우지 못했어요.",
+            StatusMessage(
+                text = "서버 삭제는 접수됐지만 이 기기의 대기 자료를 지우지 못했어요.",
                 color = MaterialTheme.colorScheme.error,
             )
             state.message?.let { message ->
-                Text(message, color = MaterialTheme.colorScheme.error)
+                StatusMessage(text = message, color = MaterialTheme.colorScheme.error)
             }
             Button(
                 onClick = onRetryLocalCleanup,
@@ -727,8 +732,9 @@ private fun SettingsGroup(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Column(
                 modifier = Modifier.padding(top = 10.dp, bottom = 16.dp),
@@ -759,10 +765,8 @@ private fun DangerSettingsGroup(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
+            SectionTitle(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
             ProvideTextStyle(

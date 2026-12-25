@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launcher_background">#172B40</color>
+    <color name="launcher_background">#FFFFFF</color>
+    <color name="window_background">#FAF9F6</color>
+    <color name="brand_card">#2F5239</color>
+    <color name="brand_edge">#DD7419</color>
 </resources>

@@ -68,7 +68,7 @@ class AccountClient(
     url: String,
     key: String,
     googleWebClientId: String,
-    debug: Boolean,
+    private val debug: Boolean,
     private val beforeSignOut: suspend () -> Unit,
     private val localDataOwner: () -> String?,
     private val onSessionOwner: suspend (ownerId: String) -> Unit,
@@ -114,7 +114,7 @@ class AccountClient(
         get() = configuration is AccountConfigValidation.Configured
 
     val configurationMessage: String?
-        get() = (configuration as? AccountConfigValidation.Unconfigured)?.issue?.message
+        get() = (configuration as? AccountConfigValidation.Unconfigured)?.issue?.userMessage(debug)
 
     val sessionState: StateFlow<AccountSessionState> = sessionBoundary.sessionState
 
@@ -1514,19 +1514,19 @@ class AccountClient(
 
     private fun requireConfig(): ValidatedAccountConfig = configured
         ?: throw AccountClientException(
-            message = configurationMessage ?: "로그인 설정이 필요해요.",
+            message = configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
             retryable = false,
         )
 
     private fun requireSupabase(): SupabaseClient = supabase
         ?: throw AccountClientException(
-            message = configurationMessage ?: "로그인 설정이 필요해요.",
+            message = configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
             retryable = false,
         )
 
     private fun requireHttpClient(): HttpClient = httpClient
         ?: throw AccountClientException(
-            message = configurationMessage ?: "로그인 설정이 필요해요.",
+            message = configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
             retryable = false,
         )
 
@@ -1828,13 +1828,19 @@ internal sealed interface AccountConfigValidation {
     data class Unconfigured(val issue: AccountConfigIssue) : AccountConfigValidation
 }
 
-internal enum class AccountConfigIssue(val message: String) {
-    MISSING_URL("Supabase URL 설정이 필요해요."),
-    MISSING_KEY("Supabase publishable key 설정이 필요해요."),
-    MISSING_GOOGLE_WEB_CLIENT_ID("Google 웹 클라이언트 ID 설정이 필요해요."),
-    INVALID_URL("Supabase URL은 유효한 HTTPS 주소여야 해요."),
-    INSECURE_URL("배포 앱에서는 HTTPS Supabase URL만 사용할 수 있어요."),
+internal const val SIGN_IN_UNAVAILABLE_MESSAGE = "지금은 로그인할 수 없어요."
+
+/** [developerDetail] is shown only in debug builds; release users see [SIGN_IN_UNAVAILABLE_MESSAGE]. */
+internal enum class AccountConfigIssue(val developerDetail: String) {
+    MISSING_URL("Supabase URL 설정 필요"),
+    MISSING_KEY("Supabase publishable key 설정 필요"),
+    MISSING_GOOGLE_WEB_CLIENT_ID("Google 웹 클라이언트 ID 설정 필요"),
+    INVALID_URL("Supabase URL은 유효한 HTTPS 주소여야 함"),
+    INSECURE_URL("배포 앱은 HTTPS Supabase URL만 사용 가능"),
 }
+
+internal fun AccountConfigIssue.userMessage(debug: Boolean): String =
+    if (debug) "$SIGN_IN_UNAVAILABLE_MESSAGE ($developerDetail)" else SIGN_IN_UNAVAILABLE_MESSAGE
 
 internal fun validateAccountConfig(
     url: String,

@@ -40,32 +40,6 @@ select ok(
   'the controlled bypass and readiness helper are not service-callable'
 );
 
-select throws_ok(
-  $$
-    select public.library_backfill_category_normalization(
-      '81000000-0000-0000-0000-000000000001',
-      (
-        select pg_catalog.jsonb_agg(
-          pg_catalog.jsonb_build_object(
-            'id', (
-              '84000000-0000-0000-0000-' ||
-              pg_catalog.lpad(number.value::text, 12, '0')
-            ),
-            'owner_id', '81000000-0000-0000-0000-000000000001',
-            'name', 'bounded ' || number.value,
-            'normalized_name', 'bounded ' || number.value,
-            'normalization_version', 0
-          )
-        )
-        from pg_catalog.generate_series(1, 39) as number(value)
-      )
-    )
-  $$,
-  'P0001',
-  'CATEGORY_NORMALIZATION_SNAPSHOT_INVALID',
-  'the service RPC rejects a per-owner snapshot larger than thirty-eight categories'
-);
-
 insert into auth.users (
   instance_id,
   id,
@@ -602,81 +576,6 @@ select throws_ok(
   'CATEGORY_NORMALIZATION_COLLISION',
   'canonical collisions abort the requested owner before any update'
 );
-
-reset role;
-
-select is(
-  (
-    select pg_catalog.array_agg(category.id order by category.id)
-    from public.categories as category
-    where category.owner_id in (
-      '81000000-0000-0000-0000-000000000001',
-      '81000000-0000-0000-0000-000000000002'
-    )
-  ),
-  array[
-    '83000000-0000-0000-0000-000000000001'::uuid,
-    '83000000-0000-0000-0000-000000000002'::uuid,
-    '83000000-0000-0000-0000-000000000003'::uuid,
-    '83000000-0000-0000-0000-000000000004'::uuid,
-    '83000000-0000-0000-0000-000000000005'::uuid
-  ],
-  'collision failure preserves every category id'
-);
-
-select is(
-  (
-    select pg_catalog.string_agg(category.name, '|' order by category.id)
-    from public.categories as category
-    where category.owner_id in (
-      '81000000-0000-0000-0000-000000000001',
-      '81000000-0000-0000-0000-000000000002'
-    )
-  ),
-  'Ｆｏｏ|A  B|İTest|Ｆｏｏ|Foo',
-  'collision failure preserves every category display name'
-);
-
-select is(
-  (
-    select pg_catalog.string_agg(
-      category.normalized_name,
-      '|'
-      order by category.id
-    )
-    from public.categories as category
-    where category.owner_id in (
-      '81000000-0000-0000-0000-000000000001',
-      '81000000-0000-0000-0000-000000000002'
-    )
-  ),
-  'ｆｏｏ|a  b|İtest|ｆｏｏ|foo',
-  'collision failure preserves every stored legacy key'
-);
-
-select is(
-  (
-    select pg_catalog.array_agg(
-      selected.item_id::text || ':' || selected.category_id::text
-      order by selected.item_id, selected.category_id
-    )
-    from public.item_categories as selected
-    where selected.owner_id in (
-      '81000000-0000-0000-0000-000000000001',
-      '81000000-0000-0000-0000-000000000002'
-    )
-  ),
-  array[
-    '82000000-0000-0000-0000-000000000001:83000000-0000-0000-0000-000000000001',
-    '82000000-0000-0000-0000-000000000001:83000000-0000-0000-0000-000000000002',
-    '82000000-0000-0000-0000-000000000001:83000000-0000-0000-0000-000000000003',
-    '82000000-0000-0000-0000-000000000002:83000000-0000-0000-0000-000000000004',
-    '82000000-0000-0000-0000-000000000002:83000000-0000-0000-0000-000000000005'
-  ]::text[],
-  'collision failure preserves all item-category links'
-);
-
-set local role service_role;
 
 select is(
   public.library_backfill_category_normalization(

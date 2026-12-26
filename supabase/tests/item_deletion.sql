@@ -856,8 +856,6 @@ select ok(
   'the upload proxy no longer accepts a reservation for the deleted parent'
 );
 
-reset role;
-set local role authenticated;
 set local "request.jwt.claim.sub" = 'd1000000-0000-0000-0000-000000000002';
 
 select is(

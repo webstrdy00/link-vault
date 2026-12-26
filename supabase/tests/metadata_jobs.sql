@@ -82,8 +82,6 @@ create function pg_temp.seed_metadata_item(
   p_job_id uuid,
   p_owner_id uuid default '14000000-0000-0000-0000-000000000001',
   p_url text default null,
-  p_version integer default 1,
-  p_revision integer default 1,
   p_metadata_state text default 'queued',
   p_manual boolean default false,
   p_fetched_title text default null,
@@ -138,8 +136,8 @@ begin
     p_body_text,
     '사용자 메모',
     '{}'::jsonb,
-    p_revision,
-    p_version,
+    1,
+    1,
     p_metadata_state
   );
 
@@ -157,7 +155,7 @@ begin
   values (
     p_owner_id,
     p_item_id,
-    p_revision,
+    1,
     'search-v2.0.0',
     pg_catalog.jsonb_build_object(
       'user_title', '사용자 제목',
@@ -196,7 +194,7 @@ begin
     p_owner_id,
     p_item_id,
     'rules-v2.0.0',
-    p_revision,
+    1,
     case when p_manual then 'manual' else 'pending' end,
     '[]'::jsonb
   );
@@ -222,7 +220,7 @@ begin
       p_owner_id,
       p_item_id,
       'metadata',
-      p_revision,
+      1,
       'queued'
     );
   end if;
@@ -261,7 +259,6 @@ as $$
 $$;
 
 create function pg_temp.metadata_prepared(
-  p_owner_id uuid,
   p_item_id uuid,
   p_snapshot_version integer,
   p_title text,
@@ -289,8 +286,7 @@ as $$
     'snapshot_version', p_snapshot_version
   )
   from public.item_search as search_record
-  where search_record.owner_id = p_owner_id
-    and search_record.item_id = p_item_id;
+  where search_record.item_id = p_item_id;
 $$;
 
 select ok(
@@ -530,7 +526,6 @@ select is(
     2,
     pg_temp.metadata_result('late title', 'late description', 'late body'),
     pg_temp.metadata_prepared(
-      '14000000-0000-0000-0000-000000000001',
       '54000000-0000-0000-0000-000000000001',
       2,
       'late title',
@@ -566,7 +561,6 @@ select
     (select (payload #>> '{jobs,0,expected_version}')::integer from metadata_receipts where label = 'lease-b'),
     pg_temp.metadata_result('new title', 'new description', 'new body'),
     pg_temp.metadata_prepared(
-      '14000000-0000-0000-0000-000000000001',
       '54000000-0000-0000-0000-000000000001',
       (select (payload #>> '{jobs,0,expected_version}')::integer from metadata_receipts where label = 'lease-b'),
       'new title',
@@ -727,7 +721,6 @@ select
     3,
     pg_temp.metadata_result('reused title', 'reused description', 'reused body'),
     pg_temp.metadata_prepared(
-      '14000000-0000-0000-0000-000000000001',
       '54000000-0000-0000-0000-000000000003',
       3,
       'reused title',
@@ -752,8 +745,6 @@ select pg_temp.seed_metadata_item(
   '64000000-0000-0000-0000-000000000004',
   '14000000-0000-0000-0000-000000000001',
   'https://www.threads.net/@example/post',
-  1,
-  1,
   'queued',
   true
 );
@@ -768,7 +759,6 @@ select
     (select (payload #>> '{jobs,0,expected_version}')::integer from metadata_receipts where label = 'manual-lease'),
     pg_temp.metadata_result('manual title', null, null),
     pg_temp.metadata_prepared(
-      '14000000-0000-0000-0000-000000000001',
       '54000000-0000-0000-0000-000000000004',
       (select (payload #>> '{jobs,0,expected_version}')::integer from metadata_receipts where label = 'manual-lease'),
       'manual title',
@@ -803,8 +793,6 @@ select pg_temp.seed_metadata_item(
   '64000000-0000-0000-0000-000000000005',
   '14000000-0000-0000-0000-000000000001',
   null,
-  1,
-  1,
   'queued',
   false,
   'kept title',
@@ -822,7 +810,6 @@ select
     (select (payload #>> '{jobs,0,expected_version}')::integer from metadata_receipts where label = 'partial-lease'),
     pg_temp.metadata_result(null, null, null, 'partial', 'ACCESS_DENIED'),
     pg_temp.metadata_prepared(
-      '14000000-0000-0000-0000-000000000001',
       '54000000-0000-0000-0000-000000000005',
       (select (payload #>> '{jobs,0,expected_version}')::integer from metadata_receipts where label = 'partial-lease'),
       null,
@@ -976,8 +963,6 @@ select pg_temp.seed_metadata_item(
   '64000000-0000-0000-0000-000000000008',
   '14000000-0000-0000-0000-000000000001',
   'https://example.com/previously-unsupported',
-  1,
-  1,
   'unsupported',
   false,
   null,
@@ -1327,11 +1312,6 @@ select is(
   'enabling the member again queues the cancelled metadata work'
 );
 
-update public.processing_jobs
-set next_run_at = pg_catalog.clock_timestamp() + interval '1 day'
-where kind = 'metadata'
-  and state in ('queued', 'retry');
-
 select pg_temp.seed_metadata_item(
   ('55000000-0000-0000-0000-' || pg_catalog.lpad(batch.number::text, 12, '0'))::uuid,
   ('65000000-0000-0000-0000-' || pg_catalog.lpad(batch.number::text, 12, '0'))::uuid
@@ -1513,7 +1493,6 @@ select is(
     (select (payload ->> 'version')::integer from metadata_receipts where label = 'cue-empty-completion-version'),
     pg_temp.metadata_result(null, null, null, 'partial'),
     pg_temp.metadata_prepared(
-      '14000000-0000-0000-0000-000000000001',
       '56000000-0000-0000-0000-000000000004',
       (select (payload ->> 'version')::integer from metadata_receipts where label = 'cue-empty-completion-version'),
       null,

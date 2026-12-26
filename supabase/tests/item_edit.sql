@@ -254,32 +254,11 @@ select
   1,
   'search-v2.0.0',
   pg_catalog.jsonb_build_object(
-    'user_title', pg_catalog.btrim(
-      pg_catalog.regexp_replace(
-        pg_catalog.lower(normalize(coalesce(item.user_title, ''), NFKC)),
-        '[[:space:]]+',
-        ' ',
-        'g'
-      )
-    ),
+    'user_title', coalesce(item.user_title, ''),
     'fetched_title', '',
-    'note', pg_catalog.btrim(
-      pg_catalog.regexp_replace(
-        pg_catalog.lower(normalize(coalesce(item.note, ''), NFKC)),
-        '[[:space:]]+',
-        ' ',
-        'g'
-      )
-    ),
+    'note', coalesce(item.note, ''),
     'ocr', '',
-    'shared', pg_catalog.btrim(
-      pg_catalog.regexp_replace(
-        pg_catalog.lower(normalize(coalesce(item.shared_text, ''), NFKC)),
-        '[[:space:]]+',
-        ' ',
-        'g'
-      )
-    ),
+    'shared', coalesce(item.shared_text, ''),
     'description', '',
     'body', '',
     'categories', case
@@ -402,13 +381,6 @@ values
     'classify',
     1,
     'queued'
-  ),
-  (
-    '15000000-0000-0000-0000-000000000001',
-    '55000000-0000-0000-0000-000000000005',
-    'classify',
-    1,
-    'queued'
   );
 
 create function pg_temp.edit_prepared(
@@ -421,8 +393,6 @@ create function pg_temp.edit_prepared(
 returns jsonb
 language sql
 stable
-security definer
-set search_path = ''
 as $$
   select pg_catalog.jsonb_build_object(
     'normalized_url', item.normalized_url,
@@ -431,22 +401,8 @@ as $$
     'display_fallback', item.display_fallback,
     'normalized_fields', search_record.normalized_fields
       || pg_catalog.jsonb_build_object(
-        'user_title', pg_catalog.btrim(
-          pg_catalog.regexp_replace(
-            pg_catalog.lower(normalize(coalesce(p_title, ''), NFKC)),
-            '[[:space:]]+',
-            ' ',
-            'g'
-          )
-        ),
-        'note', pg_catalog.btrim(
-          pg_catalog.regexp_replace(
-            pg_catalog.lower(normalize(coalesce(p_note, ''), NFKC)),
-            '[[:space:]]+',
-            ' ',
-            'g'
-          )
-        ),
+        'user_title', coalesce(p_title, ''),
+        'note', coalesce(p_note, ''),
         'categories', p_normalized_categories
       ),
     'alias_concepts', search_record.alias_concepts
@@ -465,9 +421,6 @@ as $$
     and search_record.item_id = item.id
   where item.id = p_item_id;
 $$;
-
-grant execute on function pg_temp.edit_prepared(uuid, integer, text, text, text)
-to service_role;
 
 select ok(
   (

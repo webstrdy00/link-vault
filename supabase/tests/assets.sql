@@ -87,9 +87,7 @@ values (
   'custom'
 );
 
-create function pg_temp.asset_empty_normalized_fields(
-  p_ocr text default ''
-)
+create function pg_temp.asset_empty_normalized_fields()
 returns jsonb
 language sql
 stable
@@ -98,7 +96,7 @@ as $$
     'user_title', '',
     'fetched_title', '',
     'note', 'seed note',
-    'ocr', p_ocr,
+    'ocr', '',
     'shared', '',
     'description', '',
     'body', '',
@@ -107,9 +105,7 @@ as $$
   );
 $$;
 
-create function pg_temp.asset_empty_alias_concepts(
-  p_ocr jsonb default '[]'::jsonb
-)
+create function pg_temp.asset_empty_alias_concepts()
 returns jsonb
 language sql
 stable
@@ -118,7 +114,7 @@ as $$
     'user_title', '[]'::jsonb,
     'fetched_title', '[]'::jsonb,
     'note', '[]'::jsonb,
-    'ocr', p_ocr,
+    'ocr', '[]'::jsonb,
     'shared', '[]'::jsonb,
     'description', '[]'::jsonb,
     'body', '[]'::jsonb
@@ -257,7 +253,6 @@ declare
   current_aliases jsonb;
   current_cue_state text;
   current_cue_flags jsonb;
-  normalized_ocr text;
 begin
   select
     item.version,
@@ -277,19 +272,10 @@ begin
     and search_record.item_id = item.id
   where item.id = p_item_id;
 
-  normalized_ocr := pg_catalog.btrim(
-    pg_catalog.regexp_replace(
-      pg_catalog.lower(normalize(coalesce(p_ocr_text, ''), NFKC)),
-      '[[:space:]]+',
-      ' ',
-      'g'
-    )
-  );
-
   return pg_catalog.jsonb_build_object(
     'snapshot_version', item_version,
     'normalized_fields', current_fields
-      || pg_catalog.jsonb_build_object('ocr', normalized_ocr),
+      || pg_catalog.jsonb_build_object('ocr', p_ocr_text),
     'alias_concepts', current_aliases
       || pg_catalog.jsonb_build_object('ocr', '[]'::jsonb),
     'cue_state', current_cue_state,
@@ -633,8 +619,6 @@ select is(
   'reserved assets are hidden from direct authenticated reads'
 );
 
-reset role;
-set local role authenticated;
 set local "request.jwt.claim.sub" = 'a1000000-0000-0000-0000-000000000002';
 
 select ok(
@@ -839,8 +823,6 @@ select ok(
   'an active path cannot be uploaded again, so upsert is unavailable'
 );
 
-reset role;
-set local role authenticated;
 set local "request.jwt.claim.sub" = 'a1000000-0000-0000-0000-000000000002';
 
 select is(

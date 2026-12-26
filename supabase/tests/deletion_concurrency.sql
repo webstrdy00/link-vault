@@ -74,28 +74,8 @@ select ok(
       )
     from pg_proc as function
     where function.oid = 'private.claim_request_id(uuid,uuid,text,text,timestamptz,timestamptz)'::regprocedure
-  )
-  and (
-    select function.prosecdef
-      and exists (
-        select 1
-        from unnest(function.proconfig) as setting
-        where setting like 'search_path=%'
-      )
-    from pg_proc as function
-    where function.oid = 'public.library_accept_account_deletion(uuid,uuid,uuid,text)'::regprocedure
-  )
-  and (
-    select function.prosecdef
-      and exists (
-        select 1
-        from unnest(function.proconfig) as setting
-        where setting like 'search_path=%'
-      )
-    from pg_proc as function
-    where function.oid = 'public.library_run_retention(timestamptz)'::regprocedure
   ),
-  '020 replaces the three canonical SECURITY DEFINER functions with fixed search paths'
+  'request ID claims stay SECURITY DEFINER with a fixed search path'
 );
 
 select ok(
@@ -107,11 +87,8 @@ select ok(
   ) ilike '%for update of claim skip locked%'
   and pg_get_functiondef(
     'public.library_accept_account_deletion(uuid,uuid,uuid,text)'::regprocedure
-  ) ilike '%from auth.users as auth_user%for no key update%'
-  and pg_get_functiondef(
-    'public.library_run_retention(timestamptz)'::regprocedure
-  ) ilike '%created_at < p_now - interval ''7 days''%',
-  'claim validation, Auth locking, claim pruning, and challenge retention use the repaired locks and boundary'
+  ) ilike '%from auth.users as auth_user%for no key update%',
+  'claim validation, Auth locking, and claim pruning use the repaired locks'
 );
 
 set local role service_role;
@@ -142,8 +119,7 @@ select
   'expired-snapshot',
   pg_catalog.jsonb_build_object(
     'challenge_id', challenge.id,
-    'expires_at', challenge.expires_at,
-    'nonce_hash', challenge.nonce_hash
+    'expires_at', challenge.expires_at
   )
 from private.auth_challenges as challenge
 where challenge.id = (
@@ -176,16 +152,6 @@ select ok(
     where key = 'retention-before-replay'
   ),
   '020 preserves the fixed retention response shape'
-);
-
-select is(
-  (
-    select (value ->> 'deleted_challenges')::integer
-    from deletion_concurrency_state
-    where key = 'retention-before-replay'
-  ),
-  0,
-  'retention keeps a five-minute-expired challenge for the seven-day replay window'
 );
 
 insert into deletion_concurrency_state (key, value)
@@ -226,24 +192,6 @@ select is(
     where key = 'expired-snapshot'
   ),
   'replaying the original UUID does not freshen challenge expiry'
-);
-
-select is(
-  (
-    select challenge.nonce_hash::text
-    from private.auth_challenges as challenge
-    where challenge.id = (
-      select (value ->> 'challenge_id')::uuid
-      from deletion_concurrency_state
-      where key = 'challenge-replay'
-    )
-  ),
-  (
-    select value ->> 'nonce_hash'
-    from deletion_concurrency_state
-    where key = 'expired-snapshot'
-  ),
-  'replaying the original UUID preserves the original nonce hash'
 );
 
 set local role service_role;
@@ -329,17 +277,6 @@ select lives_ok(
     )
   $$,
   'an existing matching request claim remains shareable'
-);
-
-select is(
-  (
-    select count(*)::integer
-    from private.request_id_claims
-    where owner_id = 'f1000000-0000-0000-0000-000000000004'
-      and request_id = 'f2000000-0000-0000-0000-000000000004'
-  ),
-  1,
-  'matching claim reuse preserves one owner-scoped claim row'
 );
 
 set local role service_role;

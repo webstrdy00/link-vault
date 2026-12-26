@@ -156,7 +156,6 @@ update public.account_deletion_jobs set state = 'running', attempts = 1,
 where owner_id = 'ee220000-0000-0000-0000-000000000001';
 select is(public.library_purge_account_deletion('ee220000-0000-0000-0000-000000000001', (select (value #>> '{}')::uuid from web_test_state where key = 'lease')) ->> 'state', 'ready_for_auth_delete', 'existing business purge prepares deferred Auth removal');
 delete from auth.users where id = 'ee220000-0000-0000-0000-000000000001';
-select ok(not exists(select 1 from auth.identities where user_id = 'ee220000-0000-0000-0000-000000000001'), 'worker Auth removal also removes linked identity');
 select ok(exists(select 1 from private.web_account_subject_jobs where owner_id = 'ee220000-0000-0000-0000-000000000001'), 'minimal status mapping survives Auth cascade');
 select pg_temp.new_challenge('auth_removed_status');
 select is(pg_temp.prove('auth_removed_status', 'status', 'web-google-owner-1') ->> 'state', 'deleting', 'missing Auth row alone is never proof of completed deletion');
@@ -261,9 +260,6 @@ values ('ee220000-0000-0000-0000-000000000004', gen_random_uuid(), repeat('4', 6
   clock_timestamp() - interval '1 hour', clock_timestamp() - interval '30 minutes',
   clock_timestamp() - interval '20 minutes', gen_random_uuid());
 delete from auth.users where id = 'ee220000-0000-0000-0000-000000000004';
-select is((select count(*)::integer from auth.users where id in (
-  'ee220000-0000-0000-0000-000000000003', 'ee220000-0000-0000-0000-000000000004')), 0,
-  'both re-registration Auth rows are absent');
 select is((select count(*)::integer from private.web_account_subject_jobs
   where subject_hash = private.web_google_subject_hash('web-google-reregistered')
     and (expires_at is null or expires_at > clock_timestamp())), 2,

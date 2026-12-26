@@ -361,6 +361,26 @@ create temporary table asset_test_results (
 grant select, insert, update on asset_test_results to service_role;
 grant select on asset_test_results to authenticated;
 
+create function pg_temp.asset_result_id(p_result_name text)
+returns uuid
+language sql
+stable
+as $$
+  select (result ->> 'asset_id')::uuid
+  from asset_test_results
+  where result_name = p_result_name;
+$$;
+
+create function pg_temp.asset_result_lease(p_result_name text)
+returns uuid
+language sql
+stable
+as $$
+  select (result ->> 'lease_token')::uuid
+  from asset_test_results
+  where result_name = p_result_name;
+$$;
+
 select is(
   (
     select bucket.public
@@ -504,11 +524,7 @@ select is(
     where result_name = 'quota-first-reserve'
   ),
   'a1000000-0000-0000-0000-000000000001/a2000000-0000-0000-0000-000000000001/'
-    || (
-      select result ->> 'asset_id'
-      from asset_test_results
-      where result_name = 'quota-first-reserve'
-    ),
+    || pg_temp.asset_result_id('quota-first-reserve')::text,
   'the object path is only owner/item/server asset UUID'
 );
 
@@ -894,11 +910,7 @@ select is(
     'a1000000-0000-0000-0000-000000000001',
     'aa000000-0000-0000-0000-000000000006',
     'a2000000-0000-0000-0000-000000000001',
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'failed-replacement-reserve'
-    ),
+    pg_temp.asset_result_id('failed-replacement-reserve'),
     '{"expected_version":8,"ocr_state":"failed"}'::jsonb,
     'ASSET_DECODE_FAILED'
   ) ->> 'error_code',
@@ -912,11 +924,7 @@ select throws_ok(
       'a1000000-0000-0000-0000-000000000001',
       'aa000000-0000-0000-0000-000000000006',
       'a2000000-0000-0000-0000-000000000001',
-      (
-        select (result ->> 'asset_id')::uuid
-        from asset_test_results
-        where result_name = 'failed-replacement-reserve'
-      ),
+      pg_temp.asset_result_id('failed-replacement-reserve'),
       '{"expected_version":8,"ocr_state":"not_requested"}'::jsonb,
       'ASSET_DECODE_FAILED'
     )
@@ -932,11 +940,7 @@ with response as materialized (
   select job.value
   from response
   cross join lateral pg_catalog.jsonb_array_elements(response.value -> 'jobs') as job(value)
-  where job.value ->> 'asset_id' = (
-    select result ->> 'asset_id'
-    from asset_test_results
-    where result_name = 'failed-replacement-reserve'
-  )
+  where job.value ->> 'asset_id' = pg_temp.asset_result_id('failed-replacement-reserve')::text
 )
 insert into asset_test_results (result_name, result)
 select 'failed-replacement-claim', value
@@ -974,16 +978,8 @@ select is(
 
 select is(
   public.library_finish_asset_cleanup(
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'failed-replacement-claim'
-    ),
-    (
-      select (result ->> 'lease_token')::uuid
-      from asset_test_results
-      where result_name = 'failed-replacement-claim'
-    )
+    pg_temp.asset_result_id('failed-replacement-claim'),
+    pg_temp.asset_result_lease('failed-replacement-claim')
   ),
   (
     select pg_catalog.jsonb_build_object(
@@ -1069,11 +1065,7 @@ select is(
   (
     select count(*)::integer
     from public.assets as asset
-    where asset.id = (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'conflict-reserve'
-    )
+    where asset.id = pg_temp.asset_result_id('conflict-reserve')
       and asset.state = 'deleting'
       and asset.cleanup_reason = 'version_conflict'
   ),
@@ -1086,11 +1078,7 @@ select is(
     'a1000000-0000-0000-0000-000000000001',
     'aa000000-0000-0000-0000-000000000008',
     'a2000000-0000-0000-0000-000000000001',
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'conflict-reserve'
-    ),
+    pg_temp.asset_result_id('conflict-reserve'),
     '{"expected_version":8,"ocr_state":"not_requested"}'::jsonb,
     '{}'::jsonb,
     '{}'::jsonb
@@ -1116,11 +1104,7 @@ with response as materialized (
   select job.value
   from response
   cross join lateral pg_catalog.jsonb_array_elements(response.value -> 'jobs') as job(value)
-  where job.value ->> 'asset_id' = (
-    select result ->> 'asset_id'
-    from asset_test_results
-    where result_name = 'conflict-reserve'
-  )
+  where job.value ->> 'asset_id' = pg_temp.asset_result_id('conflict-reserve')::text
 )
 insert into asset_test_results (result_name, result)
 select 'conflict-cleanup-claim', value
@@ -1128,16 +1112,8 @@ from matching_job;
 
 select is(
   public.library_finish_asset_cleanup(
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'conflict-cleanup-claim'
-    ),
-    (
-      select (result ->> 'lease_token')::uuid
-      from asset_test_results
-      where result_name = 'conflict-cleanup-claim'
-    )
+    pg_temp.asset_result_id('conflict-cleanup-claim'),
+    pg_temp.asset_result_lease('conflict-cleanup-claim')
   ) ->> 'state',
   'complete',
   'version-conflict reservation is released only after physical absence'
@@ -1238,11 +1214,7 @@ from matching_job;
 select is(
   public.library_finish_asset_cleanup(
     'ab000000-0000-0000-0000-000000000001',
-    (
-      select (result ->> 'lease_token')::uuid
-      from asset_test_results
-      where result_name = 'successful-replacement-old-claim'
-    )
+    pg_temp.asset_result_lease('successful-replacement-old-claim')
   ) ->> 'released_used_bytes',
   '500',
   'old replacement bytes are released only after old object absence'
@@ -1310,11 +1282,7 @@ select is(
     where asset.item_id = 'a2000000-0000-0000-0000-000000000002'
       and asset.state = 'active'
   ),
-  (
-    select (result ->> 'asset_id')::uuid
-    from asset_test_results
-    where result_name = 'successful-replacement-reserve'
-  ),
+  pg_temp.asset_result_id('successful-replacement-reserve'),
   'a Storage metadata mismatch retains the old active image'
 );
 
@@ -1332,11 +1300,7 @@ with response as materialized (
   select job.value
   from response
   cross join lateral pg_catalog.jsonb_array_elements(response.value -> 'jobs') as job(value)
-  where job.value ->> 'asset_id' = (
-    select result ->> 'asset_id'
-    from asset_test_results
-    where result_name = 'mime-mismatch-reserve'
-  )
+  where job.value ->> 'asset_id' = pg_temp.asset_result_id('mime-mismatch-reserve')::text
 )
 insert into asset_test_results (result_name, result)
 select 'mime-mismatch-claim', value
@@ -1344,16 +1308,8 @@ from matching_job;
 
 select is(
   public.library_finish_asset_cleanup(
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'mime-mismatch-claim'
-    ),
-    (
-      select (result ->> 'lease_token')::uuid
-      from asset_test_results
-      where result_name = 'mime-mismatch-claim'
-    )
+    pg_temp.asset_result_id('mime-mismatch-claim'),
+    pg_temp.asset_result_lease('mime-mismatch-claim')
   ) ->> 'released_reserved_bytes',
   '2000000',
   'the rejected MIME reservation releases quota only after object absence'
@@ -1420,11 +1376,7 @@ select is(
     from public.assets as asset
     where asset.item_id = 'a2000000-0000-0000-0000-000000000002'
       and asset.state = 'active'
-      and asset.id = (
-        select (result ->> 'asset_id')::uuid
-        from asset_test_results
-        where result_name = 'successful-replacement-reserve'
-      )
+      and asset.id = pg_temp.asset_result_id('successful-replacement-reserve')
   ),
   1,
   'pixel-limit failure cannot replace the old active image'
@@ -1444,11 +1396,7 @@ with response as materialized (
   select job.value
   from response
   cross join lateral pg_catalog.jsonb_array_elements(response.value -> 'jobs') as job(value)
-  where job.value ->> 'asset_id' = (
-    select result ->> 'asset_id'
-    from asset_test_results
-    where result_name = 'pixel-limit-reserve'
-  )
+  where job.value ->> 'asset_id' = pg_temp.asset_result_id('pixel-limit-reserve')::text
 )
 insert into asset_test_results (result_name, result)
 select 'pixel-limit-cleanup-claim', value
@@ -1456,16 +1404,8 @@ from matching_job;
 
 select is(
   public.library_finish_asset_cleanup(
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'pixel-limit-cleanup-claim'
-    ),
-    (
-      select (result ->> 'lease_token')::uuid
-      from asset_test_results
-      where result_name = 'pixel-limit-cleanup-claim'
-    )
+    pg_temp.asset_result_id('pixel-limit-cleanup-claim'),
+    pg_temp.asset_result_lease('pixel-limit-cleanup-claim')
   ) ->> 'released_reserved_bytes',
   '2000000',
   'pixel-limit cleanup releases its reservation after object absence'
@@ -1634,11 +1574,7 @@ select is(
 );
 
 select is(
-  (
-    select result ->> 'asset_id'
-    from asset_test_results
-    where result_name = 'delete-active'
-  ),
+  pg_temp.asset_result_id('delete-active')::text,
   (
     select response_body ->> 'asset_id'
     from public.api_requests
@@ -1684,11 +1620,7 @@ select is(
     'a1000000-0000-0000-0000-000000000001',
     'aa000000-0000-0000-0000-000000000021',
     'a2000000-0000-0000-0000-000000000001',
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'delete-active'
-    ),
+    pg_temp.asset_result_id('delete-active'),
     '{"expected_version":12,"ocr_state":"failed"}'::jsonb,
     pg_temp.asset_prepared_index(
       'a2000000-0000-0000-0000-000000000001',
@@ -1718,16 +1650,8 @@ from matching_job;
 
 select is(
   public.library_finish_asset_cleanup(
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'delete-cleanup-claim'
-    ),
-    (
-      select (result ->> 'lease_token')::uuid
-      from asset_test_results
-      where result_name = 'delete-cleanup-claim'
-    )
+    pg_temp.asset_result_id('delete-cleanup-claim'),
+    pg_temp.asset_result_lease('delete-cleanup-claim')
   ) ->> 'error_code',
   'STORAGE_OBJECT_PRESENT',
   'cleanup cannot release used bytes while the Storage object exists'
@@ -1763,16 +1687,8 @@ select is(
 
 select is(
   public.library_finish_asset_cleanup(
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'delete-cleanup-claim'
-    ),
-    (
-      select (result ->> 'lease_token')::uuid
-      from asset_test_results
-      where result_name = 'delete-cleanup-claim'
-    )
+    pg_temp.asset_result_id('delete-cleanup-claim'),
+    pg_temp.asset_result_lease('delete-cleanup-claim')
   ) ->> 'released_used_bytes',
   '1000',
   'repeated physical cleanup returns its receipt without another decrement'
@@ -1791,11 +1707,7 @@ values (
 
 update public.assets
 set reservation_expires_at = pg_catalog.clock_timestamp() - interval '1 second'
-where id = (
-  select (result ->> 'asset_id')::uuid
-  from asset_test_results
-  where result_name = 'owner-b-reserve'
-);
+where id = pg_temp.asset_result_id('owner-b-reserve');
 
 reset role;
 set local role authenticated;
@@ -1830,11 +1742,7 @@ with response as materialized (
   select job.value
   from response
   cross join lateral pg_catalog.jsonb_array_elements(response.value -> 'jobs') as job(value)
-  where job.value ->> 'asset_id' = (
-    select result ->> 'asset_id'
-    from asset_test_results
-    where result_name = 'owner-b-reserve'
-  )
+  where job.value ->> 'asset_id' = pg_temp.asset_result_id('owner-b-reserve')::text
 )
 insert into asset_test_results (result_name, result)
 select 'revoked-owner-claim', value
@@ -1852,16 +1760,8 @@ select is(
 
 select is(
   public.library_finish_asset_cleanup(
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'revoked-owner-claim'
-    ),
-    (
-      select (result ->> 'lease_token')::uuid
-      from asset_test_results
-      where result_name = 'revoked-owner-claim'
-    )
+    pg_temp.asset_result_id('revoked-owner-claim'),
+    pg_temp.asset_result_lease('revoked-owner-claim')
   ) ->> 'released_reserved_bytes',
   '2000000',
   'revoked-owner cleanup releases quota after confirming physical absence'
@@ -1940,11 +1840,7 @@ select is(
     '{"expected_version":1,"mime_type":"image/jpeg"}'::jsonb
   ) ->> 'object_path',
   'a1000000-0000-0000-0000-000000000001/a2000000-0000-0000-0000-000000000002/'
-    || (
-      select result ->> 'asset_id'
-      from asset_test_results
-      where result_name = 'successful-replacement-reserve'
-    ),
+    || pg_temp.asset_result_id('successful-replacement-reserve')::text,
   'reserve replay reconstructs only the canonical owner/item/asset path'
 );
 
@@ -1956,11 +1852,7 @@ select is(
   public.library_get_item('a2000000-0000-0000-0000-000000000002')
     #>> '{active_asset,object_path}',
   'a1000000-0000-0000-0000-000000000001/a2000000-0000-0000-0000-000000000002/'
-    || (
-      select result ->> 'asset_id'
-      from asset_test_results
-      where result_name = 'successful-replacement-reserve'
-    ),
+    || pg_temp.asset_result_id('successful-replacement-reserve')::text,
   'the public item projection keeps the canonical active object path'
 );
 
@@ -2004,11 +1896,7 @@ select is(
     'aa000000-0000-0000-0000-000000000022',
     'POST',
     '/items/a2000000-0000-0000-0000-000000000002/assets/'
-      || (
-        select result ->> 'asset_id'
-        from asset_test_results
-        where result_name = 'successful-replacement-reserve'
-      )
+      || pg_temp.asset_result_id('successful-replacement-reserve')::text
       || '/complete',
     '{"expected_version":2,"ocr_state":"not_requested"}'::jsonb
   ),
@@ -2022,11 +1910,7 @@ select is(
     'aa000000-0000-0000-0000-000000000008',
     'POST',
     '/items/a2000000-0000-0000-0000-000000000001/assets/'
-      || (
-        select result ->> 'asset_id'
-        from asset_test_results
-        where result_name = 'conflict-reserve'
-      )
+      || pg_temp.asset_result_id('conflict-reserve')::text
       || '/complete',
     '{"expected_version":8,"ocr_state":"not_requested"}'::jsonb
   ),
@@ -2039,11 +1923,7 @@ select is(
     'a1000000-0000-0000-0000-000000000001',
     'aa000000-0000-0000-0000-000000000008',
     'a2000000-0000-0000-0000-000000000001',
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'conflict-reserve'
-    ),
+    pg_temp.asset_result_id('conflict-reserve'),
     '{"expected_version":8,"ocr_state":"not_requested"}'::jsonb,
     '{}'::jsonb,
     '{}'::jsonb
@@ -2059,11 +1939,7 @@ select throws_ok(
       'aa000000-0000-0000-0000-000000000008',
       'POST',
       '/items/a2000000-0000-0000-0000-000000000001/assets/'
-        || (
-          select result ->> 'asset_id'
-          from asset_test_results
-          where result_name = 'conflict-reserve'
-        )
+        || pg_temp.asset_result_id('conflict-reserve')::text
         || '/complete',
       '{"expected_version":8,"ocr_state":"not_requested","ocr_truncated":false}'::jsonb
     )
@@ -2095,11 +1971,7 @@ values (
     'a1000000-0000-0000-0000-000000000001',
     'aa000000-0000-0000-0000-000000000023',
     'a2000000-0000-0000-0000-000000000002',
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'successful-replacement-reserve'
-    ),
+    pg_temp.asset_result_id('successful-replacement-reserve'),
     pg_catalog.jsonb_build_object(
       'expected_version', 2,
       'ocr_state', 'ready',
@@ -2120,11 +1992,7 @@ select is(
       'truncated', asset.ocr_truncated
     )
     from public.assets as asset
-    where asset.id = (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'successful-replacement-reserve'
-    )
+    where asset.id = pg_temp.asset_result_id('successful-replacement-reserve')
       and asset.state = 'active'
   ),
   '{"length":20000,"truncated":true}'::jsonb,
@@ -2136,11 +2004,7 @@ select is(
     'a1000000-0000-0000-0000-000000000001',
     'aa000000-0000-0000-0000-000000000023',
     'a2000000-0000-0000-0000-000000000002',
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'successful-replacement-reserve'
-    ),
+    pg_temp.asset_result_id('successful-replacement-reserve'),
     pg_catalog.jsonb_build_object(
       'expected_version', 2,
       'ocr_state', 'ready',
@@ -2159,11 +2023,7 @@ select throws_ok(
       'a1000000-0000-0000-0000-000000000001',
       'aa000000-0000-0000-0000-000000000023',
       'a2000000-0000-0000-0000-000000000002',
-      (
-        select (result ->> 'asset_id')::uuid
-        from asset_test_results
-        where result_name = 'successful-replacement-reserve'
-      ),
+      pg_temp.asset_result_id('successful-replacement-reserve'),
       pg_catalog.jsonb_build_object(
         'expected_version', 2,
         'ocr_state', 'ready',
@@ -2185,11 +2045,7 @@ values (
     'a1000000-0000-0000-0000-000000000001',
     'aa000000-0000-0000-0000-000000000024',
     'a2000000-0000-0000-0000-000000000002',
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'successful-replacement-reserve'
-    ),
+    pg_temp.asset_result_id('successful-replacement-reserve'),
     '{"expected_version":3,"ocr_state":"failed","ocr_truncated":false}'::jsonb,
     pg_temp.asset_prepared_index(
       'a2000000-0000-0000-0000-000000000002',
@@ -2206,11 +2062,7 @@ select is(
       'truncated', asset.ocr_truncated
     )
     from public.assets as asset
-    where asset.id = (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'successful-replacement-reserve'
-    )
+    where asset.id = pg_temp.asset_result_id('successful-replacement-reserve')
   ),
   '{"state":"failed","text":null,"truncated":false}'::jsonb,
   'an explicit false truncation flag is accepted for failed OCR'
@@ -2273,11 +2125,7 @@ select is(
       'truncated', asset.ocr_truncated
     )
     from public.assets as asset
-    where asset.id = (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'complete-client-truncated-reserve'
-    )
+    where asset.id = pg_temp.asset_result_id('complete-client-truncated-reserve')
       and asset.state = 'active'
   ),
   '{"length":20000,"truncated":true}'::jsonb,
@@ -2289,11 +2137,7 @@ select is(
     'a1000000-0000-0000-0000-000000000001',
     'aa000000-0000-0000-0000-000000000030',
     'a2000000-0000-0000-0000-000000000002',
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'complete-client-truncated-reserve'
-    ),
+    pg_temp.asset_result_id('complete-client-truncated-reserve'),
     pg_catalog.jsonb_build_object(
       'expected_version', 4,
       'ocr_state', 'ready',
@@ -2313,11 +2157,7 @@ select throws_ok(
       'a1000000-0000-0000-0000-000000000001',
       'aa000000-0000-0000-0000-000000000030',
       'a2000000-0000-0000-0000-000000000002',
-      (
-        select (result ->> 'asset_id')::uuid
-        from asset_test_results
-        where result_name = 'complete-client-truncated-reserve'
-      ),
+      pg_temp.asset_result_id('complete-client-truncated-reserve'),
       pg_catalog.jsonb_build_object(
         'expected_version', 4,
         'ocr_state', 'ready',
@@ -2339,11 +2179,7 @@ select throws_ok(
       'a1000000-0000-0000-0000-000000000001',
       'aa000000-0000-0000-0000-000000000025',
       'a2000000-0000-0000-0000-000000000002',
-      (
-        select (result ->> 'asset_id')::uuid
-        from asset_test_results
-        where result_name = 'successful-replacement-reserve'
-      ),
+      pg_temp.asset_result_id('successful-replacement-reserve'),
       '{"expected_version":4,"ocr_state":"ready","ocr_text":"text","ocr_truncated":"true"}'::jsonb,
       '{}'::jsonb,
       '{}'::jsonb
@@ -2360,11 +2196,7 @@ select throws_ok(
       'a1000000-0000-0000-0000-000000000001',
       'aa000000-0000-0000-0000-000000000026',
       'a2000000-0000-0000-0000-000000000002',
-      (
-        select (result ->> 'asset_id')::uuid
-        from asset_test_results
-        where result_name = 'successful-replacement-reserve'
-      ),
+      pg_temp.asset_result_id('successful-replacement-reserve'),
       '{"expected_version":4,"ocr_state":"not_requested","ocr_truncated":true}'::jsonb,
       '{}'::jsonb,
       '{}'::jsonb
@@ -2381,11 +2213,7 @@ select throws_ok(
       'a1000000-0000-0000-0000-000000000001',
       'aa000000-0000-0000-0000-000000000027',
       'a2000000-0000-0000-0000-000000000002',
-      (
-        select (result ->> 'asset_id')::uuid
-        from asset_test_results
-        where result_name = 'successful-replacement-reserve'
-      ),
+      pg_temp.asset_result_id('successful-replacement-reserve'),
       '{"expected_version":4,"ocr_state":"ready","ocr_text":"text","ocr_truncated":1}'::jsonb,
       '{}'::jsonb
     )
@@ -2401,11 +2229,7 @@ select throws_ok(
       'a1000000-0000-0000-0000-000000000001',
       'aa000000-0000-0000-0000-000000000028',
       'a2000000-0000-0000-0000-000000000002',
-      (
-        select (result ->> 'asset_id')::uuid
-        from asset_test_results
-        where result_name = 'successful-replacement-reserve'
-      ),
+      pg_temp.asset_result_id('successful-replacement-reserve'),
       '{"expected_version":4,"ocr_state":"failed","ocr_truncated":true}'::jsonb,
       '{}'::jsonb
     )
@@ -2420,11 +2244,7 @@ where bucket_id = 'library-images'
   and name = (
     select asset.object_path
     from public.assets as asset
-    where asset.id = (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'successful-replacement-reserve'
-    )
+    where asset.id = pg_temp.asset_result_id('successful-replacement-reserve')
   );
 
 select is(
@@ -2433,11 +2253,7 @@ select is(
     'aa000000-0000-0000-0000-000000000020',
     'POST',
     '/items/a2000000-0000-0000-0000-000000000002/assets/'
-      || (
-        select result ->> 'asset_id'
-        from asset_test_results
-        where result_name = 'successful-replacement-reserve'
-      )
+      || pg_temp.asset_result_id('successful-replacement-reserve')::text
       || '/complete',
     '{"expected_version":1,"ocr_state":"not_requested"}'::jsonb
   ) #>> '{item,version}',
@@ -2450,11 +2266,7 @@ select is(
     'a1000000-0000-0000-0000-000000000001',
     'aa000000-0000-0000-0000-000000000020',
     'a2000000-0000-0000-0000-000000000002',
-    (
-      select (result ->> 'asset_id')::uuid
-      from asset_test_results
-      where result_name = 'successful-replacement-reserve'
-    ),
+    pg_temp.asset_result_id('successful-replacement-reserve'),
     '{"expected_version":1,"ocr_state":"not_requested"}'::jsonb,
     '{}'::jsonb,
     '{}'::jsonb

@@ -1312,6 +1312,13 @@ select is(
   'enabling the member again queues the cancelled metadata work'
 );
 
+-- Keep the reactivated member's job out of the next batch.
+update public.processing_jobs
+set next_run_at = pg_catalog.clock_timestamp() + interval '1 day'
+where item_id = '54000000-0000-0000-0000-000000000010'
+  and kind = 'metadata'
+  and state = 'queued';
+
 select pg_temp.seed_metadata_item(
   ('55000000-0000-0000-0000-' || pg_catalog.lpad(batch.number::text, 12, '0'))::uuid,
   ('65000000-0000-0000-0000-' || pg_catalog.lpad(batch.number::text, 12, '0'))::uuid

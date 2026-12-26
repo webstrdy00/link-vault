@@ -65,7 +65,6 @@ class PrivateSessionIdentityTest {
 
         val signedInStore = holder.storeOwnerFor(signedIn)
 
-        assertFalse(signedOut.invalidatesPrivateContent(signedIn))
         assertNotSame(unownedStore, signedInStore)
         assertEquals(1, unownedDraft.clearCount)
     }

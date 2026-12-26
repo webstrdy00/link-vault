@@ -17,15 +17,13 @@ object CaptureInput {
         }
 
         val urls = linkedSetOf<String>()
-        val rejected = mutableListOf<RejectedCandidate>()
+        val rejected = mutableListOf<InvalidUrlReason>()
 
         urlPattern.findAll(text).forEach { match ->
             val candidate = trimSharedTextPunctuation(match.value)
-            if (candidate.isEmpty()) return@forEach
-
             when (val validation = validate(candidate)) {
                 is UrlValidation.Valid -> urls += validation.url
-                is UrlValidation.Invalid -> rejected += RejectedCandidate(candidate, validation.reason)
+                is UrlValidation.Invalid -> rejected += validation.reason
             }
         }
 
@@ -81,13 +79,8 @@ object CaptureInput {
 
 data class ParseResult(
     val urls: List<String> = emptyList(),
-    val rejected: List<RejectedCandidate> = emptyList(),
+    val rejected: List<InvalidUrlReason> = emptyList(),
     val inputTooLong: Boolean = false,
-)
-
-data class RejectedCandidate(
-    val candidate: String,
-    val reason: InvalidUrlReason,
 )
 
 sealed interface UrlValidation {

@@ -49,8 +49,7 @@ import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
 import com.linkvault.app.ui.SectionTitle
 import com.linkvault.app.ui.StatusMessage
-import java.text.DateFormat
-import java.util.Date
+import com.linkvault.app.ui.formatCachedAt
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -58,7 +57,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -239,7 +237,7 @@ fun ClassificationControls(
                 Text("분류를 불러오고 있어요.")
             }
             if (state.categoriesFromCache) {
-                val fetchedAt = state.categoriesFetchedAt?.let(::formatClassificationCacheTime)
+                val fetchedAt = state.categoriesFetchedAt?.let(::formatCachedAt)
                     ?: "동기화 시각 확인 불가"
                 Text(
                     text = "마지막 동기화 · $fetchedAt",
@@ -536,8 +534,6 @@ private fun ControlOutboxContent(
 private data class ClassificationCategory(
     val id: String,
     val name: String,
-    val kind: String?,
-    val systemCode: String?,
 )
 
 private data class ClassificationControlsUiState(
@@ -725,7 +721,6 @@ private class ClassificationControlsViewModel(
         )
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 val detailResponse = client.libraryRequest(
                     expectedOwnerId = boundOwner,
                     path = "/items/$itemId",
@@ -756,7 +751,6 @@ private class ClassificationControlsViewModel(
                     hasCategorySnapshot = true,
                     categoriesLoading = false,
                     categoriesFromCache = false,
-                    categoriesFetchedAt = System.currentTimeMillis(),
                     categoriesError = null,
                     loadingLatest = false,
                     readyToReconfirmRequestId = entry.requestId,
@@ -831,7 +825,6 @@ private class ClassificationControlsViewModel(
         } ?: return
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 outbox.retry(boundOwner, entry.requestId)
                 mutableUiState.value = mutableUiState.value.copy(actionError = null)
             } catch (error: CancellationException) {
@@ -853,7 +846,6 @@ private class ClassificationControlsViewModel(
         } ?: return
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 outbox.discard(boundOwner, entry.requestId)
                 val currentState = mutableUiState.value
                 val categoryIntent = if (entry.controlKind() == ControlKind.CATEGORIES) {
@@ -883,7 +875,6 @@ private class ClassificationControlsViewModel(
         mutableUiState.value = mutableUiState.value.copy(loadingLatest = true, actionError = null)
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 val response = client.libraryRequest(
                     expectedOwnerId = boundOwner,
                     path = "/items/$itemId",
@@ -953,7 +944,6 @@ private class ClassificationControlsViewModel(
         )
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 outbox.enqueue(
                     ownerId = operation.ownerId,
                     requestId = operation.requestId,
@@ -995,7 +985,6 @@ private class ClassificationControlsViewModel(
         )
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 outbox.enqueue(
                     ownerId = owner,
                     requestId = UUID.randomUUID().toString(),
@@ -1164,7 +1153,6 @@ private class ClassificationControlsViewModel(
         )
         categoriesJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 val response = client.libraryRequest(
                     expectedOwnerId = boundOwner,
                     path = "/categories",
@@ -1177,7 +1165,6 @@ private class ClassificationControlsViewModel(
                     hasCategorySnapshot = true,
                     categoriesLoading = false,
                     categoriesFromCache = false,
-                    categoriesFetchedAt = System.currentTimeMillis(),
                     categoriesError = null,
                 )
             } catch (error: CancellationException) {
@@ -1430,8 +1417,6 @@ private fun parseClassificationCategories(response: JsonObject): List<Classifica
         ClassificationCategory(
             id = category.getValue("id").jsonPrimitive.content,
             name = category.getValue("name").jsonPrimitive.content,
-            kind = category["kind"]?.jsonPrimitive?.contentOrNull,
-            systemCode = category["system_code"]?.jsonPrimitive?.contentOrNull,
         )
     } ?: throw IllegalArgumentException("Category response is missing categories.")
 
@@ -1447,6 +1432,3 @@ private fun Throwable.classificationMessage(fallback: String): String = when (th
 
     else -> fallback
 }
-
-private fun formatClassificationCacheTime(timestamp: Long): String =
-    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(timestamp))

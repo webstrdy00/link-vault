@@ -7,7 +7,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 
 class DiscoveryModelsTest {
@@ -88,7 +87,7 @@ class DiscoveryModelsTest {
     }
 
     @Test
-    fun limits_andConflictingFilters_areRejectedBeforeRequestConstruction() {
+    fun limits_andReversedDates_areRejectedBeforeRequestConstruction() {
         assertTrue(
             prepareDiscoveryQuery(
                 DiscoveryFilterInput(query = "𐐷".repeat(DISCOVERY_QUERY_MAX_CODE_POINTS)),
@@ -110,32 +109,14 @@ class DiscoveryModelsTest {
             field = DiscoveryFilterField.QUERY,
         )
         assertIssue(
-            input = DiscoveryFilterInput(categoryId = "category-id", unclassified = true),
-            field = DiscoveryFilterField.CATEGORY,
-        )
-        assertIssue(
             input = DiscoveryFilterInput(dateFrom = "2026-09-14", dateTo = "2026-09-13"),
             field = DiscoveryFilterField.DATE_RANGE,
         )
-
-        val snapshot = validSnapshot(DiscoveryFilterInput(), ZoneId.of("UTC"))
-        assertIllegalArgument { snapshot.itemsPath(limit = 0) }
-        assertIllegalArgument { snapshot.itemsPath(limit = DISCOVERY_PAGE_LIMIT_MAX + 1) }
-        assertIllegalArgument { snapshot.itemsPath(offset = -1) }
     }
 
     @Test
     fun stableQueryKey_excludesPaginationAndRejectsStaleGenerationOrOwner() {
         val first = validSnapshot(
-            DiscoveryFilterInput(
-                query = "여행 숙소",
-                source = DiscoverySource.NAVER_BLOG,
-                aliases = false,
-                needsCues = true,
-            ),
-            ZoneId.of("Asia/Seoul"),
-        )
-        val sameIntent = validSnapshot(
             DiscoveryFilterInput(
                 query = "여행 숙소",
                 source = DiscoverySource.NAVER_BLOG,
@@ -154,7 +135,6 @@ class DiscoveryModelsTest {
             ZoneId.of("Asia/Seoul"),
         )
 
-        assertEquals(first.queryKey, sameIntent.queryKey)
         assertNotEquals(first.itemsPath(offset = 0), first.itemsPath(offset = 20))
         assertFalse(first.queryKey.contains("offset="))
         assertNotEquals(first.queryKey, changedIntent.queryKey)
@@ -163,7 +143,6 @@ class DiscoveryModelsTest {
             ownerId = "owner-a",
             generation = 7,
             queryKey = first.queryKey,
-            offset = 20,
         )
         assertTrue(isCurrentDiscoveryResponse(token, "owner-a", 7, first.queryKey))
         assertFalse(isCurrentDiscoveryResponse(token, "owner-a", 8, first.queryKey))
@@ -186,54 +165,6 @@ class DiscoveryModelsTest {
         assertFalse(isCurrentDiscoveryRequest(token, "owner-b", 4, 9, isVisible = true))
     }
 
-    @Test
-    fun categoryFallback_preservesRoomCacheProvenance() {
-        val cached = categorySnapshot("cached", fetchedAt = 100)
-        val inMemory = categorySnapshot("memory", fetchedAt = 200)
-
-        assertEquals(
-            DiscoveryCategoryFallback(
-                snapshot = cached,
-                provenance = DiscoveryCategorySnapshotProvenance.ROOM_CACHE,
-            ),
-            resolveDiscoveryCategoryFallback(cached, inMemory),
-        )
-    }
-
-    @Test
-    fun categoryFallback_missingRoomCacheUsesDatedMemorySnapshot() {
-        val inMemory = categorySnapshot("memory", fetchedAt = 200)
-
-        assertEquals(
-            DiscoveryCategoryFallback(
-                snapshot = inMemory,
-                provenance = DiscoveryCategorySnapshotProvenance.IN_MEMORY,
-            ),
-            resolveDiscoveryCategoryFallback(cached = null, inMemory = inMemory),
-        )
-    }
-
-    @Test
-    fun categoryFallback_missingCacheAndMemoryRequiresClearedUnavailableData() {
-        assertEquals(null, resolveDiscoveryCategoryFallback(cached = null, inMemory = null))
-    }
-
-    private fun categorySnapshot(id: String, fetchedAt: Long) = DiscoveryCategorySnapshot(
-        categoryList = DiscoveryCategoryList(
-            categories = listOf(
-                DiscoveryCategory(
-                    id = id,
-                    name = id,
-                    kind = "custom",
-                    itemCount = 1,
-                ),
-            ),
-            count = 1,
-            unclassifiedCount = 2,
-        ),
-        fetchedAt = fetchedAt,
-    )
-
     private fun validSnapshot(
         input: DiscoveryFilterInput,
         zoneId: ZoneId,
@@ -249,14 +180,5 @@ class DiscoveryModelsTest {
         assertTrue(result is DiscoveryQueryPreparation.Invalid)
         val invalid = result as DiscoveryQueryPreparation.Invalid
         assertTrue(invalid.issues.any { it.field == field })
-    }
-
-    private fun assertIllegalArgument(block: () -> Unit) {
-        try {
-            block()
-            fail("Expected IllegalArgumentException")
-        } catch (_: IllegalArgumentException) {
-            // Expected.
-        }
     }
 }

@@ -15,12 +15,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -30,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,6 +57,9 @@ import com.linkvault.app.ui.ScreenTitle
 import com.linkvault.app.ui.formatBytes
 import com.linkvault.app.ui.SectionTitle
 import com.linkvault.app.ui.StatusMessage
+import com.linkvault.app.ui.WideButton
+import com.linkvault.app.ui.WideOutlinedButton
+import com.linkvault.app.ui.WideTextButton
 
 @Composable
 fun AccountScreen(
@@ -75,7 +75,7 @@ fun AccountScreen(
     val state by accountViewModel.uiState.collectAsState()
     LaunchedEffect(accountViewModel) { accountViewModel.refreshUsage() }
     val context = LocalContext.current
-    val activity = context.findActivity()
+    val activity = context.requireActivity()
     var fontLicenseText by remember { mutableStateOf<String?>(null) }
     val confirmationVisible =
         state is AccountUiState.ConfirmLogout || state is AccountUiState.ConfirmAccountDeletion
@@ -113,7 +113,7 @@ fun AccountScreen(
                         .bufferedReader()
                         .use { it.readText() }
                 },
-                shape = EditorialShape,
+                shape = MaterialTheme.shapes.small,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("font-license"),
@@ -151,24 +151,12 @@ fun AccountScreen(
 
             is AccountUiState.Login -> LoginContent(
                 message = currentState.message,
-                onLogin = {
-                    if (activity == null) {
-                        accountViewModel.reportLoginUnavailable()
-                    } else {
-                        accountViewModel.login(activity)
-                    }
-                },
+                onLogin = { accountViewModel.login(activity) },
                 onClearDeviceData = accountViewModel::requestLogout,
             )
 
             AccountUiState.PendingApproval -> PendingApprovalContent(
-                onRetry = {
-                    if (activity == null) {
-                        accountViewModel.reportLoginUnavailable()
-                    } else {
-                        accountViewModel.retry(activity)
-                    }
-                },
+                onRetry = { accountViewModel.retry(activity) },
                 onLogout = accountViewModel::requestLogout,
                 onDeleteAccount = accountViewModel::requestAccountDeletion,
             )
@@ -181,13 +169,7 @@ fun AccountScreen(
 
             is AccountUiState.Error -> ErrorContent(
                 state = currentState,
-                onRetry = {
-                    if (activity == null) {
-                        accountViewModel.reportLoginUnavailable()
-                    } else {
-                        accountViewModel.retry(activity)
-                    }
-                },
+                onRetry = { accountViewModel.retry(activity) },
                 onClearDeviceData = accountViewModel::requestLogout,
                 hasSession = client.hasSession(),
             )
@@ -203,13 +185,7 @@ fun AccountScreen(
 
             is AccountUiState.ConfirmAccountDeletion -> ConfirmAccountDeletionContent(
                 state = currentState,
-                onConfirm = {
-                    if (activity == null) {
-                        accountViewModel.reportDeletionReauthenticationUnavailable()
-                    } else {
-                        accountViewModel.confirmAccountDeletion(activity)
-                    }
-                },
+                onConfirm = { accountViewModel.confirmAccountDeletion(activity) },
                 onCancel = accountViewModel::cancelAccountDeletion,
             )
 
@@ -259,7 +235,7 @@ private fun FontLicenseDialog(
         confirmButton = {
             TextButton(
                 onClick = onDismiss,
-                shape = EditorialShape,
+                shape = MaterialTheme.shapes.small,
             ) {
                 Text("닫기")
             }
@@ -286,7 +262,7 @@ private fun LoadingContent(
             if (state.canCancel) {
                 TextButton(
                     onClick = onCancel,
-                    shape = EditorialShape,
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("취소")
@@ -314,19 +290,14 @@ private fun LoginContent(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        OutlinedButton(
+        WideOutlinedButton(
+            text = "Google로 로그인",
             onClick = onLogin,
-            shape = EditorialShape,
             colors = ButtonDefaults.outlinedButtonColors(
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Text("Google로 로그인")
-        }
+        )
     }
     SettingsGroup(title = "이 기기의 자료") {
         Text(
@@ -334,15 +305,10 @@ private fun LoginContent(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedButton(
+        WideOutlinedButton(
+            text = "기기 대기 자료 정리",
             onClick = onClearDeviceData,
-            shape = EditorialShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Text("기기 대기 자료 정리")
-        }
+        )
     }
 }
 
@@ -359,32 +325,12 @@ private fun PendingApprovalContent(
             fontWeight = FontWeight.SemiBold,
         )
         Text("로그인은 완료됐지만 베타 이용 승인이 없거나 이용 권한이 회수됐어요.")
-        Button(
+        WideButton(
+            text = "승인 상태 다시 확인",
             onClick = onRetry,
-            shape = EditorialShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Text("승인 상태 다시 확인")
-        }
-    }
-    SettingsGroup(title = "이 기기의 자료") {
-        Text(
-            "로그아웃하면 서버 계정과 서버 자료는 유지되고, 이 기기의 계정 자료만 정리해요.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedButton(
-            onClick = onLogout,
-            shape = EditorialShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Text("로그아웃")
-        }
     }
+    LogoutGroup(onLogout)
     AccountDeletionGroup(onDeleteAccount)
 }
 
@@ -415,22 +361,7 @@ private fun ActiveContent(
             )
         }
     }
-    SettingsGroup(title = "이 기기의 자료") {
-        Text(
-            "로그아웃하면 서버 계정과 서버 자료는 유지되고, 이 기기의 계정 자료만 정리해요.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedButton(
-            onClick = onLogout,
-            shape = EditorialShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Text("로그아웃")
-        }
-    }
+    LogoutGroup(onLogout)
     AccountDeletionGroup(onDeleteAccount)
 }
 
@@ -452,15 +383,10 @@ private fun ErrorContent(
             color = MaterialTheme.colorScheme.error,
         )
         if (state.canRetry) {
-            Button(
+            WideButton(
+                text = "다시 시도",
                 onClick = onRetry,
-                shape = EditorialShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-            ) {
-                Text("다시 시도")
-            }
+            )
         }
     }
     SettingsGroup(title = "이 기기의 자료") {
@@ -473,15 +399,10 @@ private fun ErrorContent(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedButton(
+        WideOutlinedButton(
+            text = if (hasSession) "로그아웃" else "기기 대기 자료 정리",
             onClick = onClearDeviceData,
-            shape = EditorialShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Text(if (hasSession) "로그아웃" else "기기 대기 자료 정리")
-        }
+        )
     }
 }
 
@@ -535,41 +456,24 @@ private fun ConfirmLogoutContent(
             Text(message, color = MaterialTheme.colorScheme.error)
         }
         if (state.canConfirm) {
-            Button(
+            WideButton(
+                text = if (state.expectedSessionOwner == null) {
+                    "기기 대기 자료 정리"
+                } else {
+                    "로그아웃 및 기기 자료 삭제"
+                },
                 onClick = onConfirm,
-                shape = EditorialShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-            ) {
-                Text(
-                    if (state.expectedSessionOwner == null) {
-                        "기기 대기 자료 정리"
-                    } else {
-                        "로그아웃 및 기기 자료 삭제"
-                    },
-                )
-            }
+            )
         } else {
-            Button(
+            WideButton(
+                text = "대기 요청 다시 확인",
                 onClick = onRetryCheck,
-                shape = EditorialShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-            ) {
-                Text("대기 요청 다시 확인")
-            }
+            )
         }
-        OutlinedButton(
+        WideOutlinedButton(
+            text = "취소",
             onClick = onCancel,
-            shape = EditorialShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Text("취소")
-        }
+        )
     }
 }
 
@@ -606,29 +510,19 @@ private fun ConfirmAccountDeletionContent(
             Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
         }
         if (state.canConfirm) {
-            Button(
+            WideButton(
+                text = "Google 재인증 후 되돌릴 수 없는 삭제",
                 onClick = onConfirm,
-                shape = EditorialShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError,
                 ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-            ) {
-                Text("Google 재인증 후 되돌릴 수 없는 삭제")
-            }
+            )
         }
-        OutlinedButton(
+        WideOutlinedButton(
+            text = "계정 유지",
             onClick = onCancel,
-            shape = EditorialShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Text("계정 유지")
-        }
+        )
     }
 }
 
@@ -652,15 +546,10 @@ private fun DeletionStatusUnknownContent(
             "확인 전에는 새 삭제 요청을 보내지 않아요.",
             color = MaterialTheme.colorScheme.onErrorContainer,
         )
-        Button(
+        WideButton(
+            text = "계정 상태 확인",
             onClick = onCheck,
-            shape = EditorialShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Text("계정 상태 확인")
-        }
+        )
     }
 }
 
@@ -685,15 +574,10 @@ private fun DeletionAcceptedContent(
             state.message?.let { message ->
                 StatusMessage(text = message, color = MaterialTheme.colorScheme.error)
             }
-            Button(
+            WideButton(
+                text = "기기 자료 정리 다시 시도",
                 onClick = onRetryLocalCleanup,
-                shape = EditorialShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-            ) {
-                Text("기기 자료 정리 다시 시도")
-            }
+            )
         } else {
             Text("이 기기의 계정 자료와 로그인 정보도 정리했어요.")
             state.message?.let { message ->
@@ -704,24 +588,34 @@ private fun DeletionAcceptedContent(
 }
 
 @Composable
+private fun LogoutGroup(onLogout: () -> Unit) {
+    SettingsGroup(title = "이 기기의 자료") {
+        Text(
+            "로그아웃하면 서버 계정과 서버 자료는 유지되고, 이 기기의 계정 자료만 정리해요.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        WideOutlinedButton(
+            text = "로그아웃",
+            onClick = onLogout,
+        )
+    }
+}
+
+@Composable
 private fun AccountDeletionGroup(onDeleteAccount: () -> Unit) {
     DangerSettingsGroup(title = "계정 삭제") {
         Text(
             "계정과 서버 보관 자료의 삭제를 요청해요. 접수 후에는 되돌릴 수 없어요.",
             color = MaterialTheme.colorScheme.onErrorContainer,
         )
-        TextButton(
+        WideTextButton(
+            text = "계정과 서버 자료 삭제",
             onClick = onDeleteAccount,
-            shape = EditorialShape,
             colors = ButtonDefaults.textButtonColors(
                 contentColor = MaterialTheme.colorScheme.error,
             ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Text("계정과 서버 자료 삭제")
-        }
+        )
     }
 }
 
@@ -762,7 +656,7 @@ private fun DangerSettingsGroup(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = EditorialShape,
+        shape = MaterialTheme.shapes.small,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer,
         ),
@@ -786,10 +680,8 @@ private fun DangerSettingsGroup(
     }
 }
 
-private val EditorialShape = RoundedCornerShape(8.dp)
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+private tailrec fun Context.requireActivity(): Activity = when (this) {
     is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
+    is ContextWrapper -> baseContext.requireActivity()
+    else -> error("AccountScreen must be shown inside an activity.")
 }

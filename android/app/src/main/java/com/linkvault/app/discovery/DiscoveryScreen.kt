@@ -93,11 +93,10 @@ import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
 import com.linkvault.app.ui.ScreenTitle
 import com.linkvault.app.ui.StatusMessage
-import java.text.DateFormat
+import com.linkvault.app.ui.formatCachedAt
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.ZoneId
-import java.util.Date
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -393,22 +392,17 @@ private fun SearchControls(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        OutlinedButton(
+            onClick = { showFilters = true },
+            modifier = Modifier.heightIn(min = 48.dp),
+            shape = MaterialTheme.shapes.small,
+            contentPadding = PaddingValues(horizontal = 12.dp),
         ) {
-            OutlinedButton(
-                onClick = { showFilters = true },
-                modifier = Modifier.heightIn(min = 48.dp),
-                shape = MaterialTheme.shapes.small,
-                contentPadding = PaddingValues(horizontal = 12.dp),
-            ) {
-                val count = filters.activeFilterCount()
-                Text(
-                    text = if (count == 0) "필터" else "필터 $count",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
+            val count = filters.activeFilterCount()
+            Text(
+                text = if (count == 0) "필터" else "필터 $count",
+                style = MaterialTheme.typography.labelLarge,
+            )
         }
         SelectedFilters(
             state = state,
@@ -479,21 +473,7 @@ internal fun SearchFilterSheet(
                 .fillMaxHeight(0.92f)
                 .testTag("search-filter-sheet"),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "검색 필터",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                TextButton(onClick = onDismiss) { Text("닫기") }
-            }
-            HorizontalDivider()
+            SheetHeader("검색 필터", onDismiss)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -854,7 +834,6 @@ private fun ToggleRow(
     }
 }
 
-/** A non-list block of the search screen, spaced like the old column layout. */
 private fun LazyListScope.discoverySection(
     key: String,
     content: @Composable () -> Unit,
@@ -1064,21 +1043,7 @@ private fun CategoryManagementSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(0.92f),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "분류 관리",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                TextButton(onClick = onDismiss) { Text("닫기") }
-            }
-            HorizontalDivider()
+            SheetHeader("분류 관리", onDismiss)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -1126,7 +1091,7 @@ private fun CategoryManagement(
         }
         if (state.isShowingCachedCategories) {
             Text(
-                text = "최신이 아닐 수 있는 마지막 확인 분류 목록 · ${state.categoriesFetchedAt?.let(::formatCachedAt) ?: "동기화 시각 확인 불가"}",
+                text = "최신이 아닐 수 있는 마지막 확인 분류 목록 · ${state.categorySnapshotFetchedAt?.let(::formatCachedAt) ?: "동기화 시각 확인 불가"}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1461,12 +1426,6 @@ private fun AliasDisclosureDialog(
     onDismiss: () -> Unit,
 ) {
     if (disclosure is DiscoveryAliasDisclosure.None) return
-    val itemId = when (disclosure) {
-        is DiscoveryAliasDisclosure.Loading -> disclosure.itemId
-        is DiscoveryAliasDisclosure.Loaded -> disclosure.detail.itemId
-        is DiscoveryAliasDisclosure.Failed -> disclosure.itemId
-        DiscoveryAliasDisclosure.None -> return
-    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("일치 표현 확인") },
@@ -1477,7 +1436,7 @@ private fun AliasDisclosureDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(disclosure.message, color = MaterialTheme.colorScheme.error)
-                    Button(onClick = { onRetry(itemId) }) { Text("다시 확인") }
+                    Button(onClick = { onRetry(disclosure.itemId) }) { Text("다시 확인") }
                 }
                 is DiscoveryAliasDisclosure.Loaded -> Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1499,6 +1458,25 @@ private fun AliasDisclosureDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
     )
+}
+
+@Composable
+private fun SheetHeader(title: String, onDismiss: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 12.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        TextButton(onClick = onDismiss) { Text("닫기") }
+    }
+    HorizontalDivider()
 }
 
 @Composable
@@ -1528,8 +1506,6 @@ internal fun aliasFieldDisplayName(field: String): String = when (field) {
     "body" -> "본문"
     "note" -> "나중에 찾을 메모"
     "ocr" -> "이미지 글자"
-    "categories" -> "분류"
-    "url" -> "URL"
     else -> "일치 표현"
 }
 
@@ -1551,9 +1527,6 @@ private fun categoryQueueMessage(state: OutboxState): String = when (state) {
     OutboxState.SAVED -> "서버 저장 완료 · 반영 확인 중"
 }
 
-private fun formatCachedAt(timestamp: Long): String =
-    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(timestamp))
-
 private fun DiscoveryFilterInput.activeFilterCount(): Int =
     listOf(
         categoryId != null || unclassified,
@@ -1564,15 +1537,12 @@ private fun DiscoveryFilterInput.activeFilterCount(): Int =
         needsCues,
     ).count { it }
 
-private fun DiscoveryUiState.filtersAreValid(): Boolean = runCatching {
+private fun DiscoveryUiState.filtersAreValid(): Boolean =
     prepareDiscoveryQuery(filters, ZoneId.of(displayZoneId)) is DiscoveryQueryPreparation.Valid
-}.getOrDefault(false)
 
 private fun DiscoveryUiState.hasUnappliedSearchChanges(): Boolean {
     val applied = appliedQuery ?: return false
-    val prepared = runCatching {
-        prepareDiscoveryQuery(filters, ZoneId.of(displayZoneId))
-    }.getOrNull()
+    val prepared = prepareDiscoveryQuery(filters, ZoneId.of(displayZoneId))
     return prepared !is DiscoveryQueryPreparation.Valid ||
         prepared.snapshot.queryKey != applied.queryKey
 }

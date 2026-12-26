@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.util.AtomicFile
+import com.linkvault.app.auth.ALLOWED_ASSET_MIME_TYPES
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -11,7 +12,6 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
@@ -45,7 +45,6 @@ class IncomingImageStore(
         uri: Uri,
         expectedGeneration: Long,
     ): IncomingImageDraft = withContext(Dispatchers.IO) {
-        coroutineContext.ensureActive()
         requireCurrentGeneration(expectedGeneration)
         if (!uri.scheme.equals(ContentResolver.SCHEME_CONTENT, ignoreCase = true)) {
             throw IncomingImageCaptureException(IncomingImageCaptureFailure.INVALID_URI)
@@ -61,7 +60,6 @@ class IncomingImageStore(
             val id = UUID.randomUUID().toString()
             val temporaryFile = File(incomingDirectory, ".$id.tmp")
             val publishedFile = File(incomingDirectory, "$id.$extension")
-            var published = false
             try {
                 val byteCount = copyBounded(uri, temporaryFile)
                 coroutineContext.ensureActive()
@@ -71,14 +69,10 @@ class IncomingImageStore(
                         IncomingImageCaptureFailure.STORAGE_UNAVAILABLE,
                     )
                 }
-                published = true
                 coroutineContext.ensureActive()
 
                 val createdAt = clock()
-                val expiresAt = createdAt.checkedAdd(EXPIRATION_MILLIS)
-                    ?: throw IncomingImageCaptureException(
-                        IncomingImageCaptureFailure.STORAGE_UNAVAILABLE,
-                    )
+                val expiresAt = createdAt + EXPIRATION_MILLIS
                 val captured = IncomingImageDraft(
                     id = id,
                     uri = Uri.fromFile(publishedFile),
@@ -95,11 +89,9 @@ class IncomingImageStore(
                 }
                 previous?.let(::deleteDraftFile)
                 captured
-            } catch (error: CancellationException) {
-                throw error
             } finally {
                 if (temporaryFile.exists()) temporaryFile.delete()
-                if (published && mutableDraft.value?.id != id && publishedFile.exists()) {
+                if (mutableDraft.value?.id != id && publishedFile.exists()) {
                     publishedFile.delete()
                 }
             }
@@ -125,7 +117,6 @@ class IncomingImageStore(
             if (current?.id != draftId) return@withLock
             metadataFile.delete()
             mutableDraft.value = null
-            deleteDraftFile(current)
             deleteFilesExcept(null)
         }
     }
@@ -150,7 +141,7 @@ class IncomingImageStore(
             throw IncomingImageCaptureException(IncomingImageCaptureFailure.INVALID_URI)
         }
         val normalized = resolved?.substringBefore(';')?.trim()?.lowercase()
-        if (normalized == null || normalized !in SUPPORTED_MIME_TYPES) {
+        if (normalized == null || normalized !in ALLOWED_ASSET_MIME_TYPES) {
             throw IncomingImageCaptureException(IncomingImageCaptureFailure.UNSUPPORTED_MIME_TYPE)
         }
         return normalized
@@ -170,9 +161,6 @@ class IncomingImageStore(
         val output = try {
             FileOutputStream(destination, false)
         } catch (_: IOException) {
-            input.closeQuietly()
-            throw IncomingImageCaptureException(IncomingImageCaptureFailure.STORAGE_UNAVAILABLE)
-        } catch (_: SecurityException) {
             input.closeQuietly()
             throw IncomingImageCaptureException(IncomingImageCaptureFailure.STORAGE_UNAVAILABLE)
         }
@@ -270,7 +258,7 @@ class IncomingImageStore(
             if (byteCount < 0L || byteCount > MAX_BYTES || file.length() != byteCount) return null
             val createdAt = metadata.getLong(CREATED_AT_KEY)
             val expiresAt = metadata.getLong(EXPIRES_AT_KEY)
-            if (createdAt < 0L || createdAt.checkedAdd(EXPIRATION_MILLIS) != expiresAt) return null
+            if (createdAt < 0L || createdAt + EXPIRATION_MILLIS != expiresAt) return null
             if (expiresAt <= now) return null
             IncomingImageDraft(
                 id = id,
@@ -345,12 +333,6 @@ class IncomingImageStore(
         else -> throw IllegalArgumentException("Unsupported incoming image MIME type")
     }
 
-    private fun Long.checkedAdd(other: Long): Long? =
-        if (this > Long.MAX_VALUE - other) null else this + other
-
-    private fun File.isStrictDescendantOf(directory: File): Boolean =
-        path.startsWith(directory.path + File.separator)
-
     private fun java.io.Closeable.closeQuietly() {
         try {
             close()
@@ -374,7 +356,6 @@ class IncomingImageStore(
         private const val BYTE_COUNT_KEY = "byteCount"
         private const val CREATED_AT_KEY = "createdAt"
         private const val EXPIRES_AT_KEY = "expiresAt"
-        private val SUPPORTED_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
     }
 }
 

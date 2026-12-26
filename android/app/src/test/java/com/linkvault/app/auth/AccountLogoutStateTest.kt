@@ -278,7 +278,7 @@ class AccountLogoutStateTest {
     )
 
     private fun active() = AccountUiState.Active(
-        AccountSummary(profileId = "profile-a", limits = null, usage = null),
+        AccountSummary(limits = null, usage = null),
     )
 
     private fun cleanupWarning() = AccountClientException(

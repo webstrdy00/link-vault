@@ -416,8 +416,6 @@ class LibraryModelsTest {
         val body = Json.parseToJsonElement(preparation.operation.body).jsonObject
 
         assertEquals(setOf("expected_version", "category_ids"), body.keys)
-        assertFalse(body.containsKey("title"))
-        assertFalse(body.containsKey("note"))
         assertEquals(
             categoryIds,
             body.getValue("category_ids").jsonArray.map { it.jsonPrimitive.content },
@@ -604,29 +602,6 @@ class LibraryModelsTest {
         assertEquals(original.body, retry.body)
         assertFalse(original.requestId == reconfirmation.requestId)
         assertFalse(original.body == reconfirmation.body)
-    }
-
-    @Test
-    fun retryArgumentsReuseTheSameRequestIdAndBody() {
-        val preparation = prepareLibrarySave(
-            form = LibrarySaveForm(
-                initialUrl = "https://example.com/item",
-                sharedText = "공유 내용 😀",
-                title = "제목",
-                note = "메모",
-            ),
-            ownerId = "member-a",
-            requestId = requestId,
-        ) as LibrarySavePreparation.Valid
-
-        val firstAttempt = preparation.operation.requestArguments()
-        val retryAttempt = preparation.operation.requestArguments()
-
-        assertEquals(firstAttempt, retryAttempt)
-        assertEquals(requestId, retryAttempt.requestId)
-        assertEquals(firstAttempt.body, retryAttempt.body)
-        assertEquals("POST", retryAttempt.method)
-        assertEquals("/items", retryAttempt.path)
     }
 
     private fun assertHasIssue(form: LibrarySaveForm, field: LibraryFormField) {

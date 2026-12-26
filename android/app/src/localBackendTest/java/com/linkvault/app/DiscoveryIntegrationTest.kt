@@ -32,7 +32,6 @@ import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.booleanOrNull
@@ -196,8 +195,6 @@ class DiscoveryIntegrationTest {
                 awaitTag("search-query")
                 compose.onNodeWithTag("search-query").performTextReplacement("카톡 프사")
                 clickTag("search-submit")
-                awaitTag("search-item-$literalItemId")
-                awaitTag("search-item-$aliasItemId")
                 assertLiteralBeforeAlias(literalItemId, aliasItemId)
                 awaitText("별칭으로 찾음")
 

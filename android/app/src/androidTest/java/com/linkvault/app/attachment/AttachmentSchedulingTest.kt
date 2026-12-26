@@ -188,7 +188,7 @@ class AttachmentSchedulingTest {
         runReady(enqueueReady())
         awaitRemoved(originalTimer.id)
         val retryTimer = activeWake()
-        assertTrue(retryTimer.initialDelayMillis > AttachmentPolicy.MIN_RETRY_MILLIS)
+        assertTrue(retryTimer.initialDelayMillis > OutboxPolicy.MIN_BACKOFF_MILLIS)
         assertEquals(listOf(fresh.operationId), dependencies.uploaded.toList())
         assertEquals(AttachmentStage.RETRY, database.attachmentDao().find(retrying.operationId)?.stage)
         assertEquals(retryAt, database.attachmentDao().find(retrying.operationId)?.nextRetryAt)
@@ -381,17 +381,17 @@ class AttachmentSchedulingTest {
             sessionGeneration = GENERATION,
             localFileName = "$ownerId/$operation.asset",
             mimeType = "image/jpeg",
-            ocrState = AttachmentOcrState.NOT_REQUESTED,
+            ocrState = AttachmentOcrState.FAILED,
             ocrText = null,
             ocrTruncated = false,
             createdAt = now,
-            expiresAt = AttachmentPolicy.expiresAt(now),
+            expiresAt = OutboxPolicy.expiresAt(now),
             stage = stage,
             resumeStage = if (stage == AttachmentStage.FAILED) AttachmentStage.UPLOAD else null,
             reserveRequestId = UUID.randomUUID().toString(),
             reserveBodyJson = "{\"expected_version\":3,\"mime_type\":\"image/jpeg\"}",
             completeRequestId = UUID.randomUUID().toString(),
-            completeBodyJson = "{\"expected_version\":3,\"ocr_state\":\"not_requested\"}",
+            completeBodyJson = "{\"expected_version\":3,\"ocr_state\":\"failed\"}",
             serverAssetId = asset,
             serverObjectPath = "$ownerId/$item/$asset",
             reservationExpiresAt = now + AttachmentPolicy.RESERVATION_LIFETIME_MILLIS,
@@ -495,7 +495,7 @@ class AttachmentSchedulingTest {
             dao.bindOwnerSession(ownerId, boundGeneration, now.get())
             dao.expireOwnerDue(ownerId, now.get())
             repeat(AttachmentPolicy.MAX_BATCH_SIZE) {
-                val claimed = dao.claimNext(ownerId, boundGeneration, now.get(), AttachmentPolicy.leaseUntil(now.get()))
+                val claimed = dao.claimNext(ownerId, boundGeneration, now.get(), OutboxPolicy.leaseUntil(now.get()))
                     ?: return nextBatch(ownerId, boundGeneration)
                 val token = checkNotNull(claimed.leaseToken)
                 when (claimed.stage) {
@@ -508,9 +508,6 @@ class AttachmentSchedulingTest {
                                 now.get(), claimed.expiresAt, claimed.attemptCount,
                                 error.retryable, error.code, error.retryAfterSeconds,
                             ) as FailureAction.Retry
-                            if (this.ownerId != ownerId || generation != boundGeneration) {
-                                return AttachmentBatchResult.Complete
-                            }
                             check(dao.completeFailure(
                                 ownerId, claimed.operationId, boundGeneration, token, now.get(),
                                 claimed.stage, AttachmentStage.RETRY, claimed.stage, retry.nextAttemptAt,
@@ -518,16 +515,10 @@ class AttachmentSchedulingTest {
                             ) == 1)
                             return AttachmentBatchResult.Retry
                         }
-                        if (this.ownerId != ownerId || generation != boundGeneration) {
-                            return AttachmentBatchResult.Complete
-                        }
                         uploaded += claimed.operationId
                         check(dao.completeUpload(ownerId, claimed.operationId, boundGeneration, token, now.get()) == 1)
                     }
                     AttachmentStage.COMPLETE -> {
-                        if (this.ownerId != ownerId || generation != boundGeneration) {
-                            return AttachmentBatchResult.Complete
-                        }
                         check(dao.completeSaved(ownerId, claimed.operationId, boundGeneration, token, now.get()) == 1)
                     }
                     else -> error("Only simulated reserved uploads are seeded in scheduling tests.")
@@ -548,6 +539,6 @@ class AttachmentSchedulingTest {
         const val HOUR_MILLIS = 60L * 60L * 1_000L
         const val TIMEOUT_SECONDS = 10L
 
-        fun activeAccount() = AccountAccess.Active(AccountSummary(OWNER_A, null, null))
+        fun activeAccount() = AccountAccess.Active(AccountSummary(null, null))
     }
 }

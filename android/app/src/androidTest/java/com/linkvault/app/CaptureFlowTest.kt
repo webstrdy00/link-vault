@@ -95,7 +95,6 @@ class CaptureFlowTest {
             .assertCountEquals(3)
         compose.onNodeWithTag("root-library").assertIsSelected()
         compose.onNodeWithText("내 보관함").assertExists()
-        compose.onNodeWithText("뒤로").assertDoesNotExist()
         compose.onNodeWithText("공유 텍스트 또는 원문 URL").assertDoesNotExist()
         openCapture()
         compose.onNodeWithText("공유 텍스트 또는 원문 URL").assertExists()

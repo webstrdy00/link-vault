@@ -80,10 +80,6 @@ data class LibraryEditOperation(
     val ownerId: String,
     val itemId: String,
     val requestId: String,
-    val expectedVersion: Long,
-    val originalTitle: String?,
-    val originalNote: String?,
-    val form: LibraryEditForm,
     val body: String,
 ) {
     fun requestArguments() = LibraryRequestArguments(
@@ -111,8 +107,6 @@ data class LibraryCategoryEditOperation(
     val ownerId: String,
     val itemId: String,
     val requestId: String,
-    val expectedVersion: Long,
-    val categoryIds: List<String>,
     val body: String,
 ) {
     fun requestArguments() = LibraryRequestArguments(
@@ -256,18 +250,6 @@ fun prepareLibrarySave(
     requestId: String,
 ): LibrarySavePreparation {
     val issues = validateLibrarySaveForm(form).toMutableList()
-    if (ownerId.isBlank()) {
-        issues += LibraryFormIssue(
-            LibraryFormField.URL,
-            "로그인 계정을 확인하지 못했어요. 다시 로그인해 주세요.",
-        )
-    }
-    if (!requestId.isCanonicalUuid()) {
-        issues += LibraryFormIssue(
-            LibraryFormField.URL,
-            "저장 요청을 만들지 못했어요. 다시 시도해 주세요.",
-        )
-    }
     if (issues.isNotEmpty()) return LibrarySavePreparation.Invalid(issues)
 
     val body = buildJsonObject {
@@ -314,18 +296,6 @@ fun prepareLibraryEdit(
     form: LibraryEditForm,
 ): LibraryEditPreparation {
     val issues = validateLibraryEditForm(form).toMutableList()
-    if (ownerId.isBlank()) {
-        issues += LibraryFormIssue(
-            LibraryFormField.TITLE,
-            "로그인 계정을 확인하지 못했어요. 다시 로그인해 주세요.",
-        )
-    }
-    if (itemId.isBlank() || expectedVersion < 0L || !requestId.isCanonicalUuid()) {
-        issues += LibraryFormIssue(
-            LibraryFormField.TITLE,
-            "수정 요청을 만들지 못했어요. 최신 내용을 다시 확인해 주세요.",
-        )
-    }
 
     val desiredTitle = form.title.takeUnless(String::isEmpty)
     val desiredNote = form.note.takeUnless(String::isEmpty)
@@ -353,10 +323,6 @@ fun prepareLibraryEdit(
             ownerId = ownerId,
             itemId = itemId,
             requestId = requestId,
-            expectedVersion = expectedVersion,
-            originalTitle = originalTitle,
-            originalNote = originalNote,
-            form = form,
             body = body,
         ),
     )
@@ -386,10 +352,6 @@ fun prepareLibraryCategoryEdit(
     categoryIds: List<String>,
 ): LibraryCategoryEditPreparation {
     val messages = buildList {
-        if (ownerId.isBlank()) add("로그인 계정을 확인하지 못했어요. 다시 로그인해 주세요.")
-        if (!itemId.isCanonicalUuid() || expectedVersion < 0L || !requestId.isCanonicalUuid()) {
-            add("분류 요청을 만들지 못했어요. 최신 내용을 다시 확인해 주세요.")
-        }
         if (categoryIds.size > LIBRARY_CATEGORY_MAX_SELECTION) {
             add("분류는 최대 ${LIBRARY_CATEGORY_MAX_SELECTION}개까지 선택할 수 있어요.")
         }
@@ -410,8 +372,6 @@ fun prepareLibraryCategoryEdit(
             ownerId = ownerId,
             itemId = itemId,
             requestId = requestId,
-            expectedVersion = expectedVersion,
-            categoryIds = categoryIds,
             body = body,
         ),
     )

@@ -1,7 +1,6 @@
 package com.linkvault.app.attachment
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
 import com.google.android.gms.tasks.Task
@@ -15,7 +14,6 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.Executor
-import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
@@ -33,14 +31,11 @@ object OcrProcessor {
     ): OcrResult {
         val input = try {
             withContext(Dispatchers.IO) {
-                ensureActive()
                 if (!imageFile.isFile) {
                     return@withContext null
                 }
                 InputImage.fromFilePath(context, Uri.fromFile(imageFile))
             }
-        } catch (error: CancellationException) {
-            throw error
         } catch (_: FileNotFoundException) {
             return OcrResult.failed(OcrFailure.SOURCE_UNAVAILABLE)
         } catch (_: IOException) {
@@ -53,18 +48,6 @@ object OcrProcessor {
         } else {
             recognize(input)
         }
-    }
-
-    suspend fun recognize(bitmap: Bitmap): OcrResult {
-        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
-            return OcrResult.failed(OcrFailure.INVALID_IMAGE)
-        }
-        val input = try {
-            InputImage.fromBitmap(bitmap, 0)
-        } catch (_: IllegalArgumentException) {
-            return OcrResult.failed(OcrFailure.INVALID_IMAGE)
-        }
-        return recognize(input)
     }
 
     private suspend fun recognize(input: InputImage): OcrResult {
@@ -80,9 +63,7 @@ object OcrProcessor {
             )
             latinRecognizer = latinClient
             val korean = koreanClient.process(input).await()
-            coroutineContext.ensureActive()
             val latin = latinClient.process(input).await()
-            coroutineContext.ensureActive()
 
             val mergedText = mergeRecognizedLines(korean, latin)
             val capped = capCodePoints(mergedText)
@@ -152,7 +133,6 @@ object OcrProcessor {
         if (first == null || second == null) {
             return normalizedText == other.normalizedText
         }
-        if (!Rect.intersects(first, second)) return false
 
         val intersection = Rect(first)
         if (!intersection.intersect(second)) return false

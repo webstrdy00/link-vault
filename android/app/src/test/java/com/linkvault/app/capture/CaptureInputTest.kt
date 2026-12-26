@@ -72,7 +72,7 @@ class CaptureInputTest {
                 InvalidUrlReason.MALFORMED,
                 InvalidUrlReason.MALFORMED,
             ),
-            result.rejected.map { it.reason },
+            result.rejected,
         )
     }
 
@@ -107,7 +107,7 @@ class CaptureInputTest {
         assertTrue(result.urls.isEmpty())
         assertEquals(
             listOf(InvalidUrlReason.TOO_LONG),
-            result.rejected.map { it.reason },
+            result.rejected,
         )
         assertEquals(
             UrlValidation.Invalid(InvalidUrlReason.TOO_LONG),

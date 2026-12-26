@@ -93,7 +93,6 @@ enum class AttachmentStage {
 }
 
 enum class AttachmentOcrState(val wireValue: String) {
-    NOT_REQUESTED("not_requested"),
     READY("ready"),
     FAILED("failed"),
 }
@@ -137,12 +136,12 @@ abstract class AttachmentDao {
         """
         SELECT * FROM pending_attachments
         WHERE owner_id = :ownerId
-          AND (:itemId IS NULL OR item_id = :itemId)
+          AND item_id = :itemId
           AND (stage != 'expired' OR COALESCE(error_code, '') != 'ITEM_DELETED')
         ORDER BY created_at ASC, operation_id ASC
         """,
     )
-    abstract fun observe(ownerId: String, itemId: String?): Flow<List<PendingAttachment>>
+    abstract fun observe(ownerId: String, itemId: String): Flow<List<PendingAttachment>>
 
     @Query(
         """
@@ -238,7 +237,6 @@ abstract class AttachmentDao {
           AND session_generation = :sessionGeneration
           AND stage = 'reserve'
           AND lease_token = :leaseToken
-          AND lease_until IS NOT NULL
           AND lease_until > :now
           AND expires_at > :now
         """,
@@ -264,7 +262,6 @@ abstract class AttachmentDao {
           AND session_generation = :sessionGeneration
           AND stage = 'upload'
           AND lease_token = :leaseToken
-          AND lease_until IS NOT NULL
           AND lease_until > :now
           AND expires_at > :now
         """,
@@ -296,7 +293,6 @@ abstract class AttachmentDao {
           AND owner_id = :ownerId
           AND session_generation = :sessionGeneration
           AND lease_token = :leaseToken
-          AND lease_until IS NOT NULL
           AND lease_until > :now
           AND reservation_expires_at IS NOT NULL
           AND expires_at > :now
@@ -321,7 +317,6 @@ abstract class AttachmentDao {
           AND session_generation = :sessionGeneration
           AND stage = 'complete'
           AND lease_token = :leaseToken
-          AND lease_until IS NOT NULL
           AND lease_until > :now
           AND expires_at > :now
         """,
@@ -349,7 +344,6 @@ abstract class AttachmentDao {
           AND session_generation = :sessionGeneration
           AND stage = 'complete'
           AND lease_token = :leaseToken
-          AND lease_until IS NOT NULL
           AND lease_until > :now
           AND expires_at > :now
         """,
@@ -377,7 +371,6 @@ abstract class AttachmentDao {
           AND session_generation = :sessionGeneration
           AND stage = :claimedStage
           AND lease_token = :leaseToken
-          AND lease_until IS NOT NULL
           AND lease_until > :now
         """,
     )
@@ -575,15 +568,9 @@ internal object AttachmentPolicy {
     const val MAX_BATCH_SIZE = OutboxPolicy.MAX_BATCH_SIZE
     const val RESERVATION_LIFETIME_MILLIS = 15L * 60L * 1_000L
     const val LIFETIME_MILLIS = OutboxPolicy.REQUEST_LIFETIME_MILLIS
-    const val LEASE_MILLIS = OutboxPolicy.CLAIM_LEASE_MILLIS
-    const val MIN_RETRY_MILLIS = OutboxPolicy.MIN_BACKOFF_MILLIS
 
     // COMPLETE may already be committed: replay its frozen receipt before deciding expiry.
     fun reservationExpiredBeforeUpload(stage: AttachmentStage, receivedAt: Long?, now: Long): Boolean =
         stage == AttachmentStage.UPLOAD && receivedAt != null &&
             now >= receivedAt && now - receivedAt >= RESERVATION_LIFETIME_MILLIS
-
-    fun expiresAt(createdAt: Long): Long = OutboxPolicy.expiresAt(createdAt)
-
-    fun leaseUntil(now: Long): Long = OutboxPolicy.leaseUntil(now)
 }

@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.linkvault.app.auth.ALLOWED_ASSET_MIME_TYPES
 import com.linkvault.app.auth.AccountAuthenticationRequiredException
 import com.linkvault.app.auth.AccountClient
 import com.linkvault.app.auth.AccountClientException
@@ -27,7 +28,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -101,9 +101,6 @@ internal data class AttachmentUiState(
             (localStage == AttachmentLocalStage.IDLE ||
                 localStage == AttachmentLocalStage.FAILED) &&
             pendingAttachments.isEmpty() && commandEntries.isEmpty()
-
-    val canChooseImage: Boolean
-        get() = canMutateActiveAsset
 
     /** False once every attempt has stopped and waits for the user. */
     val isAttachingImage: Boolean
@@ -308,7 +305,7 @@ internal class AttachmentViewModel(
         isIncomingImage: Boolean = false,
     ) {
         if (!identityMatches()) return
-        if (!mutableUiState.value.canChooseImage) {
+        if (!mutableUiState.value.canMutateActiveAsset) {
             mutableUiState.value = mutableUiState.value.copy(
                 actionError = "진행 중인 작업이 있어 고른 이미지를 첨부하지 못했어요. 끝난 뒤 다시 골라 주세요.",
             )
@@ -562,32 +559,16 @@ internal class AttachmentViewModel(
                 it.stage == AttachmentStage.CONFLICT
         } ?: return
         launchAction("이미지를 다시 첨부하지 못했어요.") {
-            val replacement = attachments.confirmLatest(
+            attachments.confirmLatest(
                 ownerId = boundOwner,
                 oldOperationId = entry.operationId,
                 newExpectedVersion = review.reviewedVersion,
             )
-            require(replacement.operationId != entry.operationId) {
-                "A confirmed upload must use a new operation ID."
-            }
             mutableUiState.value = mutableUiState.value.copy(
                 queueReview = null,
                 localStage = AttachmentLocalStage.QUEUED,
                 message = "이미지를 기기에 보관했어요. 연결되면 다시 보내요.",
             )
-        }
-    }
-
-    fun retryCommand(requestId: String) {
-        if (!identityMatches() || mutableUiState.value.actionRunning) return
-        val boundOwner = ownerId ?: return
-        val entry = mutableUiState.value.commandEntries.firstOrNull {
-            it.requestId == requestId && it.state == OutboxState.FAILED &&
-                it.errorCode?.let(RETRYABLE_COMMAND_ERRORS::contains) == true
-        } ?: return
-        launchAction("요청을 다시 보내지 못했어요.") {
-            outbox.retry(boundOwner, entry.requestId)
-            mutableUiState.value = mutableUiState.value.copy(message = "요청을 다시 보낼게요.")
         }
     }
 
@@ -642,7 +623,7 @@ internal class AttachmentViewModel(
                 it.state in setOf(OutboxState.CONFLICT, OutboxState.EXPIRED)
         } ?: return
         if (!review.targetStillCurrent) return
-        val body = rebuildCommandBody(entry, review.reviewedVersion) ?: return
+        val body = rebuildCommandBody(entry, review.kind, review.reviewedVersion) ?: return
         enqueueOutboxCommand(
             kind = review.kind,
             method = entry.method,
@@ -659,7 +640,6 @@ internal class AttachmentViewModel(
         body: String,
         replacesRequestId: String?,
     ) {
-        if (!identityMatches() || mutableUiState.value.actionRunning) return
         val boundOwner = ownerId ?: return
         mutableUiState.value = mutableUiState.value.copy(
             actionRunning = true,
@@ -955,25 +935,20 @@ internal class AttachmentViewModel(
                         client.libraryRequest(boundOwner, "/items/$itemId")
                     } ?: break
                     val latest = parseLibraryDetailResponse(response)
-                    when (attachmentPollDecision(
+                    fun pollDecision() = attachmentPollDecision(
                         visible = visible,
                         identityMatches = identityMatches(),
                         itemId = itemId,
                         latest = latest,
                         current = mutableUiState.value.item,
-                    )) {
+                    )
+                    when (pollDecision()) {
                         AttachmentPollDecision.STOP -> return@launch
                         AttachmentPollDecision.SKIP_STALE -> continue
                         AttachmentPollDecision.APPLY -> Unit
                     }
                     outbox.cacheDetail(boundOwner, response)
-                    when (attachmentPollDecision(
-                        visible = visible,
-                        identityMatches = identityMatches(),
-                        itemId = itemId,
-                        latest = latest,
-                        current = mutableUiState.value.item,
-                    )) {
+                    when (pollDecision()) {
                         AttachmentPollDecision.STOP -> return@launch
                         AttachmentPollDecision.SKIP_STALE -> continue
                         AttachmentPollDecision.APPLY -> Unit
@@ -1120,9 +1095,7 @@ internal class AttachmentViewModel(
         candidate != null && baseline != null && candidate > baseline
 
     override fun onCleared() {
-        mutableUiState.value.preview?.let { bitmap ->
-            if (!bitmap.isRecycled) bitmap.recycle()
-        }
+        clearPreview()
         super.onCleared()
     }
 
@@ -1174,9 +1147,12 @@ private fun buildOcrBody(expectedVersion: Long, ocr: OcrResult): String = buildJ
     put("ocr_truncated", ocr.truncated)
 }.toString()
 
-private fun rebuildCommandBody(entry: OutboxEntry, reviewedVersion: Long): String? {
-    val itemId = entry.itemIdFromAttachmentPath() ?: return null
-    return when (entry.attachmentCommandKind(itemId)) {
+private fun rebuildCommandBody(
+    entry: OutboxEntry,
+    kind: AttachmentCommandKind,
+    reviewedVersion: Long,
+): String? {
+    return when (kind) {
         AttachmentCommandKind.DELETE,
         AttachmentCommandKind.METADATA,
         -> expectedVersionBody(reviewedVersion)
@@ -1203,8 +1179,6 @@ private fun rebuildCommandBody(entry: OutboxEntry, reviewedVersion: Long): Strin
                 put("ocr_truncated", truncated)
             }.toString()
         }
-
-        null -> null
     }
 }
 
@@ -1225,18 +1199,10 @@ private fun OutboxEntry.targetAssetId(itemId: String): String? {
     return tail.takeIf { it.isCanonicalUuid() }
 }
 
-private fun OutboxEntry.itemIdFromAttachmentPath(): String? {
-    val parts = path.split('/')
-    return parts.getOrNull(2)?.takeIf { it.isCanonicalUuid() }
-}
-
 private fun String.matchesAssetPath(itemPath: String, suffix: String): Boolean {
     val prefix = "$itemPath/assets/"
     if (!startsWith(prefix) || !endsWith(suffix)) return false
-    val assetId = removePrefix(prefix).let { value ->
-        if (suffix.isEmpty()) value else value.removeSuffix(suffix)
-    }
-    return assetId.isCanonicalUuid()
+    return removePrefix(prefix).removeSuffix(suffix).isCanonicalUuid()
 }
 
 private fun String.isCanonicalUuid(): Boolean = runCatching {
@@ -1245,12 +1211,6 @@ private fun String.isCanonicalUuid(): Boolean = runCatching {
 
 private suspend fun writePrivateOcrFile(file: File, bytes: ByteArray): Unit =
     withContext(Dispatchers.IO) {
-        require(
-            bytes.isNotEmpty() &&
-                bytes.size.toLong() <= ImagePreparation.MAX_OUTPUT_BYTES,
-        ) {
-            "Downloaded image exceeds the private OCR limit."
-        }
         check(file.createNewFile()) { "The private OCR destination already exists." }
         try {
             file.outputStream().use { it.write(bytes) }
@@ -1276,7 +1236,7 @@ private suspend fun decodePreview(bytes: ByteArray, asset: LibraryActiveAsset): 
     withContext(Dispatchers.Default) {
         if (bytes.isEmpty() || bytes.size.toLong() > ImagePreparation.MAX_OUTPUT_BYTES ||
             bytes.size.toLong() != asset.byteSize ||
-            asset.mimeType !in SUPPORTED_PREVIEW_MIME_TYPES
+            asset.mimeType !in ALLOWED_ASSET_MIME_TYPES
         ) {
             return@withContext null
         }
@@ -1286,7 +1246,7 @@ private suspend fun decodePreview(bytes: ByteArray, asset: LibraryActiveAsset): 
         val height = bounds.outHeight
         if (width <= 0 || height <= 0 || width != asset.width || height != asset.height ||
             width.toLong() * height.toLong() > ImagePreparation.MAX_PIXELS ||
-            bounds.outMimeType !in SUPPORTED_PREVIEW_MIME_TYPES
+            bounds.outMimeType !in ALLOWED_ASSET_MIME_TYPES
         ) {
             return@withContext null
         }
@@ -1297,10 +1257,8 @@ private suspend fun decodePreview(bytes: ByteArray, asset: LibraryActiveAsset): 
         try {
             val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
                 ?: return@withContext null
-            if (decoded.isRecycled || decoded.width <= 0 || decoded.height <= 0 ||
-                decoded.width.toLong() * decoded.height.toLong() > MAX_PREVIEW_PIXELS
-            ) {
-                if (!decoded.isRecycled) decoded.recycle()
+            if (decoded.width.toLong() * decoded.height > MAX_PREVIEW_PIXELS) {
+                decoded.recycle()
                 null
             } else {
                 decoded
@@ -1357,10 +1315,4 @@ private val DISCARDABLE_OUTBOX_STATES = setOf(
     OutboxState.CONFLICT,
     OutboxState.EXPIRED,
 )
-internal val RETRYABLE_COMMAND_ERRORS = setOf(
-    "DEPENDENCY_UNAVAILABLE",
-    "RATE_LIMITED",
-    "SESSION_REFRESH_UNAVAILABLE",
-)
-private val SUPPORTED_PREVIEW_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
 private const val MAX_PREVIEW_PIXELS = 2_000_000L

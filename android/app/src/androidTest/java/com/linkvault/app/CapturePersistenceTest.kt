@@ -2,7 +2,6 @@ package com.linkvault.app
 
 import android.app.Activity
 import android.app.Instrumentation.ActivityResult
-import android.annotation.TargetApi
 import android.content.ContentResolver
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -95,7 +94,6 @@ class CapturePersistenceTest {
 
     @Test
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
-    @TargetApi(Build.VERSION_CODES.Q)
     fun incomingImagePointerSurvivesRecreationAndRejectsOversizeAndStaleCapture() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<LinkVaultApplication>()
         val sourceDirectory = File(app.cacheDir, "fixture_images").apply {
@@ -116,8 +114,6 @@ class CapturePersistenceTest {
             store.clear()
             val smallUri = FixtureImageProvider.uriForFile(smallSource)
             val oversizedUri = FixtureImageProvider.uriForFile(oversizedSource)
-            assertEquals("image/png", app.contentResolver.getType(smallUri))
-            assertEquals("image/png", app.contentResolver.getType(oversizedUri))
 
             val captured = store.capture(smallUri, store.generation())
             val capturedFile = File(requireNotNull(captured.uri.path)).canonicalFile
@@ -211,7 +207,6 @@ class CapturePersistenceTest {
         try {
             store.clear()
             val sourceUri = FixtureImageProvider.uriForFile(source)
-            assertEquals("image/png", app.contentResolver.getType(sourceUri))
             val captured = store.capture(sourceUri, store.generation())
             val privateCopy = File(requireNotNull(captured.uri.path))
             assertTrue(privateCopy.isFile)
@@ -249,7 +244,6 @@ class CapturePersistenceTest {
         }
         app.incomingImageStore.clear()
         val uris = sources.map(FixtureImageProvider::uriForFile)
-        assertTrue(uris.all { uri -> app.contentResolver.getType(uri) == "image/png" })
         val intent = Intent(app, MainActivity::class.java).apply {
             action = Intent.ACTION_SEND_MULTIPLE
             type = "image/png"

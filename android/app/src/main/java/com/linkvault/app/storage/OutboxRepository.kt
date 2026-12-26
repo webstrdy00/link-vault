@@ -8,7 +8,6 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
 import java.util.UUID
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -118,19 +117,6 @@ class OutboxRepository(
         UploadWorker.enqueue(applicationContext, normalizedOwnerId)
     }
 
-    suspend fun pendingCount(ownerId: String): Int {
-        val normalizedOwnerId = ownerId.requireOwnerId()
-        return client.withSessionOwner(normalizedOwnerId) {
-            outbox.pendingCount(normalizedOwnerId)
-        }
-    }
-
-    suspend fun clearOwner(ownerId: String) {
-        val normalizedOwnerId = ownerId.requireOwnerId()
-        UploadWorker.cancel(applicationContext, normalizedOwnerId)
-        database.clearOwner(normalizedOwnerId)
-    }
-
     suspend fun clearAllOwners() {
         (outbox.ownerIds() + categoryCache.ownerIds()).distinct().forEach { ownerId ->
             UploadWorker.cancel(applicationContext, ownerId)
@@ -216,7 +202,6 @@ class OutboxRepository(
         categoryCache.read(ownerId.requireOwnerId())
 
     suspend fun saveDraft(localId: String, text: String, selectedUrl: String?) {
-        require(localId.isNotBlank()) { "Draft ID must not be blank." }
         val now = System.currentTimeMillis()
         drafts.saveDraft(
             PendingInput(
@@ -230,7 +215,6 @@ class OutboxRepository(
     }
 
     suspend fun readDraft(localId: String): PendingInput? {
-        require(localId.isNotBlank()) { "Draft ID must not be blank." }
         val now = System.currentTimeMillis()
         return database.withTransaction {
             drafts.readActive(localId, now) ?: run {
@@ -241,7 +225,6 @@ class OutboxRepository(
     }
 
     suspend fun deleteDraft(localId: String) {
-        require(localId.isNotBlank()) { "Draft ID must not be blank." }
         drafts.delete(localId)
     }
 
@@ -328,7 +311,6 @@ class OutboxRepository(
                             )
                         }
                         responseEffect.invalidatesItemIds
-                            .filterNot { it == responseEffect.deletedItemId }
                             .forEach { cache.deleteItem(entry.ownerId, it) }
                         responseEffect.cachedItems.forEach { cache.upsert(it) }
                         if (responseEffect.invalidatesCategories) {
@@ -339,8 +321,6 @@ class OutboxRepository(
                 }
             }
             if (persisted) UploadOutcome.Continue else UploadOutcome.Pause
-        } catch (error: CancellationException) {
-            throw error
         } catch (error: AccountClientException) {
             completeFailure(entry, leaseUntil, error)
         } catch (error: InvalidServerResponseException) {

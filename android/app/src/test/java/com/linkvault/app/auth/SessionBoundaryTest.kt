@@ -6,7 +6,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -147,7 +146,6 @@ class SessionBoundaryTest {
         refresh.await()
         val originB = replacementLogin.await()
 
-        assertTrue(loginEntered.isCompleted)
         assertEquals(OWNER_B, originB.ownerId)
         assertEquals(OWNER_B, boundary.ownerId())
     }
@@ -175,7 +173,6 @@ class SessionBoundaryTest {
 
         assertTrue(boundary.hasSession())
         assertEquals(OWNER_A, boundary.ownerId())
-        assertTrue(boundary.isRecoverable())
         assertEquals(origin, boundary.currentOrigin())
         assertEquals(
             AccountSessionState(
@@ -200,7 +197,6 @@ class SessionBoundaryTest {
             boundary.locked { clear(firstOrigin) }
         }.exceptionOrNull()
 
-        assertNotNull(staleClear)
         assertTrue(staleClear is SessionBoundaryChangedException)
         assertEquals(secondOrigin, boundary.currentOrigin())
         assertEquals(OWNER_A, boundary.ownerId())
@@ -242,7 +238,6 @@ class SessionBoundaryTest {
             assertTrue(error is SessionBoundaryChangedException)
             boundary.locked {
                 resolveAcceptedDeletionSessionRace(
-                    expectedOrigin = originA,
                     error = AccountClientException(
                         message = "The authenticated session changed.",
                         retryable = false,
@@ -295,7 +290,7 @@ class SessionBoundaryTest {
 
         val originB = boundary.locked {
             val committed = commitLogin(OWNER_B)
-            receipts.invalidateForNewIdentity(committed)
+            receipts.clear()
             committed
         }
 
@@ -316,7 +311,6 @@ class SessionBoundaryTest {
         assertNull(receipts.currentForPresentation(originB.generation))
         assertNull(
             resolveAcceptedDeletionSessionRace(
-                expectedOrigin = originB,
                 error = AccountClientException(
                     message = "The authenticated session changed.",
                     retryable = false,

@@ -31,8 +31,6 @@ internal class SessionBoundary {
 
     fun hasSession(): Boolean = mutableSessionState.value.ownerId != null
 
-    fun isRecoverable(): Boolean = mutableSessionState.value.recoverable
-
     suspend fun <T> locked(block: suspend SessionBoundary.() -> T): T =
         mutex.withLock { block() }
 

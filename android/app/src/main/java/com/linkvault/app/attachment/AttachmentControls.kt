@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,6 +53,10 @@ import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
 import com.linkvault.app.ui.SectionTitle
 import com.linkvault.app.ui.StatusMessage
+import com.linkvault.app.ui.WideButton
+import com.linkvault.app.ui.WideOutlinedButton
+import com.linkvault.app.ui.WideTextButton
+import com.linkvault.app.ui.WideTonalButton
 import com.linkvault.app.ui.formatBytes
 
 @Composable
@@ -197,7 +200,6 @@ fun AttachmentControls(
                 entry = entry,
                 review = state.commandReview?.takeIf { it.requestId == entry.requestId },
                 enabled = !state.actionRunning,
-                onRetry = { attachmentViewModel.retryCommand(entry.requestId) },
                 onReview = { attachmentViewModel.reviewCommandConflict(entry.requestId) },
                 onConfirmAgain = attachmentViewModel::confirmCommandAgain,
                 onDiscard = { attachmentViewModel.discardCommand(entry.requestId) },
@@ -248,12 +250,11 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
                     Text("첨부 이미지가 없어요.")
             }
             if (!state.attachmentQueueLoaded || !state.outboxLoaded) {
-                StatusLine("이 기기의 대기 작업을 확인하고 있어요.", busy = true)
+                StatusLine("이 기기의 대기 작업을 확인하고 있어요.")
             }
             when (state.localStage) {
                 AttachmentLocalStage.PREPARING -> StatusLine(
                     message = "이미지를 보낼 준비를 하고 있어요. 원본은 바뀌지 않아요.",
-                    busy = true,
                 )
                 AttachmentLocalStage.OCR_RUNNING ->
                     Text("이미지를 보낼 준비를 마쳤어요.")
@@ -265,7 +266,7 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
                 AttachmentLocalStage.IDLE -> Unit
             }
             if (state.pendingAttachments.any { it.stage in ATTACHMENT_UPLOADING_STAGES }) {
-                StatusLine("서버로 이미지를 전송하고 있어요.", busy = true)
+                StatusLine("서버로 이미지를 전송하고 있어요.")
             }
             if (state.pendingAttachments.any { it.stage in STOPPED_ATTACHMENT_STAGES }) {
                 Text(
@@ -278,7 +279,7 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
         AttachmentInfoSection(title = "이미지 속 글자") {
             when {
                 state.localStage == AttachmentLocalStage.OCR_RUNNING ->
-                    StatusLine("이미지 속 글자를 읽고 있어요.", busy = true)
+                    StatusLine("이미지 속 글자를 읽고 있어요.")
                 state.item.activeAsset != null -> Text(
                     ocrStatusMessage(state.item),
                     style = if (state.item.ocrState == "failed") {
@@ -313,7 +314,7 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
         if (metadataNeedsAttention) {
             AttachmentInfoSection(title = "링크 정보") {
                 if (state.item.isMetadataProcessing) {
-                    StatusLine(metadataStatusMessage(state.item), busy = true)
+                    StatusLine(metadataStatusMessage(state.item))
                 } else {
                     Text(
                         metadataStatusMessage(state.item),
@@ -324,15 +325,10 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
         }
 
         if (hasDetails) {
-            TextButton(
+            WideTextButton(
+                text = if (detailsExpanded) "세부 정보 숨기기" else "세부 정보 보기",
                 onClick = { detailsExpanded = !detailsExpanded },
-                shape = EditorialShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-            ) {
-                Text(if (detailsExpanded) "세부 정보 숨기기" else "세부 정보 보기")
-            }
+            )
         }
 
         if (detailsExpanded && hasDetails) {
@@ -340,7 +336,7 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
-                shape = EditorialShape,
+                shape = MaterialTheme.shapes.small,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -398,17 +394,15 @@ private fun AttachmentInfoSection(
 }
 
 @Composable
-private fun StatusLine(message: String, busy: Boolean) {
+private fun StatusLine(message: String) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (busy) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-            )
-        }
+        CircularProgressIndicator(
+            modifier = Modifier.size(18.dp),
+            strokeWidth = 2.dp,
+        )
         StatusMessage(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
@@ -423,7 +417,7 @@ private fun ActivePreview(state: AttachmentUiState) {
         modifier = Modifier
             .fillMaxWidth()
             .testTag("attachment-preview"),
-        shape = EditorialShape,
+        shape = MaterialTheme.shapes.small,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
@@ -448,7 +442,7 @@ private fun ActivePreview(state: AttachmentUiState) {
                     contentScale = ContentScale.Fit,
                 )
                 state.previewLoading ->
-                    StatusLine("미리보기를 안전하게 여는 중이에요.", busy = true)
+                    StatusLine("미리보기를 안전하게 여는 중이에요.")
                 state.previewError != null -> Text(
                     state.previewError,
                     color = MaterialTheme.colorScheme.error,
@@ -471,71 +465,46 @@ private fun AttachmentButtons(
     val hasActiveAsset = state.item.activeAsset != null
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (incomingImageUri != null) {
-            FilledTonalButton(
+            WideTonalButton(
+                text = "공유 이미지 첨부",
                 onClick = { onImportShared(incomingImageUri) },
-                enabled = state.canChooseImage &&
+                enabled = state.canMutateActiveAsset &&
                     state.queuedIncomingUri != incomingImageUri.toString(),
-                shape = EditorialShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("attachment-import-shared"),
-            ) {
-                Text("공유 이미지 첨부")
-            }
+                modifier = Modifier.testTag("attachment-import-shared"),
+            )
         }
-        FilledTonalButton(
+        WideTonalButton(
+            text = if (hasActiveAsset) "이미지 교체" else "이미지 첨부",
             onClick = onPick,
-            enabled = state.canChooseImage,
-            shape = EditorialShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag(if (hasActiveAsset) "attachment-replace" else "attachment-pick"),
-        ) {
-            Text(if (hasActiveAsset) "이미지 교체" else "이미지 첨부")
-        }
+            enabled = state.canMutateActiveAsset,
+            modifier = Modifier.testTag(if (hasActiveAsset) "attachment-replace" else "attachment-pick"),
+        )
         if (hasActiveAsset) {
-            OutlinedButton(
+            WideOutlinedButton(
+                text = "이미지 삭제",
                 onClick = onDelete,
                 enabled = state.canMutateActiveAsset,
-                shape = EditorialShape,
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.error,
                 ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("attachment-delete"),
-            ) {
-                Text("이미지 삭제")
-            }
+                modifier = Modifier.testTag("attachment-delete"),
+            )
         }
         if (state.item.activeAsset != null && state.item.ocrState == "failed") {
-            OutlinedButton(
+            WideOutlinedButton(
+                text = "이미지 글자 다시 읽기",
                 onClick = onRetryOcr,
                 enabled = state.canRetryOcr,
-                shape = EditorialShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("attachment-ocr-retry"),
-            ) {
-                Text("이미지 글자 다시 읽기")
-            }
+                modifier = Modifier.testTag("attachment-ocr-retry"),
+            )
         }
         if (state.supportsMetadataRetry) {
-            OutlinedButton(
+            WideOutlinedButton(
+                text = "링크 정보 다시 가져오기",
                 onClick = onRetryMetadata,
                 enabled = state.canRetryMetadata,
-                shape = EditorialShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("metadata-retry"),
-            ) {
-                Text("링크 정보 다시 가져오기")
-            }
+                modifier = Modifier.testTag("metadata-retry"),
+            )
         }
         if (state.item.version == null) {
             Text(
@@ -554,7 +523,7 @@ private fun DeleteConfirmation(
     onCancel: () -> Unit,
 ) {
     Card(
-        shape = EditorialShape,
+        shape = MaterialTheme.shapes.small,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer,
         ),
@@ -568,34 +537,24 @@ private fun DeleteConfirmation(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
-            Button(
+            WideButton(
+                text = "삭제 확인",
                 onClick = onConfirm,
                 enabled = enabled,
-                shape = EditorialShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError,
                 ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("attachment-confirm-delete"),
-            ) {
-                Text("삭제 확인")
-            }
-            TextButton(
+                modifier = Modifier.testTag("attachment-confirm-delete"),
+            )
+            WideTextButton(
+                text = "취소",
                 onClick = onCancel,
                 enabled = enabled,
-                shape = EditorialShape,
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-            ) {
-                Text("취소")
-            }
+            )
         }
     }
 }
@@ -611,134 +570,64 @@ private fun PendingAttachmentContent(
     onDiscard: () -> Unit,
 ) {
     val needsAttention = pending.stage in STOPPED_ATTACHMENT_STAGES
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = EditorialShape,
-        colors = CardDefaults.cardColors(
-            containerColor = if (needsAttention) {
-                MaterialTheme.colorScheme.errorContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            },
-        ),
+    QueueCard(
+        title = "이미지 첨부 · ${pending.stage.queueMessage()}",
+        needsAttention = needsAttention,
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            ProvideTextStyle(
-                MaterialTheme.typography.bodyMedium.copy(
-                    color = if (needsAttention) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                ),
-            ) {
-                Text(
-                    "이미지 첨부 · ${pending.stage.queueMessage()}",
-                    fontWeight = FontWeight.SemiBold,
+        if (pending.ocrState == AttachmentOcrState.FAILED) {
+            Text(
+                "글자를 읽지 못했지만 이미지는 계속 보낼 수 있어요.",
+                color = if (needsAttention) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+            )
+        }
+        pending.errorCode?.let { QueueError(attachmentFailureMessage(it), needsAttention) }
+        when (pending.stage) {
+            AttachmentStage.FAILED -> {
+                WideOutlinedButton(
+                    text = "전송 다시 시도",
+                    onClick = onRetry,
+                    enabled = enabled,
                 )
-                if (pending.ocrState == AttachmentOcrState.FAILED) {
-                    Text(
-                        "글자를 읽지 못했지만 이미지는 계속 보낼 수 있어요.",
-                        color = if (needsAttention) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
-                    )
-                }
-                pending.errorCode?.let { errorCode ->
-                    Text(
-                        attachmentFailureMessage(errorCode),
-                        style = if (needsAttention) {
-                            MaterialTheme.typography.bodyMedium
-                        } else {
-                            MaterialTheme.typography.bodySmall
-                        },
-                        color = if (needsAttention) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                when (pending.stage) {
-                    AttachmentStage.FAILED -> {
-                        OutlinedButton(
-                            onClick = onRetry,
-                            enabled = enabled,
-                            shape = EditorialShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) {
-                            Text("전송 다시 시도")
-                        }
-                        TextButton(
-                            onClick = onDiscard,
-                            enabled = enabled,
-                            shape = EditorialShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) {
-                            Text("첨부 취소하고 버리기")
-                        }
-                    }
-                    AttachmentStage.CONFLICT -> {
-                        if (review == null) {
-                            OutlinedButton(
-                                onClick = onReview,
-                                enabled = enabled,
-                                shape = EditorialShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                            ) {
-                                Text("최신 내용 확인")
-                            }
-                        } else {
-                            Text("준비한 이미지는 기기에 그대로 있어요. 최신 내용을 확인했다면 다시 첨부해 주세요.")
-                            Button(
-                                onClick = onConfirmAgain,
-                                enabled = enabled,
-                                shape = EditorialShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                            ) {
-                                Text("다시 첨부")
-                            }
-                        }
-                        TextButton(
-                            onClick = onDiscard,
-                            enabled = enabled,
-                            shape = EditorialShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) {
-                            Text("첨부 취소하고 버리기")
-                        }
-                    }
-                    AttachmentStage.EXPIRED -> {
-                        Text("보낼 수 있는 시간이 지났어요. 버린 뒤 이미지를 새로 선택해 주세요.")
-                        TextButton(
-                            onClick = onDiscard,
-                            enabled = enabled,
-                            shape = EditorialShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) {
-                            Text("버리기")
-                        }
-                    }
-                    else -> Unit
-                }
+                WideTextButton(
+                    text = "첨부 취소하고 버리기",
+                    onClick = onDiscard,
+                    enabled = enabled,
+                )
             }
+            AttachmentStage.CONFLICT -> {
+                if (review == null) {
+                    WideOutlinedButton(
+                        text = "최신 내용 확인",
+                        onClick = onReview,
+                        enabled = enabled,
+                    )
+                } else {
+                    Text("준비한 이미지는 기기에 그대로 있어요. 최신 내용을 확인했다면 다시 첨부해 주세요.")
+                    WideButton(
+                        text = "다시 첨부",
+                        onClick = onConfirmAgain,
+                        enabled = enabled,
+                    )
+                }
+                WideTextButton(
+                    text = "첨부 취소하고 버리기",
+                    onClick = onDiscard,
+                    enabled = enabled,
+                )
+            }
+            AttachmentStage.EXPIRED -> {
+                Text("보낼 수 있는 시간이 지났어요. 버린 뒤 이미지를 새로 선택해 주세요.")
+                WideTextButton(
+                    text = "버리기",
+                    onClick = onDiscard,
+                    enabled = enabled,
+                )
+            }
+            else -> Unit
         }
     }
 }
@@ -748,7 +637,6 @@ private fun PendingCommandContent(
     entry: OutboxEntry,
     review: AttachmentCommandReview?,
     enabled: Boolean,
-    onRetry: () -> Unit,
     onReview: () -> Unit,
     onConfirmAgain: () -> Unit,
     onDiscard: () -> Unit,
@@ -760,9 +648,62 @@ private fun PendingCommandContent(
         -> true
         else -> false
     }
+    QueueCard(
+        title = "${entry.attachmentCommandLabel()} · ${entry.state.commandQueueMessage()}",
+        needsAttention = needsAttention,
+    ) {
+        entry.errorCode?.let { QueueError(commandFailureMessage(it), needsAttention) }
+        when (entry.state) {
+            OutboxState.FAILED -> {
+                WideTextButton(
+                    text = "요청 버리기",
+                    onClick = onDiscard,
+                    enabled = enabled,
+                )
+            }
+            OutboxState.CONFLICT,
+            OutboxState.EXPIRED,
+            -> {
+                if (review == null) {
+                    WideOutlinedButton(
+                        text = "최신 내용 확인",
+                        onClick = onReview,
+                        enabled = enabled,
+                    )
+                } else if (review.targetStillCurrent) {
+                    Text("최신 내용을 확인했다면 다시 요청해 주세요.")
+                    WideButton(
+                        text = "다시 요청",
+                        onClick = onConfirmAgain,
+                        enabled = enabled,
+                    )
+                } else {
+                    Text(
+                        "대상 이미지가 이미 바뀌어 이 요청을 현재 이미지에 적용할 수 없어요.",
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+                WideTextButton(
+                    text = "요청 버리기",
+                    onClick = onDiscard,
+                    enabled = enabled,
+                )
+            }
+            else -> Unit
+        }
+    }
+}
+
+/** One queued request. Requests waiting for the user stand out in the error colors. */
+@Composable
+private fun QueueCard(
+    title: String,
+    needsAttention: Boolean,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = EditorialShape,
+        shape = MaterialTheme.shapes.small,
         colors = CardDefaults.cardColors(
             containerColor = if (needsAttention) {
                 MaterialTheme.colorScheme.errorContainer
@@ -784,98 +725,28 @@ private fun PendingCommandContent(
                     },
                 ),
             ) {
-                Text(
-                    "${entry.attachmentCommandLabel()} · ${entry.state.commandQueueMessage()}",
-                    fontWeight = FontWeight.SemiBold,
-                )
-                entry.errorCode?.let { errorCode ->
-                    Text(
-                        commandFailureMessage(errorCode),
-                        style = if (needsAttention) {
-                            MaterialTheme.typography.bodyMedium
-                        } else {
-                            MaterialTheme.typography.bodySmall
-                        },
-                        color = if (needsAttention) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                when (entry.state) {
-                    OutboxState.FAILED -> {
-                        if (entry.errorCode?.let(RETRYABLE_COMMAND_ERRORS::contains) == true) {
-                            OutlinedButton(
-                                onClick = onRetry,
-                                enabled = enabled,
-                                shape = EditorialShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                            ) {
-                                Text("요청 다시 시도")
-                            }
-                        }
-                        TextButton(
-                            onClick = onDiscard,
-                            enabled = enabled,
-                            shape = EditorialShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) {
-                            Text("요청 버리기")
-                        }
-                    }
-                    OutboxState.CONFLICT,
-                    OutboxState.EXPIRED,
-                    -> {
-                        if (review == null) {
-                            OutlinedButton(
-                                onClick = onReview,
-                                enabled = enabled,
-                                shape = EditorialShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                            ) {
-                                Text("최신 내용 확인")
-                            }
-                        } else if (review.targetStillCurrent) {
-                            Text("최신 내용을 확인했다면 다시 요청해 주세요.")
-                            Button(
-                                onClick = onConfirmAgain,
-                                enabled = enabled,
-                                shape = EditorialShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                            ) {
-                                Text("다시 요청")
-                            }
-                        } else {
-                            Text(
-                                "대상 이미지가 이미 바뀌어 이 요청을 현재 이미지에 적용할 수 없어요.",
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        }
-                        TextButton(
-                            onClick = onDiscard,
-                            enabled = enabled,
-                            shape = EditorialShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) {
-                            Text("요청 버리기")
-                        }
-                    }
-                    else -> Unit
-                }
+                Text(title, fontWeight = FontWeight.SemiBold)
+                content()
             }
         }
     }
+}
+
+@Composable
+private fun QueueError(message: String, needsAttention: Boolean) {
+    Text(
+        text = message,
+        style = if (needsAttention) {
+            MaterialTheme.typography.bodyMedium
+        } else {
+            MaterialTheme.typography.bodySmall
+        },
+        color = if (needsAttention) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+    )
 }
 
 private fun activeAssetDescription(asset: LibraryActiveAsset): String =
@@ -954,5 +825,3 @@ private val ATTACHMENT_UPLOADING_STAGES = setOf(
     AttachmentStage.UPLOAD,
     AttachmentStage.COMPLETE,
 )
-
-private val EditorialShape = RoundedCornerShape(8.dp)

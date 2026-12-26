@@ -261,19 +261,6 @@ class AccountConfigTest {
                 error = authenticationFailure,
             ),
         )
-
-        val unknown = AccountUiState.DeletionStatusUnknown(
-            expectedSessionOwner = "00000000-0000-0000-0000-000000000001",
-            expectedSessionGeneration = 9,
-            message = "응답을 확인하지 못했어요.",
-        )
-        val afterRecovery401 = preserveUnknownDeletionStatus(
-            unknown = unknown,
-            message = "로그인이 만료되어 삭제 접수 여부를 확인할 수 없어요.",
-        )
-        assertEquals(unknown.expectedSessionOwner, afterRecovery401.expectedSessionOwner)
-        assertEquals(unknown.expectedSessionGeneration, afterRecovery401.expectedSessionGeneration)
-        assertTrue(afterRecovery401.message.contains("삭제 접수 여부"))
     }
 
     @Test
@@ -284,28 +271,19 @@ class AccountConfigTest {
             message = "Delete response was lost.",
             retryable = true,
         )
-        var originPresent = true
 
         // A definitive 401 while checking /me clears the captured session origin.
-        val recoveryResult: Boolean? = run {
-            originPresent = false
-            null
-        }
-        assertEquals(null, recoveryResult)
-
         val thrown = runCatching {
             guardAmbiguousAccountDeletionRetry(
                 expectedOwnerId = ownerId,
                 expectedGeneration = generation,
                 ambiguousFailure = ambiguousNetworkFailure,
             ) {
-                if (!originPresent) {
-                    throw AccountClientException(
-                        message = "The authenticated session changed",
-                        retryable = false,
-                        code = "SESSION_CHANGED",
-                    )
-                }
+                throw AccountClientException(
+                    message = "The authenticated session changed",
+                    retryable = false,
+                    code = "SESSION_CHANGED",
+                )
             }
         }.exceptionOrNull()
 

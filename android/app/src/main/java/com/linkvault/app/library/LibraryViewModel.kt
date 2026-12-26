@@ -18,7 +18,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -96,30 +95,6 @@ class LibraryViewModel internal constructor(
                 initialItemId?.takeUnless(String::isBlank)?.let(::openDetail)
             }
         }
-    }
-
-    fun updateSharedInput(initialUrl: String?, sharedText: String) {
-        val currentForm = mutableUiState.value.form
-        if (currentForm.initialUrl == initialUrl && currentForm.sharedText == sharedText) return
-        saveJob?.cancel()
-        saveJob = null
-        pendingSaveRequestId = null
-        editJob?.cancel()
-        editJob = null
-        deleteJob?.cancel()
-        deleteJob = null
-        releaseAllEditRequestOwnership()
-        pendingEditRequestId = null
-        pendingEditItemId = null
-        pendingDeleteRequestId = null
-        pendingDeleteItemId = null
-        mutableUiState.value = mutableUiState.value.copy(
-            form = LibrarySaveForm(initialUrl = initialUrl, sharedText = sharedText),
-            saveStatus = LibrarySaveStatus.Idle,
-            detail = LibraryDetailState.None,
-            edit = null,
-            delete = null,
-        )
     }
 
     fun updateTitle(title: String) {
@@ -225,9 +200,6 @@ class LibraryViewModel internal constructor(
             }
         }
         saveJob = job
-        job.invokeOnCompletion {
-            if (saveJob === job) saveJob = null
-        }
     }
 
     fun refresh() {
@@ -273,10 +245,6 @@ class LibraryViewModel internal constructor(
             mutableUiState.value.availability !is LibraryAvailability.Ready ||
             !listRecoveryPolicy.takeRecovery()
         ) {
-            return
-        }
-        if (!identityMatches()) {
-            invalidateIdentity()
             return
         }
         loadItems(reset = true)
@@ -364,9 +332,6 @@ class LibraryViewModel internal constructor(
             }
         }
         detailJob = job
-        job.invokeOnCompletion {
-            if (detailJob === job) detailJob = null
-        }
     }
 
     fun retryDetail() {
@@ -561,9 +526,6 @@ class LibraryViewModel internal constructor(
             }
         }
         deleteJob = job
-        job.invokeOnCompletion {
-            if (deleteJob === job) deleteJob = null
-        }
     }
 
     fun updateEditTitle(title: String) {
@@ -671,9 +633,6 @@ class LibraryViewModel internal constructor(
             }
         }
         editJob = job
-        job.invokeOnCompletion {
-            if (editJob === job) editJob = null
-        }
     }
 
     fun confirmEditAgain() {
@@ -763,9 +722,6 @@ class LibraryViewModel internal constructor(
                 }
             }
             editJob = job
-            job.invokeOnCompletion {
-                if (editJob === job) editJob = null
-            }
             return
         }
 
@@ -943,9 +899,6 @@ class LibraryViewModel internal constructor(
             }
         }
         saveJob = job
-        job.invokeOnCompletion {
-            if (saveJob === job) saveJob = null
-        }
     }
 
     private fun enqueueEdit(operation: LibraryEditOperation) {
@@ -1064,7 +1017,6 @@ class LibraryViewModel internal constructor(
                 releaseEditRequestOwnership(operation.ownerId, operation.requestId)
                 throw error
             } catch (_: AccountAuthenticationRequiredException) {
-                releaseEditRequestOwnership(operation.ownerId, operation.requestId)
                 invalidateIdentity()
             } catch (error: Exception) {
                 releaseEditRequestOwnership(operation.ownerId, operation.requestId)
@@ -1091,9 +1043,6 @@ class LibraryViewModel internal constructor(
             }
         }
         deleteJob = job
-        job.invokeOnCompletion {
-            if (deleteJob === job) deleteJob = null
-        }
     }
 
     private fun resumeAndLoad(requestOwner: String) {
@@ -1122,9 +1071,6 @@ class LibraryViewModel internal constructor(
             loadItems(reset = true)
         }
         restoreJob = job
-        job.invokeOnCompletion {
-            if (restoreJob === job) restoreJob = null
-        }
     }
 
     private fun restoreUnboundSession() {
@@ -1170,9 +1116,6 @@ class LibraryViewModel internal constructor(
             }
         }
         restoreJob = job
-        job.invokeOnCompletion {
-            if (restoreJob === job) restoreJob = null
-        }
     }
 
     private fun loadItems(reset: Boolean) {
@@ -1349,7 +1292,6 @@ class LibraryViewModel internal constructor(
                     throw error
                 } catch (_: AccountAuthenticationRequiredException) {
                     invalidateIdentity()
-                    return@collect
                 }
             }
         }
@@ -1757,9 +1699,6 @@ class LibraryViewModel internal constructor(
                     attachments.cancelItem(entry.ownerId, deletedId)
                     if (
                         !shouldAcknowledgeLibraryDeleteReceipt(
-                            receiptRequestId = entry.requestId,
-                            receiptItemId = deleteItemId,
-                            appliedItemId = deletedId,
                             hasLiveRequestOwner =
                                 libraryEditRequestOwnershipRegistry.hasLiveOwner(
                                     entry.ownerId,
@@ -2710,14 +2649,8 @@ internal fun shouldApplyLibraryDeleteReceipt(
         receiptItemId == ownedItemId
 
 internal fun shouldAcknowledgeLibraryDeleteReceipt(
-    receiptRequestId: String,
-    receiptItemId: String?,
-    appliedItemId: String?,
     hasLiveRequestOwner: Boolean,
 ): Boolean =
-    receiptRequestId.isNotBlank() &&
-        receiptItemId != null &&
-        receiptItemId == appliedItemId &&
         !hasLiveRequestOwner
 
 private fun String.isCanonicalUuid(): Boolean = runCatching {

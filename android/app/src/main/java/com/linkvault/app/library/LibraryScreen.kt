@@ -84,11 +84,10 @@ import com.linkvault.app.ui.NestedTopBar
 import com.linkvault.app.ui.ScreenTitle
 import com.linkvault.app.ui.SectionTitle
 import com.linkvault.app.ui.StatusMessage
-import java.text.DateFormat
+import com.linkvault.app.ui.formatCachedAt
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Date
 
 @Composable
 fun LibraryScreen(
@@ -158,9 +157,6 @@ fun LibraryScreen(
         onBack = navigateBack,
     )
 
-    LaunchedEffect(libraryViewModel, initialUrl, sharedText) {
-        libraryViewModel.updateSharedInput(initialUrl, sharedText)
-    }
     LaunchedEffect(libraryViewModel, state.receiptsAwaitingAcknowledgement) {
         libraryViewModel.acknowledgeSavedReceipts(state.receiptsAwaitingAcknowledgement)
     }
@@ -310,23 +306,17 @@ fun LibraryScreen(
                             LibraryDetailState.None -> {
                                 if (initialUrl != null) {
                                     section("save-form") {
-                                        val formMatchesInput = state.form.initialUrl == initialUrl &&
-                                            state.form.sharedText == sharedText
-                                        if (formMatchesInput) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                                SaveFormContent(
-                                                    state = state,
-                                                    onTitleChange = libraryViewModel::updateTitle,
-                                                    onNoteChange = libraryViewModel::updateNote,
-                                                    onSave = libraryViewModel::save,
-                                                    onRetrySave = libraryViewModel::retrySave,
-                                                    onEditAfterFailure = libraryViewModel::editAfterSaveFailure,
-                                                    onReconfirmSave = libraryViewModel::reconfirmExpiredSave,
-                                                )
-                                                HorizontalDivider()
-                                            }
-                                        } else {
-                                            LoadingMessage("공유 내용을 준비하고 있어요.")
+                                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                            SaveFormContent(
+                                                state = state,
+                                                onTitleChange = libraryViewModel::updateTitle,
+                                                onNoteChange = libraryViewModel::updateNote,
+                                                onSave = libraryViewModel::save,
+                                                onRetrySave = libraryViewModel::retrySave,
+                                                onEditAfterFailure = libraryViewModel::editAfterSaveFailure,
+                                                onReconfirmSave = libraryViewModel::reconfirmExpiredSave,
+                                            )
+                                            HorizontalDivider()
                                         }
                                     }
                                 }
@@ -410,7 +400,6 @@ fun LibraryScreen(
 /** Space kept under the last row so the floating add button never covers it. */
 private val CAPTURE_FAB_CLEARANCE = 96.dp
 
-/** A non-list block of the screen, separated from the next block like the old column spacing. */
 private fun LazyListScope.section(
     key: String,
     content: @Composable () -> Unit,
@@ -1935,9 +1924,6 @@ private fun OutboxEntry.isItemDeleteForScreen(): Boolean {
     val itemId = path.removePrefix("/items/")
     return itemId.isNotBlank() && '/' !in itemId
 }
-
-private fun formatCachedAt(timestamp: Long): String =
-    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(timestamp))
 
 private fun formatLibraryDate(timestamp: String?): String? = timestamp
     ?.takeUnless(String::isBlank)

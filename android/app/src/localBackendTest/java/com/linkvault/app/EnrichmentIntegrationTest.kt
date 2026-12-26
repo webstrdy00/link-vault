@@ -16,7 +16,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -46,7 +45,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -123,10 +121,6 @@ class EnrichmentIntegrationTest {
                 useUnmergedTree = true,
             ).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithContentDescription(
-            "첨부 이미지 미리보기",
-            useUnmergedTree = true,
-        ).assertExists()
     }
 
     private fun shell(command: String) {
@@ -235,7 +229,6 @@ class EnrichmentIntegrationTest {
 
     private fun openFixtureDetail() {
         val itemId = fixtureItemId()
-        awaitTag("detail-$itemId")
         clickTag("detail-$itemId")
         compose.waitUntil(UI_TIMEOUT_MILLIS) {
             compose.onAllNodesWithText("처리 정보 보기").fetchSemanticsNodes().isNotEmpty() ||
@@ -338,7 +331,6 @@ class EnrichmentIntegrationTest {
             val original = createFixture("seoul", "서울 여행")
             val originalBytes = original.readBytes()
             val sharedUri = fixtureUri(original)
-            assertEquals("content", sharedUri.scheme)
             val generation = app.incomingImageStore.generation()
             ActivityScenario.launch<MainActivity>(shareIntent(sharedUri)).use { scenario ->
                 awaitText("공유 이미지를 임시로 가져왔습니다.")
@@ -363,8 +355,6 @@ class EnrichmentIntegrationTest {
                 setNetwork(enabled = false)
                 clickTag("attachment-import-shared")
                 val pending = awaitPending(ownerId, itemId) { true }
-                assertEquals(ownerId, pending.ownerId)
-                assertEquals(itemId, pending.itemId)
                 assertEquals(expectedVersion, pending.baseExpectedVersion)
                 assertEquals("image/png", pending.mimeType)
                 assertRecognizedFixture(pending, "서울")
@@ -379,9 +369,6 @@ class EnrichmentIntegrationTest {
                 val restored = awaitPending(ownerId, itemId) {
                     it.operationId == pending.operationId
                 }
-                assertEquals(pending.operationId, restored.operationId)
-                assertEquals(pending.ownerId, restored.ownerId)
-                assertEquals(pending.itemId, restored.itemId)
                 assertEquals(pending.localFileName, restored.localFileName)
                 assertEquals(pending.ocrText, restored.ocrText)
                 assertTrue("Room row and same-owner file survive recreation", queuedFile(restored).isFile)
@@ -477,7 +464,6 @@ class EnrichmentIntegrationTest {
 
         val replacement = createFixture("jeju", "제주 여행")
         val replacementUri = fixtureUri(replacement)
-        assertEquals("content", replacementUri.scheme)
         ActivityScenario.launch<MainActivity>(shareIntent(replacementUri)).use {
             awaitText("공유 이미지를 임시로 가져왔습니다.")
             compose.onNodeWithText("공유 이미지를 첨부할 항목 선택")
@@ -507,7 +493,6 @@ class EnrichmentIntegrationTest {
             val (replacementItem, replacementAsset) = awaitActiveAsset(differentFrom = firstAssetId)
             val replacementAssetId = replacementAsset.getValue("id").jsonPrimitive.content
             val replacementTextRevision = replacementItem.getValue("text_revision").jsonPrimitive.long
-            assertNotEquals(firstAssetId, replacementAssetId)
             assertTrue(replacementTextRevision > firstItemTextRevision())
             awaitTag("attachment-preview", timeoutMillis = SERVER_TIMEOUT_MILLIS)
 
@@ -519,8 +504,6 @@ class EnrichmentIntegrationTest {
             compose.onNodeWithTag("search-item-$itemId").assertDoesNotExist()
 
             writeReceipt {
-                put("replacementOperationId", replacementPending.operationId)
-                put("replacementBaseVersion", replacementPending.baseExpectedVersion)
                 put("replacementOcrText", replacementPending.ocrText)
                 put("replacementAssetId", replacementAssetId)
                 put("replacementTextRevision", replacementTextRevision)

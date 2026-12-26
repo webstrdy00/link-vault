@@ -466,10 +466,6 @@ abstract class CachedItemDao {
           AND item_id = :itemId
           AND is_detail = :isDetail
           AND server_version <= :serverVersion
-          AND NOT EXISTS(
-            SELECT 1 FROM item_deletion_tombstones
-            WHERE owner_id = :ownerId AND item_id = :itemId
-          )
         """,
     )
     protected abstract suspend fun updateIfNotOlder(
@@ -515,9 +511,6 @@ abstract class CachedItemDao {
 
     @Transaction
     open suspend fun cacheList(ownerId: String, items: List<CachedItem>, replace: Boolean) {
-        require(items.all { it.ownerId == ownerId && !it.isDetail }) {
-            "List cache rows must belong to the requested owner and must not be detail rows."
-        }
         items.forEach { upsert(it) }
         if (replace) {
             val retainedItemIds = items.map(CachedItem::itemId).distinct()
@@ -631,9 +624,6 @@ abstract class ItemDeletionTombstoneDao {
 
     @Query("SELECT item_id FROM item_deletion_tombstones WHERE owner_id = :ownerId")
     abstract fun observeItemIds(ownerId: String): Flow<List<String>>
-
-    @Query("SELECT item_id FROM item_deletion_tombstones WHERE owner_id = :ownerId")
-    abstract suspend fun readItemIds(ownerId: String): List<String>
 
     @Query("DELETE FROM item_deletion_tombstones WHERE owner_id = :ownerId")
     abstract suspend fun deleteOwner(ownerId: String): Int
@@ -790,9 +780,6 @@ abstract class VaultDatabase : RoomDatabase() {
         )
         preservedReceiptEligible
     }
-
-    suspend fun isItemDeleted(ownerId: String, itemId: String): Boolean =
-        deletedItems().isDeleted(ownerId, itemId)
 
     suspend fun clearOwner(ownerId: String) {
         withTransaction {

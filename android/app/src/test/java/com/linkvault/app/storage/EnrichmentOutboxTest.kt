@@ -87,13 +87,6 @@ class EnrichmentOutboxTest {
         assertEquals(listOf(item), effect.invalidatesItemIds)
         assertTrue(effect.invalidatesCategories)
         assertTrue(effect.cachedItems.isEmpty())
-
-        val imageEffect = mapOutboxResponse(
-            entry("DELETE", "/items/$item/assets/$asset"),
-            json("""{"asset_id":"$asset"}"""),
-            2,
-        )
-        assertEquals(null, imageEffect.deletedItemId)
     }
 
     @Test

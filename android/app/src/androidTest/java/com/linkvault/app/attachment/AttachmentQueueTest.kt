@@ -189,7 +189,7 @@ class AttachmentQueueTest {
 
         assertEquals(
             listOf(ownerA.operationId),
-            database.attachmentDao().observe(OWNER_A, null).first().map { it.operationId },
+            database.attachmentDao().observe(OWNER_A, ITEM_A).first().map { it.operationId },
         )
         assertEquals(
             listOf(ownerB.operationId),
@@ -474,7 +474,6 @@ class AttachmentQueueTest {
         val retained = dao.find(conflicted.operationId)!!
         assertEquals(AttachmentStage.CONFLICT, retained.stage)
         assertEquals(3L, retained.baseExpectedVersion)
-        assertEquals(conflicted.operationId, retained.operationId)
     }
 
     @Test

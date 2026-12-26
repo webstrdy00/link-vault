@@ -349,13 +349,11 @@ class AccountViewModel internal constructor(
                     }
                 }
             } catch (_: AccountAuthenticationRequiredException) {
-                mutableUiState.value = preserveUnknownDeletionStatus(
-                    unknown = unknown,
+                mutableUiState.value = unknown.copy(
                     message = "로그인이 만료되어 삭제 접수 여부를 확인할 수 없어요. 삭제가 시작되지 않았다고 판단할 수 없어요.",
                 )
             } catch (error: AccountClientException) {
-                mutableUiState.value = preserveUnknownDeletionStatus(
-                    unknown = unknown,
+                mutableUiState.value = unknown.copy(
                     message = error.message,
                 )
             }
@@ -383,23 +381,6 @@ class AccountViewModel internal constructor(
         }
     }
 
-    fun reportDeletionReauthenticationUnavailable() {
-        val confirmation =
-            mutableUiState.value as? AccountUiState.ConfirmAccountDeletion ?: return
-        mutableUiState.value = confirmation.copy(
-            message = "이 화면에서는 Google 재인증을 열 수 없어 계정 삭제를 시작하지 않았어요.",
-            canConfirm = false,
-        )
-    }
-
-    fun reportLoginUnavailable() {
-        mutableUiState.value = AccountUiState.Error(
-            message = "이 화면에서는 Google 로그인을 열 수 없어요.",
-            canRetry = false,
-        )
-        retryTarget = RetryTarget.LOGIN
-    }
-
     private fun restoreSession() {
         mutableUiState.value = AccountUiState.Loading("로그인 상태를 확인하고 있어요.")
         retryTarget = RetryTarget.RESTORE_SESSION
@@ -423,26 +404,13 @@ class AccountViewModel internal constructor(
         }
     }
 
-    private fun bootstrap() {
-        mutableUiState.value = AccountUiState.Loading("계정을 확인하고 있어요.")
-        retryTarget = RetryTarget.BOOTSTRAP
-        launchOperation {
-            try {
-                showAccess(client.bootstrapAccount())
-            } catch (_: AccountAuthenticationRequiredException) {
-                mutableUiState.value = AccountUiState.Login("로그인이 만료됐어요. 다시 로그인해 주세요.")
-            } catch (error: AccountClientException) {
-                mutableUiState.value = AccountUiState.Error(
-                    message = error.message,
-                    canRetry = error.retryable,
-                )
-            }
-        }
-    }
+    private fun bootstrap() = bootstrap("계정을 확인하고 있어요.", RetryTarget.BOOTSTRAP)
 
-    private fun checkAccount() {
-        mutableUiState.value = AccountUiState.Loading("승인 상태를 확인하고 있어요.")
-        retryTarget = RetryTarget.CHECK_ACCOUNT
+    private fun checkAccount() = bootstrap("승인 상태를 확인하고 있어요.", RetryTarget.CHECK_ACCOUNT)
+
+    private fun bootstrap(loadingMessage: String, target: RetryTarget) {
+        mutableUiState.value = AccountUiState.Loading(loadingMessage)
+        retryTarget = target
         launchOperation {
             try {
                 // Approval may have arrived before this member has a profile.
@@ -529,7 +497,6 @@ class AccountViewModel internal constructor(
     }
 
     private fun launchOperation(block: suspend () -> Unit) {
-        operationJob?.cancel()
         val job = viewModelScope.launch {
             try {
                 block()
@@ -682,11 +649,6 @@ internal fun logoutResultState(
 
 private const val ACCOUNT_SESSION_CHANGED_MESSAGE =
     "로그인 계정 상태가 변경됐어요. 계정 상태를 다시 확인해 주세요."
-
-internal fun preserveUnknownDeletionStatus(
-    unknown: AccountUiState.DeletionStatusUnknown,
-    message: String,
-): AccountUiState.DeletionStatusUnknown = unknown.copy(message = message)
 
 private fun deletionReceiptChanged() = AccountClientException(
     message = "로그인 계정이 변경되어 삭제 접수 화면을 닫았어요.",

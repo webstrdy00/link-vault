@@ -120,12 +120,6 @@ public final class FixtureImageProvider extends ContentProvider {
     }
 
     private File requireFixtureFile(Uri uri) {
-        if (!"content".equals(uri.getScheme())
-                || !AUTHORITY.equals(uri.getAuthority())
-                || uri.getQuery() != null
-                || uri.getFragment() != null) {
-            throw new IllegalArgumentException("Unknown fixture image URI.");
-        }
         java.util.List<String> segments = uri.getPathSegments();
         if (segments.size() != 2
                 || !FIXTURE_DIRECTORY.equals(segments.get(0))

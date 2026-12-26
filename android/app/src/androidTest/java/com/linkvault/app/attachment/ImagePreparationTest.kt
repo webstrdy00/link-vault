@@ -240,23 +240,7 @@ class ImagePreparationTest {
 
     @Test
     fun bundledLatinRecognizerReadsGeneratedFontImage() = runBlocking {
-        val bitmap = Bitmap.createBitmap(1_600, 400, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        canvas.drawColor(Color.WHITE)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            textSize = 180f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        canvas.drawText("LINK VAULT 42", 60f, 260f, paint)
-        val fixture = File(testDirectory, "latin-ocr-fixture.png")
-        try {
-            writeBitmap(bitmap, Bitmap.CompressFormat.PNG, fixture)
-        } finally {
-            bitmap.recycle()
-        }
-
-        val result = OcrProcessor.recognize(context, fixture)
+        val result = recognizeText("LINK VAULT 42", "latin-ocr-fixture.png", Typeface.BOLD)
 
         assertEquals(OcrState.READY, result.state)
         assertTrue(result.text.orEmpty().uppercase().contains("LINK"))
@@ -266,26 +250,30 @@ class ImagePreparationTest {
 
     @Test
     fun bundledKoreanRecognizerReadsGeneratedHangulImage() = runBlocking {
+        val result = recognizeText("서울 여행 준비", "korean-ocr-fixture.png", Typeface.NORMAL)
+        assertEquals(OcrState.READY, result.state)
+        assertTrue(result.text.orEmpty().contains("서울"))
+        assertFalse(result.truncated)
+        assertEquals(null, result.failure)
+    }
+
+    private suspend fun recognizeText(text: String, fileName: String, style: Int) = run {
         val bitmap = Bitmap.createBitmap(1_600, 400, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             textSize = 180f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            typeface = Typeface.create(Typeface.DEFAULT, style)
         }
-        canvas.drawText("서울 여행 준비", 60f, 260f, paint)
-        val fixture = File(testDirectory, "korean-ocr-fixture.png")
+        canvas.drawText(text, 60f, 260f, paint)
+        val fixture = File(testDirectory, fileName)
         try {
             writeBitmap(bitmap, Bitmap.CompressFormat.PNG, fixture)
         } finally {
             bitmap.recycle()
         }
-        val result = OcrProcessor.recognize(context, fixture)
-        assertEquals(OcrState.READY, result.state)
-        assertTrue(result.text.orEmpty().contains("서울"))
-        assertFalse(result.truncated)
-        assertEquals(null, result.failure)
+        OcrProcessor.recognize(context, fixture)
     }
 
     private fun destination(name: String): File = File(testDirectory, "$name-prepared.jpg")

@@ -187,8 +187,6 @@ class EnrichmentIntegrationTest {
         return file
     }
 
-    private fun fixtureUri(file: File): Uri = FixtureImageProvider.uriForFile(file)
-
     private suspend fun awaitPending(
         ownerId: String,
         itemId: String,
@@ -330,7 +328,7 @@ class EnrichmentIntegrationTest {
 
             val original = createFixture("seoul", "서울 여행")
             val originalBytes = original.readBytes()
-            val sharedUri = fixtureUri(original)
+            val sharedUri = FixtureImageProvider.uriForFile(original)
             val generation = app.incomingImageStore.generation()
             ActivityScenario.launch<MainActivity>(shareIntent(sharedUri)).use { scenario ->
                 awaitText("공유 이미지를 임시로 가져왔습니다.")
@@ -423,9 +421,9 @@ class EnrichmentIntegrationTest {
             val stable = withTimeout(SERVER_TIMEOUT_MILLIS) {
                 while (true) {
                     val candidate = currentItem()
-                    if (candidate["classification_state"]?.jsonPrimitive?.content !in
-                        setOf("pending", "queued", "running", "retry")
-                    ) return@withTimeout candidate
+                    if (candidate["classification_state"]?.jsonPrimitive?.content != "pending") {
+                        return@withTimeout candidate
+                    }
                     delay(250)
                 }
                 error("unreachable")
@@ -463,7 +461,7 @@ class EnrichmentIntegrationTest {
         }
 
         val replacement = createFixture("jeju", "제주 여행")
-        val replacementUri = fixtureUri(replacement)
+        val replacementUri = FixtureImageProvider.uriForFile(replacement)
         ActivityScenario.launch<MainActivity>(shareIntent(replacementUri)).use {
             awaitText("공유 이미지를 임시로 가져왔습니다.")
             compose.onNodeWithText("공유 이미지를 첨부할 항목 선택")
@@ -493,7 +491,9 @@ class EnrichmentIntegrationTest {
             val (replacementItem, replacementAsset) = awaitActiveAsset(differentFrom = firstAssetId)
             val replacementAssetId = replacementAsset.getValue("id").jsonPrimitive.content
             val replacementTextRevision = replacementItem.getValue("text_revision").jsonPrimitive.long
-            assertTrue(replacementTextRevision > firstItemTextRevision())
+            val initialTextRevision =
+                JSONObject(receiptFile.readText()).getLong("initialTextRevision")
+            assertTrue(replacementTextRevision > initialTextRevision)
             awaitTag("attachment-preview", timeoutMillis = SERVER_TIMEOUT_MILLIS)
 
             openSearch()
@@ -511,10 +511,6 @@ class EnrichmentIntegrationTest {
         }
     }
 
-    private fun firstItemTextRevision(): Long = JSONObject(
-        File(app.filesDir, RECEIPT_FILE).readText(),
-    ).getLong("initialTextRevision")
-
     @Test
     fun deleteActiveImageThroughInlineConfirmation(): Unit = runBlocking {
         check(BuildConfig.DEBUG && BuildConfig.SUPABASE_URL == "http://10.0.2.2:18021")
@@ -524,14 +520,8 @@ class EnrichmentIntegrationTest {
             clickRoot("root-library")
             openFixtureDetail()
             awaitTag("attachment-preview", timeoutMillis = SERVER_TIMEOUT_MILLIS)
-            compose.onNodeWithTag("attachment-delete", useUnmergedTree = true)
-                .performScrollTo()
-                .assertIsEnabled()
-                .performClick()
-            compose.onNodeWithTag("attachment-confirm-delete", useUnmergedTree = true)
-                .performScrollTo()
-                .assertIsEnabled()
-                .performClick()
+            clickTag("attachment-delete")
+            clickTag("attachment-confirm-delete")
             awaitText("첨부 이미지가 없어요.", timeoutMillis = SERVER_TIMEOUT_MILLIS)
             writeReceipt { put("deleteConfirmed", true) }
         }

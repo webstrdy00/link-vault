@@ -96,7 +96,6 @@ private val DarkColors = darkColorScheme(
 
 // Korean wraps between syllables by default. Phrase word breaking keeps words whole on
 // API 33+; older releases ignore it and keep the platform behavior.
-private val HeadingLineBreak = LineBreak.Heading.copy(wordBreak = LineBreak.WordBreak.Phrase)
 private val ParagraphLineBreak = LineBreak.Paragraph.copy(wordBreak = LineBreak.WordBreak.Phrase)
 private val LabelLineBreak = LineBreak.Simple.copy(wordBreak = LineBreak.WordBreak.Phrase)
 
@@ -104,22 +103,22 @@ private val VaultTypography = Typography(
     headlineMedium = TextStyle(
         fontFamily = VaultFontFamily, fontWeight = FontWeight.Bold,
         fontSize = 30.sp, lineHeight = 38.sp, letterSpacing = (-0.6).sp,
-        lineBreak = HeadingLineBreak,
+        lineBreak = LineBreak.Heading,
     ),
     headlineSmall = TextStyle(
         fontFamily = VaultFontFamily, fontWeight = FontWeight.SemiBold,
         fontSize = 24.sp, lineHeight = 32.sp, letterSpacing = (-0.4).sp,
-        lineBreak = HeadingLineBreak,
+        lineBreak = LineBreak.Heading,
     ),
     titleLarge = TextStyle(
         fontFamily = VaultFontFamily, fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp,
-        lineBreak = HeadingLineBreak,
+        lineBreak = LineBreak.Heading,
     ),
     titleMedium = TextStyle(
         fontFamily = VaultFontFamily, fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = (-0.2).sp,
-        lineBreak = HeadingLineBreak,
+        lineBreak = LineBreak.Heading,
     ),
     bodyLarge = TextStyle(
         fontFamily = VaultFontFamily, fontSize = 15.sp, lineHeight = 24.sp,

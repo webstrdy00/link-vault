@@ -110,7 +110,7 @@ class DeletionIntegrationTest {
     private fun awaitAnyText(
         texts: Collection<String>,
         timeoutMillis: Long = UI_TIMEOUT_MILLIS,
-    ): String {
+    ) {
         try {
             compose.waitUntil(timeoutMillis) {
                 texts.any { text ->
@@ -121,10 +121,6 @@ class DeletionIntegrationTest {
         } catch (error: androidx.compose.ui.test.ComposeTimeoutException) {
             screenshot()
             throw error
-        }
-        return texts.first { text ->
-            compose.onAllNodesWithText(text, substring = true)
-                .fetchSemanticsNodes().isNotEmpty()
         }
     }
 

@@ -391,15 +391,6 @@ abstract class OutboxDao {
         }
     }
 
-    @Query(
-        """
-        SELECT COUNT(*) FROM outbox
-        WHERE owner_id = :ownerId
-          AND state IN ('pending', 'running', 'retry', 'waiting_login')
-        """,
-    )
-    abstract suspend fun pendingCount(ownerId: String): Int
-
     @Query("SELECT COUNT(*) FROM outbox WHERE state != 'saved'")
     abstract suspend fun retainedCount(): Int
 
@@ -708,9 +699,6 @@ abstract class PendingInputDao {
 
     @Query("DELETE FROM pending_inputs")
     abstract suspend fun deleteAll(): Int
-
-    @Query("SELECT * FROM pending_inputs WHERE local_id = :localId")
-    abstract suspend fun read(localId: String): PendingInput?
 }
 
 class VaultConverters {

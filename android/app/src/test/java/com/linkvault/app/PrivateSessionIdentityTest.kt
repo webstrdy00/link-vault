@@ -89,37 +89,21 @@ class PrivateSessionIdentityTest {
     }
 
     private fun privateStoreHolder(owner: ViewModelStoreOwner): PrivateSessionStoreViewModel =
-        ViewModelProvider(owner, PrivateSessionStoreFactory)[PrivateSessionStoreViewModel::class.java]
+        ViewModelProvider(owner)[PrivateSessionStoreViewModel::class.java]
 
     private fun trackingViewModel(owner: ViewModelStoreOwner): TrackingViewModel =
-        ViewModelProvider(owner, TrackingViewModelFactory)[TrackingViewModel::class.java]
+        ViewModelProvider(owner)[TrackingViewModel::class.java]
 
     private class TestStoreOwner(
         override val viewModelStore: ViewModelStore,
     ) : ViewModelStoreOwner
 
-    private class TrackingViewModel : ViewModel() {
+    class TrackingViewModel : ViewModel() {
         var clearCount = 0
             private set
 
         override fun onCleared() {
             clearCount += 1
-        }
-    }
-
-    private object PrivateSessionStoreFactory : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            require(modelClass == PrivateSessionStoreViewModel::class.java)
-            return PrivateSessionStoreViewModel() as T
-        }
-    }
-
-    private object TrackingViewModelFactory : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            require(modelClass == TrackingViewModel::class.java)
-            return TrackingViewModel() as T
         }
     }
 }

@@ -229,7 +229,6 @@ class LibraryResponsePolicyTest {
         assertEquals(owner, operation.ownerId)
         assertEquals(item, operation.itemId)
         assertEquals(request, operation.requestId)
-        assertEquals(17L, operation.expectedVersion)
         assertEquals("""{"expected_version":17}""", operation.body)
     }
 

@@ -46,25 +46,11 @@ sealed interface LibrarySavePreparation {
     data class Invalid(val issues: List<LibraryFormIssue>) : LibrarySavePreparation
 }
 
-data class LibraryRequestArguments(
-    val path: String,
-    val method: String,
-    val body: String?,
-    val requestId: String?,
-)
-
 data class LibrarySaveOperation(
     val ownerId: String,
     val requestId: String,
     val body: String,
-) {
-    fun requestArguments() = LibraryRequestArguments(
-        path = "/items",
-        method = "POST",
-        body = body,
-        requestId = requestId,
-    )
-}
+)
 
 data class LibraryEditForm(
     val title: String,
@@ -81,14 +67,7 @@ data class LibraryEditOperation(
     val itemId: String,
     val requestId: String,
     val body: String,
-) {
-    fun requestArguments() = LibraryRequestArguments(
-        path = "/items/$itemId",
-        method = "PATCH",
-        body = body,
-        requestId = requestId,
-    )
-}
+)
 
 data class LibraryEditPatch(
     val expectedVersion: Long,
@@ -108,14 +87,7 @@ data class LibraryCategoryEditOperation(
     val itemId: String,
     val requestId: String,
     val body: String,
-) {
-    fun requestArguments() = LibraryRequestArguments(
-        path = "/items/$itemId",
-        method = "PATCH",
-        body = body,
-        requestId = requestId,
-    )
-}
+)
 
 data class LibraryCategoryPatch(
     val expectedVersion: Long,
@@ -174,11 +146,6 @@ internal data class LibraryCategoryIntentState(
         reviewedVersion = null,
     )
 
-    fun acknowledgeSaved(
-        version: Long?,
-        categoryIds: List<String>,
-    ): LibraryCategoryIntentState = pristine(version, categoryIds)
-
     companion object {
         fun pristine(
             version: Long?,
@@ -218,22 +185,7 @@ fun validateLibrarySaveForm(form: LibrarySaveForm): List<LibraryFormIssue> = bui
         )
     }
 
-    if (form.title.codePointLength() > LIBRARY_TITLE_MAX_CODE_POINTS) {
-        add(
-            LibraryFormIssue(
-                LibraryFormField.TITLE,
-                "제목은 최대 ${LIBRARY_TITLE_MAX_CODE_POINTS}자까지 입력할 수 있어요.",
-            ),
-        )
-    }
-    if (form.note.codePointLength() > LIBRARY_NOTE_MAX_CODE_POINTS) {
-        add(
-            LibraryFormIssue(
-                LibraryFormField.NOTE,
-                "메모는 최대 ${LIBRARY_NOTE_MAX_CODE_POINTS}자까지 입력할 수 있어요.",
-            ),
-        )
-    }
+    addAll(validateLibraryEditForm(LibraryEditForm(form.title, form.note)))
     if (form.sharedText.codePointLength() > LIBRARY_SHARED_TEXT_MAX_CODE_POINTS) {
         add(
             LibraryFormIssue(
@@ -249,7 +201,7 @@ fun prepareLibrarySave(
     ownerId: String,
     requestId: String,
 ): LibrarySavePreparation {
-    val issues = validateLibrarySaveForm(form).toMutableList()
+    val issues = validateLibrarySaveForm(form)
     if (issues.isNotEmpty()) return LibrarySavePreparation.Invalid(issues)
 
     val body = buildJsonObject {
@@ -547,36 +499,22 @@ fun LibraryItemDetail.currentClassificationExplanations(
 }
 
 @Serializable
-private data class LibraryListResponse(
+data class LibraryListPage(
     val items: List<LibraryItemSummary>,
     @SerialName("has_more") val hasMore: Boolean,
 )
 
-data class LibraryListPage(
-    val items: List<LibraryItemSummary>,
-    val hasMore: Boolean,
-)
-
 @Serializable
-private data class LibrarySaveResponse(
-    val duplicate: Boolean,
-    val item: LibraryItemSummary,
-)
-
 data class LibrarySaveResult(
     val duplicate: Boolean,
     val item: LibraryItemSummary,
 )
 
-internal fun parseLibraryListResponse(response: JsonObject): LibraryListPage {
-    val parsed = libraryJson.decodeFromJsonElement<LibraryListResponse>(response)
-    return LibraryListPage(parsed.items, parsed.hasMore)
-}
+internal fun parseLibraryListResponse(response: JsonObject): LibraryListPage =
+    libraryJson.decodeFromJsonElement(response)
 
-internal fun parseLibrarySaveResponse(response: JsonObject): LibrarySaveResult {
-    val parsed = libraryJson.decodeFromJsonElement<LibrarySaveResponse>(response)
-    return LibrarySaveResult(parsed.duplicate, parsed.item)
-}
+internal fun parseLibrarySaveResponse(response: JsonObject): LibrarySaveResult =
+    libraryJson.decodeFromJsonElement(response)
 
 internal fun parseLibraryDetailResponse(response: JsonObject): LibraryItemDetail =
     libraryJson.decodeFromJsonElement(response)

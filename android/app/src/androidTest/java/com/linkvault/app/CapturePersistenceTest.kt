@@ -137,12 +137,7 @@ class CapturePersistenceTest {
             val recreated = IncomingImageStore(app) { now.get() }
             assertEquals(captured, recreated.draft.value)
 
-            val invalidUriFailure = try {
-                recreated.capture(Uri.fromFile(smallSource), recreated.generation())
-                null
-            } catch (error: IncomingImageCaptureException) {
-                error.reason
-            }
+            val invalidUriFailure = recreated.captureFailure(Uri.fromFile(smallSource), recreated.generation())
             assertEquals(IncomingImageCaptureFailure.INVALID_URI, invalidUriFailure)
             assertEquals(captured.id, recreated.draft.value?.id)
 
@@ -152,35 +147,20 @@ class CapturePersistenceTest {
             ) { now.get() }
             val unsupportedUri = Uri.parse("content://synthetic.invalid/unsupported.gif")
             assertEquals("image/gif", unsupportedResolver.getType(unsupportedUri))
-            val unsupportedMimeFailure = try {
-                unsupportedStore.capture(unsupportedUri, unsupportedStore.generation())
-                null
-            } catch (error: IncomingImageCaptureException) {
-                error.reason
-            }
+            val unsupportedMimeFailure = unsupportedStore.captureFailure(unsupportedUri, unsupportedStore.generation())
             assertEquals(
                 IncomingImageCaptureFailure.UNSUPPORTED_MIME_TYPE,
                 unsupportedMimeFailure,
             )
             assertEquals(captured.id, unsupportedStore.draft.value?.id)
 
-            val oversizeFailure = try {
-                recreated.capture(oversizedUri, recreated.generation())
-                null
-            } catch (error: IncomingImageCaptureException) {
-                error.reason
-            }
+            val oversizeFailure = recreated.captureFailure(oversizedUri, recreated.generation())
             assertEquals(IncomingImageCaptureFailure.SOURCE_TOO_LARGE, oversizeFailure)
             assertEquals(captured.id, recreated.draft.value?.id)
 
             val staleGeneration = recreated.generation()
             recreated.clear()
-            val staleFailure = try {
-                recreated.capture(smallUri, staleGeneration)
-                null
-            } catch (error: IncomingImageCaptureException) {
-                error.reason
-            }
+            val staleFailure = recreated.captureFailure(smallUri, staleGeneration)
             assertEquals(IncomingImageCaptureFailure.STALE_CAPTURE, staleFailure)
             assertNull(recreated.draft.value)
             assertNull(IncomingImageStore(app) { now.get() }.draft.value)
@@ -191,6 +171,16 @@ class CapturePersistenceTest {
             smallSource.delete()
             oversizedSource.delete()
         }
+    }
+
+    private suspend fun IncomingImageStore.captureFailure(
+        uri: Uri,
+        generation: Long,
+    ): IncomingImageCaptureFailure? = try {
+        capture(uri, generation)
+        null
+    } catch (error: IncomingImageCaptureException) {
+        error.reason
     }
 
     @Test

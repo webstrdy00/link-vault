@@ -58,54 +58,19 @@ class DiscoveryPresentationTest {
                         }
                         state = state.copy(filterIssues = issues)
                     },
-                    onCategorySelected = { categoryId ->
-                        state = state.copy(
-                            filters = state.filters.copy(
-                                categoryId = categoryId,
-                                unclassified = false,
-                            ),
-                            filterIssues = emptyList(),
-                        )
-                    },
-                    onUnclassifiedChange = { enabled ->
-                        state = state.copy(
-                            filters = state.filters.copy(
-                                categoryId = if (enabled) null else state.filters.categoryId,
-                                unclassified = enabled,
-                            ),
-                            filterIssues = emptyList(),
-                        )
-                    },
-                    onSourceSelected = { source ->
-                        state = state.copy(
-                            filters = state.filters.copy(source = source),
-                            filterIssues = emptyList(),
-                        )
-                    },
+                    onCategorySelected = {},
+                    onUnclassifiedChange = {},
+                    onSourceSelected = {},
                     onDateFromChange = { value ->
                         state = state.copy(
                             filters = state.filters.copy(dateFrom = value),
                             filterIssues = emptyList(),
                         )
                     },
-                    onDateToChange = { value ->
-                        state = state.copy(
-                            filters = state.filters.copy(dateTo = value),
-                            filterIssues = emptyList(),
-                        )
-                    },
-                    onAliasesChange = { checked ->
-                        state = state.copy(filters = state.filters.copy(aliases = checked))
-                    },
-                    onNeedsCuesChange = { checked ->
-                        state = state.copy(filters = state.filters.copy(needsCues = checked))
-                    },
-                    onClearFilters = {
-                        state = state.copy(
-                            filters = DiscoveryFilterInput(query = state.filters.query),
-                            filterIssues = emptyList(),
-                        )
-                    },
+                    onDateToChange = {},
+                    onAliasesChange = {},
+                    onNeedsCuesChange = {},
+                    onClearFilters = {},
                 )
             }
         }

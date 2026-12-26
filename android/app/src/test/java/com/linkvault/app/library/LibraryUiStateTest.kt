@@ -47,8 +47,8 @@ class LibraryUiStateTest {
         listOf(
             LibraryEditStatus.Queued("request"),
             LibraryEditStatus.Failed("request", "실패"),
-            LibraryEditStatus.Blocked("request", LibraryEditBlockReason.EXPIRED),
-            LibraryEditStatus.LoadingLatest("request", LibraryEditBlockReason.EXPIRED),
+            LibraryEditStatus.Blocked("request", LibraryBlockReason.EXPIRED),
+            LibraryEditStatus.LoadingLatest("request"),
         ).forEach { status ->
             assertEquals("$status", LibraryBackAction.CLOSE_DETAIL, editing(status, title = "변경").backAction())
         }
@@ -59,13 +59,13 @@ class LibraryUiStateTest {
         assertEquals(LibraryBackAction.CANCEL_DELETE, deleting(LibraryDeleteStatus.Confirming).backAction())
         assertEquals(
             LibraryBackAction.CANCEL_DELETE,
-            deleting(LibraryDeleteStatus.ReadyToConfirm("request", LibraryDeleteBlockReason.EXPIRED)).backAction(),
+            deleting(LibraryDeleteStatus.ReadyToConfirm("request", LibraryBlockReason.EXPIRED)).backAction(),
         )
         assertEquals(LibraryBackAction.WAIT, deleting(LibraryDeleteStatus.Queuing).backAction())
         assertEquals(LibraryBackAction.CLOSE_DETAIL, deleting(LibraryDeleteStatus.Queued("request")).backAction())
         assertEquals(
             LibraryBackAction.CLOSE_DETAIL,
-            deleting(LibraryDeleteStatus.Blocked("request", LibraryDeleteBlockReason.EXPIRED)).backAction(),
+            deleting(LibraryDeleteStatus.Blocked("request", LibraryBlockReason.EXPIRED)).backAction(),
         )
     }
 

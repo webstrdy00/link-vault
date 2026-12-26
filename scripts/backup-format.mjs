@@ -196,7 +196,6 @@ function encryptedHeader(credential) {
     kdf,
   };
   const bytes = Buffer.from(JSON.stringify(header), "utf8");
-  if (bytes.length > MAX_HEADER_BYTES) fail("BACKUP_HEADER_INVALID");
   const length = Buffer.alloc(4);
   length.writeUInt32BE(bytes.length);
   const prefix = Buffer.concat([ENCRYPTED_MAGIC, length, bytes]);
@@ -411,7 +410,6 @@ export class BackupPackageWriter {
   }
 
   async addStream(path, size, stream) {
-    if (path === "manifest.json") fail("PACKAGE_RESERVED_PATH");
     return await this.#writeRecord(path, size, stream);
   }
 
@@ -422,7 +420,6 @@ export class BackupPackageWriter {
     if (!Number.isSafeInteger(size) || size < 0) fail("PACKAGE_SIZE_INVALID");
     this.paths.add(path);
     const placeholder = recordHeader(path, size, "0".repeat(64));
-    if (placeholder.length > MAX_HEADER_BYTES) fail("PACKAGE_HEADER_INVALID");
     const headerLength = Buffer.alloc(4);
     headerLength.writeUInt32BE(placeholder.length);
     await writeAll(this.handle, headerLength);
@@ -441,16 +438,12 @@ export class BackupPackageWriter {
     if (written !== size) fail("PACKAGE_ENTRY_SIZE_MISMATCH");
     const sha256 = hash.digest("hex");
     const completed = recordHeader(path, size, sha256);
-    if (completed.length !== placeholder.length) fail("PACKAGE_HEADER_INVALID");
     await writeAll(this.handle, completed, headerPosition);
     return { path, size, sha256, offset: dataOffset };
   }
 
   async addFile(path, sourcePath) {
     const metadata = await stat(sourcePath);
-    if (!metadata.isFile() || !Number.isSafeInteger(metadata.size)) {
-      fail("PACKAGE_SOURCE_INVALID");
-    }
     return await this.addStream(
       path,
       metadata.size,
@@ -467,7 +460,6 @@ export class BackupPackageWriter {
   }
 
   async finish(manifest) {
-    if (this.finished) fail("PACKAGE_ALREADY_FINISHED");
     const bytes = Buffer.from(JSON.stringify(manifest), "utf8");
     if (bytes.length > MAX_MANIFEST_BYTES) fail("MANIFEST_TOO_LARGE");
     const entry = await this.#writeRecord(
@@ -482,7 +474,6 @@ export class BackupPackageWriter {
     await writeAll(this.handle, end);
     await this.handle.sync();
     await this.handle.close();
-    return entry;
   }
 
   async abort() {
@@ -603,13 +594,9 @@ export async function validatePackageFile(packagePath) {
 }
 
 function validateEntryReference(reference, entries, expectedPath) {
-  if (!exactKeys(reference, ["path", "size", "sha256"])) {
-    fail("MANIFEST_INVALID");
-  }
   if (expectedPath !== undefined && reference.path !== expectedPath) {
     fail("MANIFEST_INVALID");
   }
-  assertCanonicalPackagePath(reference.path);
   const entry = entries.get(reference.path);
   if (
     !entry || entry.size !== reference.size || entry.sha256 !== reference.sha256
@@ -841,12 +828,6 @@ export async function extractValidatedEntry(
   { packagePath, entry, destinationRoot },
 ) {
   assertCanonicalPackagePath(entry?.path);
-  if (
-    !Number.isSafeInteger(entry?.offset) ||
-    !Number.isSafeInteger(entry?.size) || !HASH_PATTERN.test(entry?.sha256)
-  ) {
-    fail("ENTRY_NOT_VALIDATED");
-  }
   const root = resolve(destinationRoot);
   const destination = resolve(root, ...entry.path.split("/"));
   const relation = relative(root, destination);

@@ -202,9 +202,6 @@ export function createAccountDeletionController({
     }
   }
   function post(action, requestId, body) {
-    if (origin !== APPROVED_ORIGIN || !config) {
-      throw new Error("Web requests disabled.");
-    }
     return request(`${config.apiBase}/${action}`, {
       method: "POST",
       credentials: "omit",
@@ -271,7 +268,6 @@ export function createAccountDeletionController({
   }
   async function start(purpose) {
     if (
-      !config || !["delete", "status"].includes(purpose) ||
       !["idle", "error", "result"].includes(state.phase) ||
       (purpose === "delete" && !state.consent)
     ) return false;
@@ -546,7 +542,6 @@ function loadGoogleButton() {
 
 function mountAccountDeletion() {
   const root = document.getElementById("web-account");
-  if (!root) return;
   const element = (id) => document.getElementById(`account-${id}`);
   const consent = element("consent");
   const startDelete = element("start-delete");

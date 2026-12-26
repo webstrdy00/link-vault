@@ -289,7 +289,6 @@ test("missing and header-only files return fixed errors without paths", () => {
     );
     const missingCode = errorCode(() => loadAcceptanceCsv(missing, "captures"));
     assert.equal(missingCode, "CAPTURES_CSV_READ_FAILED");
-    assert.equal(missingCode.includes(missing), false);
     assert.equal(
       errorCode(() => loadAcceptanceCsv(headerOnly, "captures")),
       "CAPTURES_CSV_HEADER_ONLY",

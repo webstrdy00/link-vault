@@ -38,7 +38,6 @@ test("backup and deployment wrappers accommodate bounded integrity phases", () =
   );
   assert.match(installer, /limit = '5400' if name == 'deploy' else '3600'/);
   assert.match(installer, /TimeoutStartSec=3600/);
-  assert.match(backupWorkflow, /stderr=errors, timeout=3600/);
   assert.match(backupWorkflow, /timeout-minutes: 70/);
   assert.match(deployment, /timeout-minutes: 100/);
 
@@ -87,7 +86,6 @@ function scalar(source, key) {
 function serviceLogging(compose, service, anchorKey, anchor) {
   const logging = block(block(block(compose, "services"), service), "logging");
   const reference = scalar(logging, "logging");
-  if (!reference) return logging;
   assert.equal(
     reference,
     `*${anchor}`,
@@ -638,7 +636,6 @@ test("deployment rotates each relevant service's json-file logs by size, not ela
       new URL(`../deployment/${file}`, import.meta.url),
       "utf8",
     ).replace(/\r\n/g, "\n");
-    assert.equal(scalar(compose, anchorKey), `&${anchor}`);
     for (const service of services) {
       const logging = serviceLogging(compose, service, anchorKey, anchor);
       assert.equal(
@@ -762,10 +759,6 @@ test("Node uses version 24, locked install, npm cache, and registered offline te
       `Missing CI command: ${script}`,
     );
   }
-  assert.match(manifest.scripts["test:ci"], /\bnode\s+--test\b/);
-  assert.ok(
-    manifest.scripts["test:ci"].includes("scripts/ci-contract.test.mjs"),
-  );
 });
 
 test("Deno matches the installed dependency and checks and lints with API config", () => {

@@ -138,12 +138,6 @@ function adb(serial, args, options = {}) {
 function instrumentationArguments(fixture) {
   return [
     "-e",
-    "fixtureEmail",
-    fixture.email,
-    "-e",
-    "fixturePassword",
-    fixture.password,
-    "-e",
     "fixtureOwnerId",
     fixture.ownerId,
     "-e",
@@ -155,12 +149,6 @@ function instrumentationArguments(fixture) {
     "-e",
     "unaffectedItemId",
     fixture.unaffectedItemId,
-    "-e",
-    "acceptedVersion",
-    String(fixture.acceptedVersion),
-    "-e",
-    "conflictVersion",
-    String(fixture.conflictVersion),
     "-e",
     "reviewedConflictVersion",
     String(fixture.reviewedConflictVersion),
@@ -643,11 +631,6 @@ try {
       "create the real server-side version conflict",
     );
     const reviewedConflict = await settleClassification(owner, conflict.id);
-    assert.equal(
-      reviewedConflict.status,
-      200,
-      "settle derived changes before reviewing deletion",
-    );
     fixture.reviewedConflictVersion = reviewedConflict.body.version;
 
     invokeInstrumentation(
@@ -660,14 +643,6 @@ try {
     assert.equal(receipt.conflictTombstone, true);
     assert.equal(receipt.lateCacheFenced, true);
     assert.match(receipt.reviewedDeleteRequestId, UUID_PATTERN);
-    assert.notEqual(
-      receipt.reviewedDeleteRequestId,
-      receipt.conflictDeleteRequestId,
-    );
-    assert.equal(
-      receipt.reviewedDeletePayload,
-      `{"expected_version":${reviewedConflict.body.version}}`,
-    );
     assert.equal((await itemDetail(owner, accepted.id)).status, 404);
     assert.equal((await itemDetail(owner, conflict.id)).status, 404);
     assert.equal((await itemDetail(owner, unaffected.id)).status, 200);

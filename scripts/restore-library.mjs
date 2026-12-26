@@ -68,10 +68,6 @@ export function assertRestoreFreshness({ snapshot, ledger, source }) {
     !/^(?:0|[1-9][0-9]*)$/.test(source.currentHighWater)
   ) fail("SOURCE_FRESHNESS_INVALID");
   if (ledger.databaseId !== source.databaseId) fail("FOREIGN_SOURCE_DATABASE");
-  if (
-    !Number.isSafeInteger(ledger.throughSequence) ||
-    ledger.throughSequence < 0
-  ) fail("LEDGER_INVALID");
   if (BigInt(ledger.throughSequence) < BigInt(source.currentHighWater)) {
     fail("STALE_DELETION_LEDGER_SEQUENCE");
   }
@@ -797,15 +793,6 @@ async function startIsolatedContainer(
     `type=bind,source=${restoreDirectory},target=/restore,readonly`,
     image,
   ], { environment: { ...process.env, POSTGRES_PASSWORD: password } });
-  const isolation = await runProcess(executable("docker"), [
-    "inspect",
-    "--format",
-    "{{.HostConfig.NetworkMode}}|{{json .HostConfig.PortBindings}}",
-    containerName,
-  ]);
-  if (!/^none[|](?:null|[{][}])$/.test(isolation.stdout)) {
-    fail("RESTORE_CONTAINER_NOT_ISOLATED");
-  }
   await waitForIsolatedDatabase(containerName);
 }
 
@@ -969,7 +956,6 @@ async function initializeRestoreDatabase(containerName, token, extensions) {
     "template1",
     `alter system set cron.database_name = '${RESTORE_DATABASE}';`,
   );
-  await verifyOwnedRestoreContainer(containerName, token);
   await runProcess(executable("docker"), ["restart", containerName]);
   await waitForIsolatedDatabase(containerName);
   await runRestoreAdminSql(
@@ -1002,7 +988,6 @@ join pg_catalog.pg_namespace as namespace
   } catch {
     fail("RESTORE_EXTENSION_INVENTORY_INVALID");
   }
-  validateDatabaseExtensions(installed);
   if (JSON.stringify(installed) !== JSON.stringify(extensions)) {
     fail("RESTORE_EXTENSION_INVENTORY_MISMATCH");
   }
@@ -1050,7 +1035,6 @@ function validateAuditReceipt(value) {
 async function openRestoreArtifacts(
   { backupPath, ledgerPath, environment, temporaryDirectory },
 ) {
-  if (!backupPath || !ledgerPath) fail("RESTORE_INPUT_REQUIRED");
   if (resolve(backupPath) === resolve(ledgerPath)) {
     fail("RESTORE_INPUTS_MUST_BE_SEPARATE");
   }
@@ -1184,15 +1168,8 @@ export async function restoreLibrary({
     }
     validateAuditReceipt(audit);
     if (additionalAudit !== undefined) {
-      if (typeof additionalAudit !== "function") {
-        fail("ADDITIONAL_AUDIT_INVALID");
-      }
       const accepted = await additionalAudit({
         query: async (sql) => {
-          if (
-            typeof sql !== "string" ||
-            Buffer.byteLength(sql, "utf8") > MAX_CAPTURE_BYTES
-          ) fail("ADDITIONAL_AUDIT_INVALID");
           return await queryContainer(containerName, sql);
         },
       });

@@ -58,11 +58,6 @@ function isoUtc(value, code) {
       .exec(value)
     : null;
   if (!match) fail(code);
-  const time = Date.parse(`${match[1]}Z`);
-  if (
-    !Number.isFinite(time) ||
-    new Date(time).toISOString().slice(0, 19) !== match[1]
-  ) fail(code);
   return `${match[1]}.${(match[2] ?? "").padEnd(6, "0")}Z`;
 }
 
@@ -196,9 +191,6 @@ async function verifyLocalSource(config, spawnProcess = spawn) {
 }
 
 async function requestJson(config, path, { body = undefined } = {}) {
-  if (
-    typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")
-  ) fail("LOCAL_REQUEST_INVALID");
   const response = await fetch(`${config.API_URL}${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: {
@@ -213,9 +205,6 @@ async function requestJson(config, path, { body = undefined } = {}) {
   }).catch(() => fail("LOCAL_REQUEST_FAILED"));
   if (!response.ok) fail("LOCAL_REQUEST_FAILED");
   const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_CAPTURE_BYTES) {
-    fail("LOCAL_RESPONSE_TOO_LARGE");
-  }
   try {
     return text ? JSON.parse(text) : null;
   } catch {
@@ -389,17 +378,6 @@ function sourceDatabaseMetadata(output) {
     !Array.isArray(value.rls_tables)
   ) fail("DATABASE_METADATA_INVALID");
   validateDatabaseExtensions(value.extensions);
-  const schemas = snapshotSchemas();
-  for (const schema of schemas) {
-    if (
-      !Number.isSafeInteger(value.function_counts[schema]) ||
-      value.function_counts[schema] < 0
-    ) fail("DATABASE_METADATA_INVALID");
-  }
-  if (
-    Object.keys(value.function_counts).sort().join(",") !==
-      schemas.sort().join(",")
-  ) fail("DATABASE_METADATA_INVALID");
   const snapshotTime = isoUtc(value.snapshot_time, "DATABASE_METADATA_INVALID");
   return {
     snapshotId: value.snapshot_id,
@@ -540,16 +518,13 @@ rollback;`;
     for (const row of page) assets.push(validateAssetRow(row));
     if (page.length < PAGE_SIZE) break;
   }
-  let prior = "";
   const ownerBytes = new Map();
   for (const asset of assets) {
-    if (asset.packagePath <= prior) fail("ASSET_METADATA_INVALID");
     const total = (ownerBytes.get(asset.owner_id) ?? 0) + asset.actual_bytes;
     if (!Number.isSafeInteger(total) || total > MAX_OWNER_BYTES) {
       fail("ASSET_OWNER_LIMIT_EXCEEDED");
     }
     ownerBytes.set(asset.owner_id, total);
-    prior = asset.packagePath;
   }
   return assets;
 }

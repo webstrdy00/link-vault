@@ -1,7 +1,6 @@
 :root {
   color-scheme: light;
   --navy: #142b3d;
-  --mint: #81e6c3;
   --paper: #f5f8f7;
   --muted: #425867;
 }
@@ -162,7 +161,6 @@ section {
 }
 .policy-toc ol {
   margin: 0;
-  padding-left: 1.5em;
 }
 .policy-toc li + li {
   margin-top: 0;
@@ -314,11 +312,6 @@ li + li {
   }
   .policy-back a {
     display: block;
-  }
-}
-@media (prefers-reduced-motion:reduce) {
-  * {
-    scroll-behavior: auto;
   }
 }
 @media print {

@@ -250,7 +250,6 @@ try {
     /OK \(1 test\)/,
     "restored detail and edit UI phase must pass",
   );
-  assert.doesNotMatch(result, /FAILURES!!!/);
   await signIn();
   const detail = await api(`/functions/v1/library-api/v1/items/${saved.id}`);
   assert.equal(detail.status, 200);

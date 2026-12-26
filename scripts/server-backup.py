@@ -177,7 +177,6 @@ class Filesystem:
         return os.path.lexists(path)
 
     def read(self, path):
-        self.check(path)
         with self.open(path) as source:
             value = source.read(1024 * 1024 + 1)
         if len(value) > 1024 * 1024:
@@ -199,8 +198,6 @@ class Filesystem:
         os.mkdir(path, 0o700)
 
     def cleanup(self, path):
-        if not shutil.rmtree.avoids_symlink_attacks:
-            raise BackupError()
         # A signal here would leave plaintext behind, so handle it afterwards.
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, TERMINATION_SIGNALS)
         try:
@@ -209,12 +206,10 @@ class Filesystem:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
     def publish(self, source, destination):
-        self.check(source)
         with self.open(source) as data:
             if data.read(len(AGE_HEADER)) != AGE_HEADER or os.fstat(data.fileno()).st_size <= len(AGE_HEADER):
                 raise BackupError()
             os.fsync(data.fileno())
-        os.chmod(source, 0o600)
         os.link(source, destination, follow_symlinks=False)  # never overwrite
         os.unlink(source)
         directory = os.open(os.path.dirname(destination), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -638,8 +633,7 @@ class Backup:
                     error_output.write("BACKUP_RECOVERY_EXPIRED\n")
                     error_output.flush()
 
-    def execute(self, output, stream=False, error_output=None):
-        error_output = sys.stderr if error_output is None else error_output
+    def execute(self, output, stream, error_output):
         deadline = Deadline(self.clock() + LOCK_SECONDS, self.clock)
         with contextlib.ExitStack() as locks:
             if stream:

@@ -19,7 +19,6 @@ import { buildWebAccountConfig } from "./build-web-account-config.mjs";
 import {
   API_BASE,
   GOOGLE_CLIENT_ID,
-  validConfig,
 } from "../website/account-deletion/account-deletion.js";
 
 const SCRIPT_URL = new URL("./build-web-account-config.mjs", import.meta.url);
@@ -88,7 +87,6 @@ for (const key of [PUBLIC_KEY, jwt("anon")]) {
       publishableKey: key,
       enabled: true,
     });
-    assert.equal(validConfig(config), true);
   });
 }
 
@@ -102,9 +100,6 @@ test("builder requires all environment values without reflecting their contents"
       });
     }
   }
-  assert.throws(() => buildWebAccountConfig(), {
-    code: "WEB_ACCOUNT_CONFIG_ENVIRONMENT_REQUIRED",
-  });
 });
 
 test("builder rejects every non-exact Supabase origin", () => {

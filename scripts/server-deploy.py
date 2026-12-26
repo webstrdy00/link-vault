@@ -536,8 +536,6 @@ def write_document(path, document):
 
 
 def write_receipt(path, commit, migrations, status, previous_commit):
-    if not re.fullmatch(r"[0-9a-f]{40}", previous_commit):
-        fail("DEPLOY_APPLICATION_IDENTITY_UNRESOLVED")
     document = {"commit": commit, "status": status,
                 "previous_commit": previous_commit,
                 "migration_hashes": {version: {"name": item["name"],

@@ -656,7 +656,6 @@ function additionalAuditSql({
   const retainedOcr = sqlString(ocrText);
   // ITEM_DELETED is the handler's 410 replay path; ITEM_NOT_FOUND (404) fails this audit.
   return `
-\\set QUIET on
 do $audit$
 declare
   replay_outcome text := 'RETURNED';
@@ -674,7 +673,6 @@ begin
   perform pg_catalog.set_config('link_vault.create_replay', replay_outcome, false);
 end
 $audit$;
-\\unset QUIET
 select pg_catalog.json_build_object(
   'a_auth', (select count(*) from auth.users where id = ${ownerA}::uuid),
   'a_profile', (
@@ -854,11 +852,6 @@ async function exerciseBackupRestore(temporaryDirectory) {
   const pngB = smallPng(36, 112, 204);
   const ocrA = "item deletion image proof";
   const ocrB = "retained backup OCR proof";
-  check(
-    pngA.byteLength > 0 && pngA.byteLength <= 2_000_000 &&
-      pngB.byteLength > 0 && pngB.byteLength <= 2_000_000,
-    "BACKUP_FIXTURE_VALID_PNG_BOUNDS",
-  );
 
   const deletedCreate = await saveItem(accountA, {
     url: `https://example.test/backup-deleted-${randomUUID()}`,
@@ -891,7 +884,6 @@ async function exerciseBackupRestore(temporaryDirectory) {
   );
   retainedItem = retainedAttachment.item;
   // Classification is terminal before these versions become backup/deletion expectations.
-  accountItem = await stableItem(accountC, accountItem.id);
 
   const usageA = await usage(accountA);
   const usageB = await usage(accountB);

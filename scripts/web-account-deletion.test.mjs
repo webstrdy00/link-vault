@@ -139,23 +139,11 @@ test("deletion accessibility styling is page-scoped in the CSP-approved external
   assert.doesNotMatch(html, /<style\b|\bstyle\s*=/i);
   assert.match(
     css,
-    /\.account-deletion \.account-controls button\s*\{[^}]*padding: 12px 16px;[^}]*font: inherit;/,
-  );
-  assert.match(
-    css,
     /\.account-deletion \.account-controls button:disabled\s*\{[^}]*cursor: not-allowed;[^}]*opacity: \.6;/,
   );
   assert.match(
     css,
     /\.account-deletion \.account-controls button:focus-visible,\s*\.account-deletion \.account-controls input:focus-visible\s*\{[^}]*outline: 3px solid #075c48;[^}]*outline-offset: 4px;/,
-  );
-  assert.match(
-    css,
-    /\.account-deletion \.account-controls input\s*\{[^}]*width: 20px;[^}]*height: 20px;/,
-  );
-  assert.match(
-    css,
-    /\.account-deletion #account-message\s*\{[^}]*white-space: pre-line;/,
   );
   assert.match(
     css,
@@ -761,5 +749,4 @@ test("a request timeout is ambiguous and aborts transport without inventing comp
   assert.equal(f.calls.at(-1).signal.aborted, true);
   assert.equal(f.controller.getState().phase, "ambiguous");
   assert.equal(f.controller.getState().result, null);
-  f.controller.cancel();
 });

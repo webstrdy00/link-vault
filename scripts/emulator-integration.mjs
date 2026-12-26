@@ -36,7 +36,6 @@ const fixtures = {
     metadata: "ready",
     classification: "automatic",
   },
-  // Photo post.
   "instagram-photo": {
     url: "https://www.instagram.com/p/DYkt640kyfV/",
     title: "Stopped by Mars, took some photos",
@@ -370,7 +369,6 @@ try {
   }
   if (fixture.cue !== undefined) {
     assert.equal(detail.data.cue_state, fixture.cue, "finished processing settled the cue");
-    if (fixture.cue !== "available") {
       const needsCues = await api(
         `/functions/v1/library-api/v1/items?${
           new URLSearchParams({ limit: "50", needs_cues: "true" })
@@ -382,7 +380,6 @@ try {
         needsCues.data.items.some((item) => item.id === detail.data.id),
         "the item is listed by the needs-cues search filter",
       );
-    }
   }
   console.log(
     "PASS device UI -> real Auth session -> Edge API -> PostgreSQL -> reload",

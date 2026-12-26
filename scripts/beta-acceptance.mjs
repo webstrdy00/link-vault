@@ -97,7 +97,6 @@ export class BetaAcceptanceError extends Error {
 
 function schemaFor(kind) {
   const schema = CSV_SCHEMAS[kind];
-  if (!schema) throw new BetaAcceptanceError("CSV_KIND_INVALID");
   return schema;
 }
 
@@ -111,9 +110,6 @@ function bytes(value) {
 
 export function parseAcceptanceCsv(input, kind) {
   const { headers, prefix } = schemaFor(kind);
-  if (!(typeof input === "string" || Buffer.isBuffer(input))) {
-    throw csvError(prefix, "MALFORMED");
-  }
   if (Buffer.byteLength(input) === 0) throw csvError(prefix, "EMPTY");
   if (Buffer.byteLength(input) > BETA_ACCEPTANCE_LIMITS.max_csv_bytes) {
     throw csvError(prefix, "TOO_LARGE");
@@ -142,10 +138,8 @@ export function parseAcceptanceCsv(input, kind) {
   }
   for (const record of records) {
     if (
-      !Array.isArray(record) ||
       record.some(
         (cell) =>
-          typeof cell !== "string" ||
           bytes(cell) > BETA_ACCEPTANCE_LIMITS.max_cell_bytes,
       )
     ) {
@@ -173,9 +167,6 @@ export function loadAcceptanceCsv(filePath, kind) {
     descriptor = openSync(filePath, "r");
     const stat = fstatSync(descriptor);
     if (!stat.isFile()) throw csvError(prefix, "READ_FAILED");
-    if (stat.size > BETA_ACCEPTANCE_LIMITS.max_csv_bytes) {
-      throw csvError(prefix, "TOO_LARGE");
-    }
     const buffer = Buffer.allocUnsafe(
       BETA_ACCEPTANCE_LIMITS.max_csv_bytes + 1,
     );
@@ -190,9 +181,6 @@ export function loadAcceptanceCsv(filePath, kind) {
       );
       if (bytesRead === 0) break;
       length += bytesRead;
-    }
-    if (length > BETA_ACCEPTANCE_LIMITS.max_csv_bytes) {
-      throw csvError(prefix, "TOO_LARGE");
     }
     input = buffer.subarray(0, length);
   } catch (error) {
@@ -224,7 +212,6 @@ function isHttpUrl(value) {
     const parsed = new URL(value);
     return (
       (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-      parsed.hostname.length > 0 &&
       parsed.username === "" &&
       parsed.password === ""
     );
@@ -584,9 +571,6 @@ function parseArguments(args) {
       throw new BetaAcceptanceError("BETA_ACCEPTANCE_INVALID_ARGUMENTS");
     }
     values.set(flag, value);
-  }
-  if (!values.has("--captures") || !values.has("--tasks")) {
-    throw new BetaAcceptanceError("BETA_ACCEPTANCE_INVALID_ARGUMENTS");
   }
   return {
     capturesPath: values.get("--captures"),

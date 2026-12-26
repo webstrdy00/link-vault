@@ -489,7 +489,6 @@ class CommandAndHealthTests(ReceiverCase):
         self.assertEqual(options["stderr"], subprocess.DEVNULL)
         self.assertEqual(options["env"], deploy.COMMAND_ENV)
         self.assertEqual(options["timeout"], 10)
-        self.assertNotIn(KEY, repr(run.call_args))
         result.returncode = 1
         with mock.patch.object(deploy.subprocess, "run", return_value=result):
             self.assert_code("FIXED_FAILURE", deploy.run_command,

@@ -363,16 +363,8 @@ class VaultMigrationTest {
                 assertTrue(cursor.moveToFirst())
                 assertEquals(5_000L, cursor.getLong(0))
             }
-
-            reopened.markItemDeleted(
-                ownerId = OWNER_B,
-                itemId = ITEM_ID,
-                observedDeletedAt = 6_000L,
-                preservedRequestId = UUID.randomUUID().toString(),
-            )
-            reopened.clearOwner(OWNER_A)
-            assertFalse(reopened.deletedItems().isDeleted(OWNER_A, ITEM_ID))
-            assertTrue(reopened.deletedItems().isDeleted(OWNER_B, ITEM_ID))
+            assertTrue(reopened.deletedItems().isDeleted(OWNER_A, ITEM_ID))
+            assertFalse(reopened.deletedItems().isDeleted(OWNER_B, ITEM_ID))
         } finally {
             reopened.close()
             context.deleteDatabase(databaseName)

@@ -34,7 +34,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -80,11 +79,14 @@ import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
 import com.linkvault.app.ui.CaptureFab
+import com.linkvault.app.ui.LoadingMessage
 import com.linkvault.app.ui.NestedTopBar
 import com.linkvault.app.ui.NoticeBox
 import com.linkvault.app.ui.ScreenTitle
 import com.linkvault.app.ui.SectionTitle
 import com.linkvault.app.ui.StatusMessage
+import com.linkvault.app.ui.WideButton
+import com.linkvault.app.ui.WideOutlinedButton
 import com.linkvault.app.ui.formatCachedAt
 import java.time.Instant
 import java.time.ZoneId
@@ -827,110 +829,33 @@ private fun OutboxContent(
                             Text("링크 열어 확인")
                         }
                     }
-                    when (entry.state) {
-                        OutboxState.FAILED -> {
-                            Button(
-                                onClick = { onRetry(entry.requestId) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text("다시 시도")
-                            }
-                            OutlinedButton(
-                                onClick = { onDiscard(entry.requestId) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text("변경 취소")
-                            }
-                        }
-
-                        OutboxState.CONFLICT -> {
-                            if (entry.method == "DELETE" &&
-                                delete?.status?.requestIdOrNull() == entry.requestId
-                            ) {
-                                Button(
-                                    onClick = onLoadLatestDelete,
-                                    enabled = delete?.status is LibraryDeleteStatus.Blocked,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Text("최신 내용 확인")
-                                }
-                            } else if (entry.method == "PATCH" &&
-                                edit?.status?.requestIdOrNull() == entry.requestId
-                            ) {
-                                Button(
-                                    onClick = onLoadLatest,
-                                    enabled = edit.status is LibraryEditStatus.Blocked,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Text("최신 내용 확인")
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = { onDiscard(entry.requestId) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text("변경 취소")
-                            }
-                        }
-
-                        OutboxState.EXPIRED -> {
-                            if (entry.method == "POST") {
-                                Button(
+                    if (entry.state == OutboxState.FAILED) {
+                        WideButton("다시 시도", onClick = { onRetry(entry.requestId) })
+                    }
+                    if (entry.state == OutboxState.CONFLICT || entry.state == OutboxState.EXPIRED) {
+                        if (entry.method == "POST") {
+                            if (entry.state == OutboxState.EXPIRED) {
+                                WideButton(
+                                    "다시 확인하고 저장",
                                     onClick = { onReconfirmSave(entry.requestId) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Text("다시 확인하고 저장")
-                                }
-                            } else if (entry.method == "DELETE" &&
-                                delete?.status?.requestIdOrNull() == entry.requestId
-                            ) {
-                                Button(
-                                    onClick = onLoadLatestDelete,
-                                    enabled = delete?.status is LibraryDeleteStatus.Blocked,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Text("최신 내용 확인")
-                                }
-                            } else if (edit?.status?.requestIdOrNull() == entry.requestId) {
-                                Button(
-                                    onClick = onLoadLatest,
-                                    enabled = edit.status is LibraryEditStatus.Blocked,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Text("최신 내용 확인")
-                                }
+                                )
                             }
-                            OutlinedButton(
-                                onClick = { onDiscard(entry.requestId) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text("변경 취소")
-                            }
+                        } else if (delete?.status?.requestIdOrNull() == entry.requestId) {
+                            WideButton(
+                                "최신 내용 확인",
+                                onClick = onLoadLatestDelete,
+                                enabled = delete.status is LibraryDeleteStatus.Blocked,
+                            )
+                        } else if (edit?.status?.requestIdOrNull() == entry.requestId) {
+                            WideButton(
+                                "최신 내용 확인",
+                                onClick = onLoadLatest,
+                                enabled = edit.status is LibraryEditStatus.Blocked,
+                            )
                         }
-
-                        OutboxState.PENDING,
-                        OutboxState.RETRY,
-                        OutboxState.WAITING_LOGIN,
-                        -> OutlinedButton(
-                            onClick = { onDiscard(entry.requestId) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.small,
-                        ) {
-                            Text("변경 취소")
-                        }
-
-                        OutboxState.RUNNING,
-                        OutboxState.SAVED,
-                        -> Unit
+                    }
+                    if (entry.state != OutboxState.RUNNING && entry.state != OutboxState.SAVED) {
+                        WideOutlinedButton("변경 취소", onClick = { onDiscard(entry.requestId) })
                     }
                 }
             }
@@ -1780,17 +1705,6 @@ private fun CategorySummary(names: List<String>) {
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-@Composable
-private fun LoadingMessage(message: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        CircularProgressIndicator(modifier = Modifier.size(24.dp))
-        StatusMessage(message)
     }
 }
 

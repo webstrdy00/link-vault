@@ -38,7 +38,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
@@ -91,6 +90,7 @@ import com.linkvault.app.library.codePointLength
 import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
+import com.linkvault.app.ui.LoadingMessage
 import com.linkvault.app.ui.ScreenTitle
 import com.linkvault.app.ui.StatusMessage
 import com.linkvault.app.ui.formatCachedAt
@@ -192,7 +192,7 @@ fun DiscoveryScreen(
 
         when (val availability = state.availability) {
             DiscoveryAvailability.Checking -> discoverySection("checking") {
-                DiscoveryLoading("로그인 계정을 확인하고 있어요.")
+                LoadingMessage("로그인 계정을 확인하고 있어요.")
             }
             is DiscoveryAvailability.SignInRequired -> discoverySection("sign-in") {
                 SignInRequiredContent(
@@ -874,7 +874,7 @@ private fun LazyListScope.searchResultItems(
 
     when {
         state.isSearchLoading && state.items.isEmpty() -> discoverySection("results-loading") {
-            DiscoveryLoading("항목을 찾고 있어요.")
+            LoadingMessage("항목을 찾고 있어요.")
         }
         state.searchError != null && state.items.isEmpty() -> discoverySection("results-failure") {
             SearchFailure(state.searchError, onRetry)
@@ -914,7 +914,7 @@ private fun LazyListScope.searchResultItems(
             }
             if (state.isSearchLoading) {
                 discoverySection("results-more-loading") {
-                    DiscoveryLoading("다음 결과를 불러오고 있어요.")
+                    LoadingMessage("다음 결과를 불러오고 있어요.")
                 }
             } else if (state.hasMore && state.searchError == null) {
                 discoverySection("results-load-more") {
@@ -1149,7 +1149,7 @@ private fun CategoryManagement(
         }
 
         if (state.isCategoriesLoading && state.categories.isEmpty()) {
-            DiscoveryLoading("서버에서 분류를 불러오고 있어요.")
+            LoadingMessage("서버에서 분류를 불러오고 있어요.")
         } else {
             Text("분류 ${state.categoryCount}개 · 미분류 항목 ${state.unclassifiedCount}개")
             state.categories.forEach { category ->
@@ -1431,7 +1431,7 @@ private fun AliasDisclosureDialog(
         title = { Text("일치 표현 확인") },
         text = {
             when (disclosure) {
-                is DiscoveryAliasDisclosure.Loading -> DiscoveryLoading("서버에서 실제 일치 표현을 확인하고 있어요.")
+                is DiscoveryAliasDisclosure.Loading -> LoadingMessage("서버에서 실제 일치 표현을 확인하고 있어요.")
                 is DiscoveryAliasDisclosure.Failed -> Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1477,17 +1477,6 @@ private fun SheetHeader(title: String, onDismiss: () -> Unit) {
         TextButton(onClick = onDismiss) { Text("닫기") }
     }
     HorizontalDivider()
-}
-
-@Composable
-private fun DiscoveryLoading(message: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        CircularProgressIndicator(modifier = Modifier.size(22.dp))
-        StatusMessage(message)
-    }
 }
 
 private fun sourceDisplayName(source: String?): String = when (source) {

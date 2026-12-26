@@ -555,9 +555,6 @@ abstract class AttachmentDao {
     )
     abstract suspend fun deleteItem(ownerId: String, itemId: String): Int
 
-    @Query("DELETE FROM pending_attachments WHERE owner_id = :ownerId")
-    abstract suspend fun deleteOwner(ownerId: String): Int
-
     @Query("DELETE FROM pending_attachments")
     abstract suspend fun deleteAll(): Int
 }

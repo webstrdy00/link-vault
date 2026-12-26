@@ -218,26 +218,6 @@ class AttachmentQueueTest {
     }
 
     @Test
-    fun ownerPurgeCannotBeReversedByBindingTheSameOwnerToANewGeneration() = runBlocking {
-        val ownerA = attachment(createdAt = 1_000L)
-        val ownerB = attachment(
-            operationId = OPERATION_B,
-            ownerId = OWNER_B,
-            itemId = ITEM_B,
-            createdAt = 2_000L,
-        )
-        val dao = database.attachmentDao()
-        dao.insertImmutable(ownerA)
-        dao.insertImmutable(ownerB)
-
-        database.clearOwner(OWNER_A)
-        dao.bindOwnerSession(OWNER_A, ownerA.sessionGeneration + 1L, 3_000L)
-
-        assertNull(dao.find(ownerA.operationId))
-        assertNotNull(dao.find(ownerB.operationId))
-    }
-
-    @Test
     fun leaseTokenCasRejectsDuplicateWorkerAndStaleCompletion() = runBlocking {
         val entry = attachment(createdAt = 10_000L)
         val dao = database.attachmentDao()

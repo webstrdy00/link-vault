@@ -627,29 +627,6 @@ class VaultDatabaseTest {
     }
 
     @Test
-    fun clearOwnerDeletesOnlyThatOwnersOutboxAndCacheButClearsUnboundDrafts() = runBlocking {
-        val ownerARequest = outboxEntry(UUID.randomUUID().toString(), "owner-a", "{}")
-        val ownerBRequest = outboxEntry(UUID.randomUUID().toString(), "owner-b", "{}")
-        database.outboxDao().insertImmutable(ownerARequest)
-        database.outboxDao().insertImmutable(ownerBRequest)
-        database.cachedItemDao().upsert(cachedItem("owner-a", "item-a", false, "{\"id\":\"item-a\"}"))
-        database.cachedItemDao().upsert(cachedItem("owner-b", "item-b", false, "{\"id\":\"item-b\"}"))
-        database.cachedCategoriesDao().upsert(CachedCategories("owner-a", "{\"count\":1}", 1L))
-        database.cachedCategoriesDao().upsert(CachedCategories("owner-b", "{\"count\":2}", 2L))
-        database.pendingInputDao().saveDraft(PendingInput("draft", "private", null, 1L, 100L))
-
-        database.clearOwner("owner-a")
-
-        assertNull(database.outboxDao().findByRequestId(ownerARequest.requestId))
-        assertNotNull(database.outboxDao().findByRequestId(ownerBRequest.requestId))
-        assertTrue(database.cachedItemDao().observeList("owner-a").first().isEmpty())
-        assertEquals("item-b", database.cachedItemDao().observeList("owner-b").first().single().itemId)
-        assertNull(database.cachedCategoriesDao().read("owner-a"))
-        assertEquals("{\"count\":2}", database.cachedCategoriesDao().read("owner-b")?.responseJson)
-        assertNull(database.pendingInputDao().readActive("draft", 0L))
-    }
-
-    @Test
     fun clearAllOwnersDeletesEveryOwnerAndRetainedCountExcludesSavedReceipts() = runBlocking {
         val pending = outboxEntry(UUID.randomUUID().toString(), "owner-a", "{}")
         val saved = outboxEntry(UUID.randomUUID().toString(), "owner-b", "{}").copy(

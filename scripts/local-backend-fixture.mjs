@@ -211,7 +211,9 @@ export function localBackendFixture(prefix = "member") {
         token: account.token,
       });
       assert.equal(detail.status, 200, "Read the current classification snapshot");
-      if (detail.body.classification_state !== "pending") return detail;
+      // Saving also collects page details in the background, which raises the version.
+      const collecting = ["queued", "running"].includes(detail.body.metadata_state);
+      if (!collecting && detail.body.classification_state !== "pending") return detail;
       const batch = await request("/functions/v1/library-api/v1/internal/classify", {
         token: serviceKey,
         method: "POST",

@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import {
   backupCredentialFromEnv,
   codedError,
@@ -956,7 +957,8 @@ join pg_catalog.pg_namespace as namespace
   } catch {
     fail("RESTORE_EXTENSION_INVENTORY_INVALID");
   }
-  if (JSON.stringify(installed) !== JSON.stringify(extensions)) {
+  // The snapshot stores jsonb, which reorders object keys.
+  if (!isDeepStrictEqual(installed, extensions)) {
     fail("RESTORE_EXTENSION_INVENTORY_MISMATCH");
   }
 }

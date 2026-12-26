@@ -35,6 +35,8 @@ import time
 import uuid
 
 BASELINE = "fbd11f1b49f423c942e52ebe4c7c783f363c6d99"
+# SIGHUP exists only on POSIX, the only place the script runs.
+TERMINATION_SIGNALS = [getattr(signal, name) for name in ("SIGTERM", "SIGINT", "SIGHUP") if hasattr(signal, name)]
 SHA = re.compile(r"^[0-9a-f]{40}$")
 OWNED_NAME = re.compile(r"^link-vault-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}\.tar\.age$")
 AGE_HEADER = b"age-encryption.org/v1\n"
@@ -199,7 +201,12 @@ class Filesystem:
     def cleanup(self, path):
         if not shutil.rmtree.avoids_symlink_attacks:
             raise BackupError()
-        shutil.rmtree(path)
+        # A signal here would leave plaintext behind, so handle it afterwards.
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, TERMINATION_SIGNALS)
+        try:
+            shutil.rmtree(path)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
     def publish(self, source, destination):
         self.check(source)
@@ -704,6 +711,6 @@ def interrupted(signum, frame):
 
 
 if __name__ == "__main__":
-    for termination_signal in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    for termination_signal in TERMINATION_SIGNALS:
         signal.signal(termination_signal, interrupted)
     sys.exit(main())

@@ -155,6 +155,22 @@ function operationalCount(query) {
   return Number(raw);
 }
 
+// The container clock can lag behind the host after sleep.
+function databaseNow() {
+  return operationalJson(
+    "pg_catalog.to_jsonb(pg_catalog.clock_timestamp())",
+  );
+}
+
+// The five-minute maintenance cron would claim the jobs this test claims itself.
+async function waitClearOfMaintenanceCron() {
+  const elapsed = Number(operationalSql(
+    "select extract(epoch from pg_catalog.clock_timestamp())::bigint % 300;",
+  ));
+  if (elapsed < 15) await pause((15 - elapsed) * 1000);
+  else if (elapsed > 240) await pause((315 - elapsed) * 1000);
+}
+
 function encodedObjectPath(objectPath) {
   return objectPath.split("/").map(encodeURIComponent).join("/");
 }
@@ -1019,13 +1035,14 @@ try {
       );
   `);
   const retentionBeforePurge = await serviceRpc("library_run_retention", {
-    p_now: new Date().toISOString(),
+    p_now: databaseNow(),
   });
   assert.equal(
     retentionBeforePurge.status,
     200,
     "expire the target's old request receipts",
   );
+  await waitClearOfMaintenanceCron();
   operationalSql(`
     update public.items
     set deleted_at = pg_catalog.clock_timestamp() - interval '31 days'
@@ -1227,6 +1244,7 @@ try {
     "M5-ACCOUNT-WRONG-OWNER-EXPIRED-CHALLENGES",
   );
 
+  await waitClearOfMaintenanceCron();
   await trustedAcceptAccountDeletion(revoked, revokedChallenge.body);
   const usedBinding = await serviceRpc(
     "library_check_delete_challenge_binding",
@@ -1388,6 +1406,7 @@ try {
     "M5-ACCOUNT-AUTH-THEN-FINALIZE-LEDGER",
   );
 
+  await waitClearOfMaintenanceCron();
   const freshProfilelessChallenge = await accountChallenge(profileless);
   const freshPendingChallenge = await accountChallenge(pending);
   assert.equal(freshProfilelessChallenge.status, 201);
@@ -1459,7 +1478,7 @@ try {
     where owner_id = ${sqlString(revoked.id)}::uuid and state = 'complete';
   `);
   const retentionWithoutExport = await serviceRpc("library_run_retention", {
-    p_now: new Date().toISOString(),
+    p_now: databaseNow(),
   });
   assert.equal(retentionWithoutExport.status, 200);
   check(
@@ -1507,7 +1526,7 @@ try {
     acknowledged: true,
   });
   const retentionAfterExport = await serviceRpc("library_run_retention", {
-    p_now: new Date().toISOString(),
+    p_now: databaseNow(),
   });
   check(
     retentionAfterExport.status === 200 &&

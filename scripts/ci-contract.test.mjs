@@ -373,8 +373,18 @@ function expiryInDays(days) {
   return expiry.toISOString().slice(0, 10);
 }
 
-function assertBackupAlert(calls, title, result, expiry, existing = "") {
-  assert.deepEqual(calls[0], [
+const BACKUP_FAILED = "[운영] 암호화 서버 백업 실행 실패";
+const RECOVERY_EXPIRED = "[운영] 검증된 복구 백업 30일 경과";
+const RECOVERY_MISSING = "[운영] 독립 복구 검증 누락 또는 오류";
+const EXPIRY_INVALID = "[운영] 서버 만료 예정일 설정 누락 또는 오류";
+const EXPIRY_NEAR = "[운영] 서버 이용 종료 전 연장 또는 이전 필요";
+
+function assertBackupAlerts(
+  t,
+  titles,
+  { result = "success", expiry = expiryInDays(365), recovery = "verified" },
+) {
+  const listed = titles.map((title) => [
     "issue",
     "list",
     "--state",
@@ -386,9 +396,17 @@ function assertBackupAlert(calls, title, result, expiry, existing = "") {
     "--jq",
     ".[0].number // empty",
   ]);
-  assert.equal(calls.length, existing ? 1 : 2);
-  if (!existing) {
-    assert.deepEqual(calls[1].slice(0, 7), [
+  assert.deepEqual(
+    runBackupNotify(t, result, expiry, "42", recovery),
+    listed,
+    "Already open issues are not duplicated",
+  );
+  const calls = runBackupNotify(t, result, expiry, "", recovery);
+  assert.deepEqual(calls.filter((call) => call[1] === "list"), listed);
+  const created = calls.filter((call) => call[1] === "create");
+  assert.deepEqual(
+    created.map((call) => call.slice(0, 7)),
+    titles.map((title) => [
       "issue",
       "create",
       "--title",
@@ -396,110 +414,62 @@ function assertBackupAlert(calls, title, result, expiry, existing = "") {
       "--assignee",
       "fixture-owner",
       "--body",
-    ]);
-    assert.equal(calls[1].length, 8);
-    assert.ok(calls[1][7].includes(`백업 결과: ${result}.`));
-    assert.ok(calls[1][7].includes(`서버 만료 예정: ${expiry}.`));
-    assert.ok(calls[1][7].includes("https://example.invalid/actions/runs/1"));
+    ]),
+  );
+  for (const call of created) {
+    assert.equal(call.length, 8);
+    assert.ok(call[7].includes(`백업 결과: ${result}.`));
+    assert.ok(call[7].includes(`독립 복구 검증: ${recovery}.`));
+    assert.ok(call[7].includes(`서버 만료 예정: ${expiry}.`));
+    assert.ok(call[7].includes("https://example.invalid/actions/runs/1"));
   }
 }
 
-test("failed backups alert even when resource expiry is missing or malformed", (t) => {
-  for (const result of ["failure", "cancelled", "skipped"]) {
-    for (const expiry of ["", "not-a-date", "2026-02-30"]) {
-      assertBackupAlert(
-        runBackupNotify(t, result, expiry),
-        "[운영] 암호화 서버 백업 실행 실패",
-        result,
-        expiry,
-      );
-    }
-  }
-});
-
-test("successful backups explicitly alert on missing or malformed resource expiry", (t) => {
-  for (const expiry of ["", "not-a-date", "2026-02-30"]) {
-    assertBackupAlert(
-      runBackupNotify(t, "success", expiry),
-      "[운영] 서버 만료 예정일 설정 누락 또는 오류",
-      "success",
-      expiry,
-    );
-  }
-});
-
-test("successful backups alert for expired and near expiry but not distant expiry", (t) => {
-  for (const days of [-30, -1, 0, 1, 14]) {
-    const expiry = expiryInDays(days);
-    assertBackupAlert(
-      runBackupNotify(t, "success", expiry),
-      "[운영] 서버 이용 종료 전 연장 또는 이전 필요",
-      "success",
-      expiry,
-    );
-  }
+test("a healthy backup, recovery and server expiry open no issue", (t) => {
   for (const days of [15, 365]) {
-    assert.deepEqual(runBackupNotify(t, "success", expiryInDays(days)), []);
+    assertBackupAlerts(t, [], { expiry: expiryInDays(days) });
   }
 });
 
-test("backup notifications do not duplicate an existing open issue", (t) => {
-  for (
-    const [result, expiry, title] of [
-      ["failure", "", "[운영] 암호화 서버 백업 실행 실패"],
-      ["success", "not-a-date", "[운영] 서버 만료 예정일 설정 누락 또는 오류"],
-      [
-        "success",
-        expiryInDays(14),
-        "[운영] 서버 이용 종료 전 연장 또는 이전 필요",
-      ],
-    ]
-  ) {
-    assertBackupAlert(
-      runBackupNotify(t, result, expiry, "42"),
-      title,
-      result,
-      expiry,
-      "42",
-    );
+test("each operational problem opens its own issue", (t) => {
+  for (const result of ["failure", "cancelled", "skipped"]) {
+    assertBackupAlerts(t, [BACKUP_FAILED], { result });
   }
-});
-
-test("verified recovery expiry alerts even when capture fails and resource expiry is unavailable", (t) => {
-  for (const result of ["success", "failure", "cancelled"]) {
-    for (const expiry of ["", "invalid", expiryInDays(365)]) {
-      const calls = runBackupNotify(t, result, expiry, "", "expired");
-      assertBackupAlert(
-        calls,
-        "[운영] 검증된 복구 백업 30일 경과",
-        result,
-        expiry,
-      );
-      assert.ok(calls[1][7].includes("독립 복구 검증: expired."));
-    }
-  }
-  const calls = runBackupNotify(t, "failure", "", "42", "expired");
-  assertBackupAlert(
-    calls,
-    "[운영] 검증된 복구 백업 30일 경과",
-    "failure",
-    "",
-    "42",
-  );
-});
-
-test("missing or invalid independent recovery evidence alerts without inventing verification", (t) => {
+  assertBackupAlerts(t, [RECOVERY_EXPIRED], { recovery: "expired" });
   for (const recovery of ["unverified", "invalid"]) {
-    for (const result of ["success", "failure"]) {
-      const calls = runBackupNotify(t, result, expiryInDays(365), "", recovery);
-      assertBackupAlert(
-        calls,
-        "[운영] 독립 복구 검증 누락 또는 오류",
-        result,
-        expiryInDays(365),
-      );
-      assert.ok(calls[1][7].includes(`독립 복구 검증: ${recovery}.`));
-    }
+    assertBackupAlerts(t, [RECOVERY_MISSING], { recovery });
+  }
+  for (const expiry of ["", "not-a-date", "2026-02-30"]) {
+    assertBackupAlerts(t, [EXPIRY_INVALID], { expiry });
+  }
+  for (const days of [-30, -1, 0, 1, 14]) {
+    assertBackupAlerts(t, [EXPIRY_NEAR], { expiry: expiryInDays(days) });
+  }
+});
+
+test("a recovery problem hides neither a failed backup nor the server expiry", (t) => {
+  assertBackupAlerts(t, [BACKUP_FAILED, RECOVERY_MISSING, EXPIRY_NEAR], {
+    result: "failure",
+    recovery: "unverified",
+    expiry: expiryInDays(3),
+  });
+  assertBackupAlerts(t, [BACKUP_FAILED, RECOVERY_EXPIRED, EXPIRY_INVALID], {
+    result: "failure",
+    recovery: "expired",
+    expiry: "",
+  });
+});
+
+test("an unreachable server is reported as a failed backup, not missing evidence", (t) => {
+  for (const recovery of ["unavailable", ""]) {
+    assertBackupAlerts(t, [BACKUP_FAILED], { result: "failure", recovery });
+    assertBackupAlerts(t, [RECOVERY_MISSING], { recovery });
+  }
+  for (const result of [1, 255, "timeout"]) {
+    const capture = runBackupCapture(t, "ssh: connect: timed out\n", result);
+    assert.equal(capture.status, 1);
+    assert.equal(capture.outputs, "recovery_status=unavailable\n");
+    assert.equal(capture.stdout, "::warning::BACKUP_RECOVERY_UNAVAILABLE\n");
   }
 });
 
@@ -595,6 +565,19 @@ test("workflow uploads successful captures but cannot claim recovery success wit
     ),
     "${{ needs.export.outputs.recovery_status }}",
   );
+  assert.equal(
+    scalar(block(exportJob, "outputs"), "archive_outcome"),
+    "${{ steps.archive.outcome }}",
+  );
+  assert.equal(scalar(steps[uploadIndex], "id"), "archive");
+  assert.equal(
+    scalar(
+      block(block(block(backupWorkflow, "jobs"), "notify"), "env"),
+      "BACKUP_RESULT",
+    ),
+    "${{ needs.export.outputs.archive_outcome == 'success' && 'success' || needs.export.result }}",
+    "Missing recovery evidence fails the job but is not a failed backup",
+  );
   assert.ok(
     backupWorkflow.includes(
       "Capture and an age header are not recovery verification.",
@@ -687,6 +670,16 @@ test("CI runs ordinary PRs and supports a credential-free reusable call", () => 
   assert.match(scalar(concurrency, "group"), /^ci-.*github\.workflow/);
   assert.match(scalar(concurrency, "group"), /github\.ref\b/);
   assert.equal(scalar(concurrency, "cancel-in-progress"), "true");
+});
+
+test("pushes to another branch cannot cancel a waiting production deployment", () => {
+  const source = readFileSync(
+    new URL("../.github/workflows/deploy.yml", import.meta.url),
+    "utf8",
+  ).replace(/\r\n/g, "\n");
+  const concurrency = block(source, "concurrency");
+  assert.match(scalar(concurrency, "group"), /github\.ref\b/);
+  assert.equal(scalar(concurrency, "cancel-in-progress"), "false");
 });
 
 test("deployment and backup SSH destinations come from Actions secrets", () => {

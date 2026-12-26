@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 
@@ -24,10 +24,26 @@ export function localBackendConfig() {
   return config;
 }
 
+// Emulator runs build the debug APK for the local address. Rebuild it from the
+// caller's environment so that nobody installs an APK that cannot reach the server.
+export function restoreDefaultDebugApk() {
+  const args = ["-p", "android", ":app:assembleDebug", "--console=plain"];
+  const options = { env: process.env, stdio: "inherit", timeout: 8 * 60_000 };
+  const restored = process.platform === "win32"
+    ? spawnSync(process.env.ComSpec || "cmd.exe", [
+      "/d",
+      "/s",
+      "/c",
+      ["android\\gradlew.bat", ...args].join(" "),
+    ], options)
+    : spawnSync("./android/gradlew", args, options);
+  assert.equal(restored.status, 0, "restore the default debug APK");
+}
+
 export function localBackendFixture(prefix = "member") {
   assert.match(prefix, /^[a-z-]+$/);
   const config = localBackendConfig();
-  const createdUsers = [];
+  const createdUsers = new Set();
   const serviceKey = config.SERVICE_ROLE_KEY;
   const anonKey = config.ANON_KEY;
   let checkedEmptyDatabase = false;
@@ -87,14 +103,29 @@ export function localBackendFixture(prefix = "member") {
       body: { email, password, email_confirm: true },
     });
     assert.equal(created.status, 200, "create local fixture user");
-    createdUsers.push(created.body.id);
-    // Real GoTrue email sessions exercise plumbing, never the Google provider.
-    const session = await request("/auth/v1/token?grant_type=password", {
-      method: "POST",
-      body: { email, password },
+    createdUsers.add(created.body.id);
+    try {
+      // Real GoTrue email sessions exercise plumbing, never the Google provider.
+      const session = await request("/auth/v1/token?grant_type=password", {
+        method: "POST",
+        body: { email, password },
+      });
+      assert.equal(session.status, 200, "issue real local fixture session");
+      return { id: created.body.id, token: session.body.access_token, email, password };
+    } catch (error) {
+      // The caller never learns this ID, so only this function can remove the user.
+      await removeUser(created.body.id).catch(() => {});
+      throw error;
+    }
+  }
+
+  async function removeUser(id) {
+    const result = await request(`/auth/v1/admin/users/${id}`, {
+      token: serviceKey,
+      method: "DELETE",
     });
-    assert.equal(session.status, 200, "issue real local fixture session");
-    return { id: created.body.id, token: session.body.access_token, email, password };
+    assert.equal(result.status, 200, "remove only this run fixture account");
+    createdUsers.delete(id);
   }
 
   async function approve(account) {
@@ -141,11 +172,7 @@ export function localBackendFixture(prefix = "member") {
     const failures = [];
     for (const id of createdUsers) {
       try {
-        const result = await request(`/auth/v1/admin/users/${id}`, {
-          token: serviceKey,
-          method: "DELETE",
-        });
-        assert.equal(result.status, 200, "remove only this run fixture account");
+        await removeUser(id);
       } catch (error) {
         failures.push(error);
       }

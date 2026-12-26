@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -353,6 +355,26 @@ async function assertFailure(fixture, code) {
     });
   }
 }
+
+test("a termination signal removes plaintext before exiting", () => {
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+    const child = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+      import { writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { openPlaintextDirectory } from ${
+      JSON.stringify(new URL("./backup-library.mjs", import.meta.url).href)
+    };
+      const plaintext = await openPlaintextDirectory("link-vault-signal-test-");
+      writeFileSync(join(plaintext.path, "database.dump"), "plaintext");
+      console.log(plaintext.path);
+      process.emit(${JSON.stringify(signal)}, ${JSON.stringify(signal)});
+    `], { encoding: "utf8", timeout: 20_000 });
+    assert.equal(child.status, code, child.stderr);
+    const directory = child.stdout.trim();
+    assert.match(directory, /link-vault-signal-test-/);
+    assert.equal(existsSync(directory), false);
+  }
+});
 
 test("dump and inventory share a snapshot across concurrent activation and deletion", async (t) => {
   const before = [asset(1), asset(2)];

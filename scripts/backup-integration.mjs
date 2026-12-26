@@ -9,10 +9,6 @@ import {
   createLibraryBackup,
   exportDeletionLedger,
 } from "./backup-library.mjs";
-import {
-  backupCredentialFromEnv,
-  decryptAndValidateArtifact,
-} from "./backup-format.mjs";
 import { localBackendFixture } from "./local-backend-fixture.mjs";
 import { restoreLibrary } from "./restore-library.mjs";
 
@@ -28,7 +24,7 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FIXED_CODE_PATTERN = /^[A-Z0-9_]+$/;
 const createdAccounts = new Map();
-const createdExportIds = new Set();
+let fixtureDatabaseWasEmpty = false;
 let checks = 0;
 
 function initializeFixture() {
@@ -217,6 +213,7 @@ async function assertEmptyFixtureDatabase() {
     exactKeys(counts, keys) && keys.every((key) => counts[key] === 0),
     "BACKUP_EMPTY_LOCAL_FIXTURE_REQUIRED",
   );
+  fixtureDatabaseWasEmpty = true;
 }
 
 async function createApprovedAccount() {
@@ -602,24 +599,14 @@ async function cleanupCreatedOwners() {
     }
   }
 
-  if (createdAccounts.size > 0) {
+  if (fixtureDatabaseWasEmpty && createdAccounts.size > 0) {
     try {
       const owners = [...createdAccounts.keys()]
         .map((ownerId) => `${sqlString(requireUuid(ownerId))}::uuid`)
         .join(", ");
-      const exports = [...createdExportIds]
-        .map((exportId) => `${sqlString(requireUuid(exportId))}::uuid`)
-        .join(", ");
+      // The run started without exports, so every one, even a failed one, is its own.
       operationalSql(`
-        delete from private.deletion_ledger_exports as ledger_export
-        where ${
-        exports === "" ? "false" : `ledger_export.export_id in (${exports})`
-      }
-           or exists (
-             select 1 from private.deletion_ledger_export_events as event
-             where event.export_id = ledger_export.export_id
-               and event.owner_id in (${owners})
-           );
+        delete from private.deletion_ledger_exports;
         delete from private.deletion_ledger where owner_id in (${owners});
         delete from public.account_deletion_jobs where owner_id in (${owners});
         delete from private.item_deletion_tombstones where owner_id in (${owners});
@@ -684,9 +671,7 @@ begin
   exception
     when sqlstate 'P0001' then replay_outcome := sqlerrm;
   end;
-  if replay_outcome <> 'ITEM_DELETED' then
-    raise exception using errcode = 'P0001', message = 'RESTORE_CREATE_REPLAY_NOT_GONE';
-  end if;
+  perform pg_catalog.set_config('link_vault.create_replay', replay_outcome, false);
 end
 $audit$;
 \\unset QUIET
@@ -748,7 +733,9 @@ select pg_catalog.json_build_object(
       and used_image_bytes = 0
       and reserved_image_bytes = 0
   ),
-  'a_create_replay_410', 1,
+  'a_create_replay_410', (
+    pg_catalog.current_setting('link_vault.create_replay') = 'ITEM_DELETED'
+  )::integer,
   'b_auth', (select count(*) from auth.users where id = ${ownerB}::uuid),
   'b_profile', (
     select count(*) from public.profiles where id = ${ownerB}::uuid and state = 'active'
@@ -957,13 +944,6 @@ async function exerciseBackupRestore(temporaryDirectory) {
     "BACKUP_REAL_SNAPSHOT_SUMMARY",
   );
   await exportDeletionLedger({ outputPath: oldLedgerPath, environment });
-  const oldLedger = await decryptAndValidateArtifact({
-    artifactPath: oldLedgerPath,
-    temporaryDirectory: join(temporaryDirectory, "old-ledger-authenticated"),
-    credential: backupCredentialFromEnv(environment),
-    expectedKind: "deletion-ledger",
-  });
-  createdExportIds.add(requireUuid(oldLedger.manifest.exportId));
 
   await deleteItem(accountA, deletedItem);
   const deletedDetail = await api(accountA, `/items/${deletedItem.id}`);
@@ -1103,7 +1083,6 @@ async function exerciseBackupRestore(temporaryDirectory) {
       UUID_PATTERN.test(exportIds[0]),
     "BACKUP_LEDGER_EXPORT_OWNERSHIP_TRACKED",
   );
-  createdExportIds.add(requireUuid(exportIds[0]));
 
   const auditSql = additionalAuditSql({
     accountA,

@@ -8,9 +8,11 @@ import {
 import { createReadStream } from "node:fs";
 import { access, link, mkdir, open, rm, stat, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const scrypt = promisify(scryptCallback);
+const REPOSITORY_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const ENCRYPTED_MAGIC = Buffer.from("LVAES001", "ascii");
 const PACKAGE_MAGIC = Buffer.from("LVPACK01", "ascii");
 const TAG_BYTES = 16;
@@ -106,12 +108,12 @@ export function assertCanonicalPackagePath(value) {
   return value;
 }
 
-export function assertOutsideWorktree(outputPath, worktree = process.cwd()) {
+export function assertOutsideWorktree(outputPath) {
   if (typeof outputPath !== "string" || outputPath.length === 0) {
     fail("OUTPUT_PATH_REQUIRED");
   }
   const absolute = resolve(outputPath);
-  const relation = relative(resolve(worktree), absolute);
+  const relation = relative(resolve(REPOSITORY_ROOT), absolute);
   if (
     relation === "" ||
     (!relation.startsWith(`..${sep}`) && relation !== ".." &&
@@ -226,8 +228,13 @@ export async function encryptPackageFile(
   { plaintextPath, outputPath, credential },
 ) {
   const destination = resolve(outputPath);
-  await mkdir(dirname(destination), { recursive: false }).catch((error) => {
-    if (error?.code !== "EEXIST") fail("OUTPUT_DIRECTORY_UNAVAILABLE");
+  const directory = dirname(destination);
+  await mkdir(directory, { recursive: false }).catch(async (error) => {
+    // Windows reports EPERM instead of EEXIST for a drive root.
+    const existing = error?.code === "EEXIST"
+      ? true
+      : (await stat(directory).catch(() => null))?.isDirectory();
+    if (!existing) fail("OUTPUT_DIRECTORY_UNAVAILABLE");
   });
   try {
     await access(destination);

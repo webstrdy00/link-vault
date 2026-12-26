@@ -15,6 +15,9 @@ import {
 } from "./backup-format.mjs";
 import { localBackendConfig } from "./local-backend-fixture.mjs";
 
+const COMMAND_TIMEOUT_MS = 2 * 60_000;
+// Restoring and auditing depend on the library size.
+const DATABASE_TIMEOUT_MS = 30 * 60_000;
 const SOURCE_CONTAINER = `supabase_db_${LOCAL_PROJECT_ID}`;
 const RESTORE_LABEL = "link-vault.restore-token";
 const RESTORE_DATABASE = "link_vault_restore";
@@ -95,17 +98,20 @@ export function assertRestoreFreshness({ snapshot, ledger, source }) {
   return true;
 }
 
-async function runProcess(command, args, {
+export async function runProcess(command, args, {
   input,
   environment = process.env,
   maxBytes = MAX_CAPTURE_BYTES,
   allowFailure = false,
+  timeoutMs = COMMAND_TIMEOUT_MS,
 } = {}) {
   return await new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, {
       stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       env: environment,
       windowsHide: true,
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
     });
     const stdout = [];
     const stderr = [];
@@ -260,7 +266,11 @@ async function runProcess(command, args, {
         resolvePromise(result);
       }
     });
-    if (input !== undefined) child.stdin.end(input);
+    if (input !== undefined) {
+      // A child that exits early breaks this pipe; its exit status reports why.
+      child.stdin.on("error", () => {});
+      child.stdin.end(input);
+    }
   });
 }
 
@@ -756,11 +766,13 @@ async function queryContainer(containerName, sql) {
     containerName,
     "psql",
     "-XAtq",
+    "-v",
+    "ON_ERROR_STOP=1",
     "-U",
     "postgres",
     "-d",
     RESTORE_DATABASE,
-  ], { input: sql });
+  ], { input: sql, timeoutMs: DATABASE_TIMEOUT_MS });
   return result.stdout;
 }
 
@@ -818,7 +830,7 @@ async function waitForIsolatedDatabase(containerName) {
       "ps",
       "-o",
       "pid,comm",
-    ], { allowFailure: true });
+    ], { allowFailure: true, timeoutMs: 10_000 });
     const ready = await runProcess(executable("docker"), [
       "exec",
       containerName,
@@ -828,7 +840,7 @@ async function waitForIsolatedDatabase(containerName) {
       "postgres",
       "-d",
       "postgres",
-    ], { allowFailure: true });
+    ], { allowFailure: true, timeoutMs: 10_000 });
     const isolatedPostmaster = /^\s*1\s+([A-Za-z0-9_.-]+)\s*$/m.exec(
       entrypoint.stdout,
     )?.[1];
@@ -1009,7 +1021,7 @@ async function restoreDump(containerName) {
     "-d",
     RESTORE_DATABASE,
     "/restore/database.dump",
-  ], { maxBytes: MAX_CAPTURE_BYTES });
+  ], { timeoutMs: DATABASE_TIMEOUT_MS });
 }
 
 function validateAuditReceipt(value) {

@@ -157,7 +157,9 @@ class ArchiveTests(ReceiverCase):
 
     def test_truncated_corrupt_and_hidden_concatenated_tar_payloads_are_rejected(self):
         compressed = archive_for()
-        for malformed in (b"", b"not gzip", compressed[:-5],
+        corrupted = bytearray(compressed)
+        corrupted[len(corrupted) // 2:len(corrupted) // 2 + 8] = b"\xff" * 8
+        for malformed in (b"", b"not gzip", compressed[:-5], bytes(corrupted),
                           gzip.compress(b"not tar")):
             with self.subTest(malformed=malformed[:8]):
                 self.assert_code("ARCHIVE_INVALID", deploy.validate_archive, malformed)
@@ -386,6 +388,26 @@ class FilesystemTests(ReceiverCase):
         self.assertEqual((functions / "library-api/index.ts").read_bytes(), b"previous version")
         self.assertEqual((functions / "deno.jsonc").read_bytes(), old_map)
         restart.assert_called_once()
+
+    def test_keyboard_interrupt_restores_the_previous_version(self):
+        base = self.root
+        for second_interrupt in (False, True):
+            with self.subTest(second_interrupt=second_interrupt):
+                self.root = base / str(second_interrupt)
+                self.root.mkdir()
+                release, files, _ = self.release()
+                functions, old_map = self.live()
+                restarts = [KeyboardInterrupt(), KeyboardInterrupt() if second_interrupt else None]
+                with mock.patch.object(deploy, "restart_functions", side_effect=restarts):
+                    self.assert_code(
+                        "DEPLOY_API_RESTORE_FAILED_MIGRATIONS_MAY_PERSIST" if second_interrupt
+                        else "DEPLOY_API_FAILED_FUNCTIONS_RESTORED_MIGRATIONS_MAY_PERSIST",
+                        deploy.activate_functions, release, functions,
+                        deploy.deployment_import_map(files, old_map), Path("stack"), lambda: True)
+                self.assertEqual((functions / "library-api/index.ts").read_bytes(), b"previous version")
+                self.assertEqual((functions / "deno.jsonc").read_bytes(), old_map)
+                self.assertEqual(len(list(functions.glob(".deploy-*"))), 1 if second_interrupt else 0)
+        self.root = base
 
     def test_restart_failure_restores_and_failed_restore_retains_recovery_directory(self):
         release, files, _ = self.release()

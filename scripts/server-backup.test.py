@@ -643,6 +643,31 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(errors.getvalue(), "BACKUP_ATTESTED\n")
 
 
+class CleanupTests(unittest.TestCase):
+    def test_signals_wait_until_plaintext_is_removed(self):
+        for failure in (None, OSError("busy")):
+            with self.subTest(failure=failure):
+                events, previous = [], {"already blocked"}
+
+                def mask(how, signals):
+                    events.append((how, signals))
+                    return previous
+
+                def remove(path):
+                    events.append(("remove", path))
+                    if failure:
+                        raise failure
+
+                remove.avoids_symlink_attacks = True
+                with mock.patch.object(BACKUP.shutil, "rmtree", remove), \
+                        mock.patch.multiple(BACKUP.signal, create=True, pthread_sigmask=mask,
+                                            SIG_BLOCK="block", SIG_SETMASK="set"):
+                    with self.assertRaises(OSError) if failure else contextlib.nullcontext():
+                        BACKUP.Filesystem().cleanup("/backups/.incomplete-1")
+                self.assertEqual(events, [("block", BACKUP.TERMINATION_SIGNALS),
+                                          ("remove", "/backups/.incomplete-1"), ("set", previous)])
+
+
 class VerificationTests(unittest.TestCase):
     def fixture(self):
         disk, fs = VerificationDisk(), BACKUP.Filesystem()

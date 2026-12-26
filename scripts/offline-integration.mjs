@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { restoreDefaultDebugApk } from "./local-backend-fixture.mjs";
 
 const config = JSON.parse(execSync("npx --no-install supabase status -o json", {
   encoding: "utf8",
@@ -15,6 +16,8 @@ const password = `Local-offline-${randomUUID()}`;
 const url = `https://example.invalid/offline-${randomUUID()}`;
 let userId;
 let token;
+let debugApkReplaced = false;
+const failures = [];
 const adb = (...args) =>
   execFileSync("adb", ["-s", serial, ...args], {
     encoding: "utf8",
@@ -151,6 +154,7 @@ try {
     SUPABASE_PUBLISHABLE_KEY: config.ANON_KEY,
     GOOGLE_WEB_CLIENT_ID: "local-instrumentation.apps.googleusercontent.com",
   };
+  debugApkReplaced = true;
   const build = process.platform === "win32"
     ? spawnSync(process.env.ComSpec || "cmd.exe", [
       "/d",
@@ -259,15 +263,36 @@ try {
   console.log(
     "PASS offline Room queue -> force-stop -> real refresh failure -> reconnect -> original-ID write -> UI edit -> confirmed local cleanup",
   );
-} finally {
-  adb("shell", "svc", "wifi", originallyWifi === "1" ? "enable" : "disable");
-  adb("shell", "svc", "data", originallyData === "1" ? "enable" : "disable");
-  adb("shell", "rm", "-f", "/data/local/tmp/link-vault-ui.xml");
-  if (userId) {
-    const removed = await api(`/auth/v1/admin/users/${userId}`, {
-      method: "DELETE",
-      bearer: config.SERVICE_ROLE_KEY,
-    });
-    assert.equal(removed.status, 200, "only this runner fixture is removed");
+} catch (error) {
+  failures.push(error);
+}
+for (
+  const cleanUp of [
+    async () => {
+      if (!userId) return;
+      const removed = await api(`/auth/v1/admin/users/${userId}`, {
+        method: "DELETE",
+        bearer: config.SERVICE_ROLE_KEY,
+      });
+      assert.equal(removed.status, 200, "only this runner fixture is removed");
+    },
+    () =>
+      adb("shell", "svc", "wifi", originallyWifi === "1" ? "enable" : "disable"),
+    () =>
+      adb("shell", "svc", "data", originallyData === "1" ? "enable" : "disable"),
+    () => adb("shell", "rm", "-f", "/data/local/tmp/link-vault-ui.xml"),
+    () => {
+      if (debugApkReplaced) restoreDefaultDebugApk();
+    },
+  ]
+) {
+  try {
+    await cleanUp();
+  } catch (error) {
+    failures.push(error);
   }
+}
+if (failures.length === 1) throw failures[0];
+if (failures.length > 1) {
+  throw new AggregateError(failures, "Offline integration and cleanup failed");
 }

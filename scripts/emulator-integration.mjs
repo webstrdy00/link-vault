@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { restoreDefaultDebugApk } from "./local-backend-fixture.mjs";
 
 const config = JSON.parse(execSync("npx --no-install supabase status -o json", {
   encoding: "utf8",
@@ -81,6 +82,7 @@ assert.ok(Object.hasOwn(fixtures, fixtureKind), "Unknown device test fixture");
 const fixture = fixtures[fixtureKind];
 const fixtureUrl = fixture.url;
 let userId;
+let debugApkReplaced = false;
 let accessToken;
 const devices = execFileSync("adb", ["devices"], { encoding: "utf8" });
 // Physical-device testing is explicitly opt-in; never select a user's tablet
@@ -280,6 +282,7 @@ try {
         }
       }, 10000)
       : null;
+  debugApkReplaced = true;
   const child = process.platform === "win32"
     ? spawn(process.env.ComSpec || "cmd.exe", [
       "/d",
@@ -388,10 +391,14 @@ try {
     "Google Credential Manager/provider exchange remains a separate verification.",
   );
 } finally {
-  if (userId) {
-    const deleted = await api(`/auth/v1/admin/users/${userId}`, {
-      method: "DELETE",
-    });
-    assert.equal(deleted.status, 200, "remove only this runner fixture user");
+  try {
+    if (userId) {
+      const deleted = await api(`/auth/v1/admin/users/${userId}`, {
+        method: "DELETE",
+      });
+      assert.equal(deleted.status, 200, "remove only this runner fixture user");
+    }
+  } finally {
+    if (debugApkReplaced) restoreDefaultDebugApk();
   }
 }

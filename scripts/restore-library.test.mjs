@@ -6,9 +6,31 @@ import test from "node:test";
 import {
   cleanupRestoreResources,
   itemDeletionAuditSql,
+  runProcess,
 } from "./restore-library.mjs";
 
 const REQUESTED_AT = "2026-09-16T01:00:00.000Z";
+
+test("a child that exits before reading its input rejects instead of crashing", async () => {
+  await assert.rejects(
+    runProcess(process.execPath, ["--eval", "process.exit(3)"], {
+      input: "x".repeat(8 * 1024 * 1024),
+    }),
+    (error) => /^ISOLATED_PROCESS_/.test(error.code),
+  );
+});
+
+test("a command that never finishes is stopped", async () => {
+  const started = Date.now();
+  await assert.rejects(
+    runProcess(process.execPath, ["--eval", "setInterval(() => {}, 1000)"], {
+      timeoutMs: 500,
+    }),
+    (error) => /^ISOLATED_PROCESS_/.test(error.code),
+  );
+  assert.ok(Date.now() - started < 10_000);
+});
+
 const CONTENT_FIELDS = [
   "original_url",
   "normalized_url",

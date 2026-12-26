@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, rmSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import {
@@ -68,6 +68,32 @@ function isoUtc(value, code) {
 
 function executable(name) {
   return process.platform === "win32" ? `${name}.exe` : name;
+}
+
+// An interrupted process skips finally blocks, so signals remove plaintext too.
+export async function openPlaintextDirectory(prefix) {
+  const path = await mkdtemp(join(tmpdir(), prefix));
+  const interrupt = (signal) => {
+    try {
+      rmSync(path, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      });
+    } finally {
+      process.exit(128 + constants.signals[signal]);
+    }
+  };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const signal of signals) process.on(signal, interrupt);
+  return {
+    path,
+    async remove() {
+      await rm(path, { recursive: true, force: true });
+      for (const signal of signals) process.off(signal, interrupt);
+    },
+  };
 }
 
 async function safeOutputPath(outputPath) {
@@ -589,9 +615,8 @@ export async function createLibraryBackup(
   const credential = backupCredentialFromEnv(environment);
   const config = backendConfig();
   await verifyLocalSource(config, spawnProcess);
-  const temporaryDirectory = await mkdtemp(
-    join(tmpdir(), "link-vault-backup-"),
-  );
+  const plaintext = await openPlaintextDirectory("link-vault-backup-");
+  const temporaryDirectory = plaintext.path;
   const packagePath = join(temporaryDirectory, "snapshot.pack");
   const dumpPath = join(temporaryDirectory, "database.dump");
   let writer;
@@ -696,7 +721,7 @@ export async function createLibraryBackup(
       try {
         if (writer) await writer.abort();
       } finally {
-        await rm(temporaryDirectory, { recursive: true, force: true });
+        await plaintext.remove();
       }
     }
   }
@@ -796,9 +821,8 @@ export async function exportDeletionLedger(
   const credential = backupCredentialFromEnv(environment);
   const config = localBackendConfig();
   await verifyLocalSource(config);
-  const temporaryDirectory = await mkdtemp(
-    join(tmpdir(), "link-vault-ledger-"),
-  );
+  const plaintext = await openPlaintextDirectory("link-vault-ledger-");
+  const temporaryDirectory = plaintext.path;
   const packagePath = join(temporaryDirectory, "ledger.pack");
   let writer;
   try {
@@ -854,8 +878,11 @@ export async function exportDeletionLedger(
       events: manifest.events.length,
     };
   } finally {
-    if (writer) await writer.abort();
-    await rm(temporaryDirectory, { recursive: true, force: true });
+    try {
+      if (writer) await writer.abort();
+    } finally {
+      await plaintext.remove();
+    }
   }
 }
 

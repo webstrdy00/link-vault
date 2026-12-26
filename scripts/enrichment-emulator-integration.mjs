@@ -442,6 +442,8 @@ try {
       "global",
       "mobile_data",
     ]).trim();
+    // A leftover from an interrupted run must not become this run's evidence.
+    adb(serial, ["shell", "rm", "-f", remoteScreenshot]);
 
     account = await user();
     await approve(account);

@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: server-deployment
+  group: server-deployment-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

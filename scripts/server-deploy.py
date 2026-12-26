@@ -23,6 +23,7 @@ import tempfile
 import time
 import urllib.request
 import uuid
+import zlib
 
 
 ROOT = Path("/opt/link-vault")
@@ -157,7 +158,7 @@ def validate_archive(compressed, commit=None):
         if not any(name.startswith(MIGRATIONS + "/") for name in files):
             fail("ARCHIVE_REQUIRED_FILES_MISSING")
         return files, directories
-    except (OSError, EOFError, ValueError, tarfile.TarError):
+    except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error):
         fail("ARCHIVE_INVALID")
 
 
@@ -661,7 +662,7 @@ def activate_functions(release, functions, import_map, stack, health):
             restart_functions(stack)
             if not health():
                 fail("DEPLOY_HEALTH_FAILED")
-        except Exception as error:
+        except BaseException as error:  # Ctrl+C must also restore the previous version.
             try:
                 if old_app.exists():
                     if live.exists():
@@ -670,7 +671,7 @@ def activate_functions(release, functions, import_map, stack, health):
                 if old_map.exists():
                     os.replace(str(old_map), str(global_map))
                 restart_functions(stack)
-            except Exception:
+            except BaseException:
                 cleanup = False
                 fail("DEPLOY_API_RESTORE_FAILED_MIGRATIONS_MAY_PERSIST")
             if isinstance(error, DeployError) and error.code == "DEPLOY_HEALTH_FAILED":

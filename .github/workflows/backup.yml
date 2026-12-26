@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 70
     outputs:
       recovery_status: ${{ steps.capture.outputs.recovery_status }}
+      archive_outcome: ${{ steps.archive.outcome }}
     steps:
       - name: Receive encrypted recovery archive
         id: capture
@@ -63,6 +64,8 @@ jobs:
           tokens = re.findall(rb'^BACKUP_RECOVERY_(VERIFIED|EXPIRED|UNVERIFIED|INVALID)$', diagnostic, re.M)
           # A capture may cross the 30-day boundary after its preflight check.
           status = tokens[-1].decode('ascii').lower() if len(diagnostic) <= 4096 and (len(tokens) == 1 or tokens == [b'VERIFIED', b'EXPIRED']) else 'invalid'
+          if result != 0 and not tokens:
+              status = 'unavailable'
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('recovery_status=' + status + '\n')
           if status != 'verified':
@@ -80,6 +83,7 @@ jobs:
           PY
           sha256sum recovery/server.tar.age > recovery/server.tar.age.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: archive
         with:
           name: encrypted-server-backup-${{ github.run_id }}
           path: recovery/
@@ -114,7 +118,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          BACKUP_RESULT: ${{ needs.export.result }}
+          # The export job also fails when only the recovery evidence is missing.
+          BACKUP_RESULT: ${{ needs.export.outputs.archive_outcome == 'success' && 'success' || needs.export.result }}
           RECOVERY_STATUS: ${{ needs.export.outputs.recovery_status }}
           SERVER_EXPIRES_ON: ${{ vars.SERVER_EXPIRES_ON }}
           ASSIGNEE: ${{ github.repository_owner }}
@@ -122,29 +127,38 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          title=''
-          if [ "$RECOVERY_STATUS" = expired ]; then
-            title='[운영] 검증된 복구 백업 30일 경과'
-          elif [ "$RECOVERY_STATUS" = unverified ] || [ "$RECOVERY_STATUS" = invalid ]; then
-            title='[운영] 독립 복구 검증 누락 또는 오류'
-          elif [ "$BACKUP_RESULT" != success ]; then
-            title='[운영] 암호화 서버 백업 실행 실패'
-          elif days=$(python3 - <<'PY'
+          report() {
+            local title=$1 existing
+            existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
+            if [ -z "$existing" ]; then
+              gh issue create --title "$title" --assignee "$ASSIGNEE" \
+                --body "백업 결과: $BACKUP_RESULT. 독립 복구 검증: $RECOVERY_STATUS. 서버 만료 예정: $SERVER_EXPIRES_ON. 실행 기록: $RUN_URL . 암호화 백업과 별도 복호화 키를 확인하고, 서비스 종료 전에 연장 또는 새 서버 복원 검증을 완료하세요."
+            fi
+          }
+          # Each problem has its own issue, so one left open cannot hide another.
+          if [ "$BACKUP_RESULT" != success ]; then
+            report '[운영] 암호화 서버 백업 실행 실패'
+          fi
+          case "$RECOVERY_STATUS" in
+            verified) ;;
+            expired) report '[운영] 검증된 복구 백업 30일 경과' ;;
+            unavailable | '')
+              # The server never answered: a failed backup, not missing evidence.
+              if [ "$BACKUP_RESULT" = success ]; then
+                report '[운영] 독립 복구 검증 누락 또는 오류'
+              fi
+              ;;
+            *) report '[운영] 독립 복구 검증 누락 또는 오류' ;;
+          esac
+          if days=$(python3 - <<'PY'
           import datetime, os
           expiry = datetime.date.fromisoformat(os.environ["SERVER_EXPIRES_ON"])
           print((expiry - datetime.datetime.now(datetime.timezone.utc).date()).days)
           PY
           ); then
             if [ "$days" -le 14 ]; then
-              title='[운영] 서버 이용 종료 전 연장 또는 이전 필요'
+              report '[운영] 서버 이용 종료 전 연장 또는 이전 필요'
             fi
           else
-            title='[운영] 서버 만료 예정일 설정 누락 또는 오류'
-          fi
-          if [ -n "$title" ]; then
-            existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
-            if [ -z "$existing" ]; then
-              gh issue create --title "$title" --assignee "$ASSIGNEE" \
-                --body "백업 결과: $BACKUP_RESULT. 독립 복구 검증: $RECOVERY_STATUS. 서버 만료 예정: $SERVER_EXPIRES_ON. 실행 기록: $RUN_URL . 암호화 백업과 별도 복호화 키를 확인하고, 서비스 종료 전에 연장 또는 새 서버 복원 검증을 완료하세요."
-            fi
+            report '[운영] 서버 만료 예정일 설정 누락 또는 오류'
           fi

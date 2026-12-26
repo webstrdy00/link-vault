@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, parse } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
+  assertOutsideWorktree,
   BACKUP_KEY_ENV,
   BackupPackageWriter,
   decryptAndValidateArtifact,
@@ -41,6 +43,20 @@ async function temporary(t) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
+
+test("backups stay outside the repository whatever the current directory is", (t) => {
+  const scripts = dirname(fileURLToPath(import.meta.url));
+  const original = process.cwd();
+  t.after(() => process.chdir(original));
+  process.chdir(scripts);
+  for (const path of ["library.lvbackup", "../library.lvbackup"]) {
+    assert.throws(() => assertOutsideWorktree(path), {
+      code: "OUTPUT_MUST_BE_OUTSIDE_WORKTREE",
+    });
+  }
+  const root = join(parse(scripts).root, "library.lvbackup");
+  assert.equal(assertOutsideWorktree(root), root);
+});
 
 test("uncertain container inspection preserves mounted files and rejects verification", async (t) => {
   const temporaryDirectory = await temporary(t);

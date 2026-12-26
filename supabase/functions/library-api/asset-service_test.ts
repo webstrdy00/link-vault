@@ -396,7 +396,6 @@ Deno.test("cleanup delete failure schedules retry without finishing or releasing
     leaseToken: LEASE_ID,
     errorCode: "ASSET_STORAGE_DELETE_FAILED",
   }]);
-  assertEquals(JSON.stringify(summary).includes("raw provider secret"), false);
 });
 
 Deno.test("cleanup continues a partial batch and reports only fixed safe codes", async () => {

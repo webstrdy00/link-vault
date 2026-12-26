@@ -180,7 +180,6 @@ function inspectJpeg(bytes: Uint8Array): InspectedImage {
     }
     if (
       marker === 0xd8 ||
-      marker === 0x00 ||
       (marker >= 0xd0 && marker <= 0xd7)
     ) {
       throw new AssetImageError("INVALID_IMAGE");
@@ -357,7 +356,6 @@ function inspectWebp(bytes: Uint8Array): InspectedImage {
     if (type === "VP8X") {
       if (
         cursor !== 12 ||
-        extended ||
         length !== 10 ||
         (bytes[dataStart] & 0xc1) !== 0 ||
         bytes[dataStart + 1] !== 0 ||
@@ -405,9 +403,6 @@ function inspectWebp(bytes: Uint8Array): InspectedImage {
   }
 
   if (
-    firstChunk ||
-    width === 0 ||
-    height === 0 ||
     (!animated && !sawImagePayload) ||
     (animated && sawImagePayload)
   ) {

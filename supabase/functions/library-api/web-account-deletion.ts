@@ -113,7 +113,6 @@ export class WebAccountDeletionService {
     requestId: string,
   ): Promise<WebReply> {
     const nonce = await this.nonces[purpose].derive(requestId, requestId);
-    if (!NONCE.test(nonce)) throw unavailable();
     const result = await this.call("library_web_account_challenge", {
       p_request_id: requestId,
       p_purpose: purpose,
@@ -330,7 +329,6 @@ export function createWebAccountDeletionHandler(
         : url.pathname;
       const action = path.slice("/library-api/v1/web-account/".length);
       if (
-        !isWebAccountDeletionPath(url.pathname) ||
         !["challenge", "delete", "status"].includes(action)
       ) {
         throw new WebAccountError(404, "NOT_FOUND", "Route not found.");

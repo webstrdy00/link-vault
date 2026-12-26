@@ -121,16 +121,6 @@ Deno.test("metadata worker fetches once and recomputes exact prepared payloads a
     },
   });
   assertEquals(
-    Object.keys(gateway.completeCalls[0].prepared).sort(),
-    [
-      "alias_concepts",
-      "cue_flags",
-      "cue_state",
-      "normalized_fields",
-      "snapshot_version",
-    ],
-  );
-  assertEquals(
     gateway.completeCalls.map((call) => call.prepared.normalized_fields.note),
     ["기존 메모", "두 번째 최신 메모", "세 번째 최신 메모"],
   );

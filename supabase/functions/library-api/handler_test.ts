@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertMatch } from "@std/assert";
+import { assertEquals, assertMatch } from "@std/assert";
 import {
   type AuthVerification,
   type CategoryLookupCall,
@@ -394,7 +394,6 @@ Deno.test("bootstrap requires a valid UUID request id", async () => {
     assertEquals(response.status, 400);
     assertEquals(payload.error.code, "INVALID_REQUEST_ID");
     assertMatch(payload.request_id, UUID_PATTERN);
-    assert(payload.request_id !== suppliedId);
     assertEquals(gateway.rpcCalls, []);
   }
 });

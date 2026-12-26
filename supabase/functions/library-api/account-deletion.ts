@@ -187,9 +187,6 @@ export class AccountDeletionService {
     } catch {
       throw dependencyUnavailable();
     }
-    if (!RAW_NONCE_PATTERN.test(nonce)) {
-      throw dependencyUnavailable();
-    }
 
     const nonceHash = await sha256Hex(nonce);
     const data = await callGateway(() =>
@@ -438,9 +435,6 @@ function createJoseGoogleIdTokenVerifier(
           throw new Error("Invalid token size.");
         }
         const currentDate = now();
-        if (!Number.isFinite(currentDate.getTime())) {
-          throw new Error("Invalid verification clock.");
-        }
         const { payload, protectedHeader } = await jwtVerify(idToken, jwks, {
           algorithms: ["RS256"],
           audience,
@@ -498,12 +492,6 @@ function requireConfigurationValue(
 }
 
 function parseBoundedJson(rawBody: string): unknown {
-  if (
-    typeof rawBody !== "string" ||
-    encodedLength(rawBody) > MAX_ACCOUNT_DELETE_BODY_BYTES
-  ) {
-    throw invalidRequest("The request body is too large.");
-  }
   try {
     return JSON.parse(rawBody);
   } catch {

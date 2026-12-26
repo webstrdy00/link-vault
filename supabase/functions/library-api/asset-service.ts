@@ -515,9 +515,6 @@ export async function runAssetCleanupBatch(
   gateway: AssetGateway,
   limit = 10,
 ): Promise<AssetCleanupBatchResult> {
-  if (!Number.isInteger(limit) || limit < 1 || limit > 10) {
-    throw new TypeError("limit must be an integer between 1 and 10");
-  }
   const claimResult = await safeRpc(() => gateway.claimAssetCleanupJobs(limit));
   if (claimResult.error !== null || !isCleanupClaimResult(claimResult.data)) {
     throw new Error("ASSET_CLEANUP_CLAIM_FAILED");
@@ -769,16 +766,6 @@ function isAssetRecord(value: unknown): value is AssetRecord {
   }
   const keys = Object.keys(value);
   return keys.length === 8 &&
-    [
-      "id",
-      "owner_id",
-      "item_id",
-      "state",
-      "object_path",
-      "reserved_mime_type",
-      "mime_type",
-      "actual_bytes",
-    ].every((key) => Object.hasOwn(value, key)) &&
     typeof value.id === "string" && isUuid(value.id) &&
     typeof value.owner_id === "string" && isUuid(value.owner_id) &&
     typeof value.item_id === "string" && isUuid(value.item_id) &&

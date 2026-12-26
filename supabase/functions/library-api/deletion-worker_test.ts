@@ -231,7 +231,6 @@ class FakeDeletionGateway implements DeletionGateway {
   storageFailures = new Set<string>();
   authStatuses = new Map<string, "deleted" | "already_absent" | "failed">();
   claimedLimits: number[] = [];
-  prepareCalls: AccountDeletionJobCall[] = [];
   storageCalls: AccountStorageObject[] = [];
   purgeCalls: AccountDeletionJobCall[] = [];
   authCalls: string[] = [];
@@ -251,7 +250,6 @@ class FakeDeletionGateway implements DeletionGateway {
   prepareAccountDeletion(
     call: AccountDeletionJobCall,
   ): Promise<DeletionRpcResult> {
-    this.prepareCalls.push(call);
     this.events.push(`prepare:${call.ownerId}`);
     return Promise.resolve(
       this.prepareResults.shift() ?? this.prepareByOwner.get(call.ownerId) ??

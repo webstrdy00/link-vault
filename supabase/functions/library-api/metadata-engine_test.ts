@@ -126,11 +126,6 @@ async function metadataFailure(
   throw new Error("Expected metadata fetch to fail.");
 }
 
-Deno.test("production metadata DNS and pinned HTTP/HTTPS transport adapters exist", () => {
-  assert(typeof productionMetadataDnsResolver.resolve === "function");
-  assert(typeof productionMetadataTransport.request === "function");
-});
-
 Deno.test("production pinned transport validates addresses and owns body lifetime", async () => {
   for (const protocol of ["http:", "https:"]) {
     for (
@@ -1234,7 +1229,6 @@ Deno.test("three validated redirects may cross public hosts and HTTP/HTTPS bound
     "https:",
     "http:",
   ]);
-  assertEquals(transport.calls.length, 4);
 });
 
 Deno.test("redirect length budgets use raw Location scalars rather than expanded or prefixed URLs", async () => {

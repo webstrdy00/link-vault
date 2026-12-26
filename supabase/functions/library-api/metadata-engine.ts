@@ -27,7 +27,6 @@ export type MetadataErrorCode =
   | "ACCESS_DENIED"
   | "INVALID_CONTENT"
   | "RESPONSE_TOO_LARGE"
-  | "METADATA_BUDGET_EXHAUSTED"
   | "INVALID_RESULT"
   | "INTERNAL_ERROR";
 
@@ -414,9 +413,6 @@ export function parseRetryAfter(
     }
     seconds = Math.ceil((timestamp - now.getTime()) / 1000);
   }
-  if (!Number.isSafeInteger(seconds)) {
-    return null;
-  }
   return Math.max(DEFAULT_RETRY_AFTER_SECONDS, seconds);
 }
 
@@ -545,9 +541,6 @@ async function readBoundedBody(
       const part = await abortable(iterator.next(), signal);
       if (part.done) {
         break;
-      }
-      if (!(part.value instanceof Uint8Array)) {
-        throw new Error("Metadata transport returned a non-byte body chunk.");
       }
       total += part.value.byteLength;
       if (total > MAX_BODY_BYTES) {

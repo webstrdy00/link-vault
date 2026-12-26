@@ -102,8 +102,6 @@ export interface DiscoveryRulesMetadata {
 }
 
 export class QueryLimitError extends Error {
-  readonly code = "QUERY_LIMIT";
-
   constructor() {
     super("QUERY_LIMIT");
     this.name = "QueryLimitError";

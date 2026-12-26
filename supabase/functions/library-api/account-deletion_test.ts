@@ -91,11 +91,6 @@ async function signedToken(
     nonce: RAW_NONCE,
     ...overrides,
   };
-  for (const [key, value] of Object.entries(payload)) {
-    if (value === undefined) {
-      delete payload[key];
-    }
-  }
   return await new SignJWT(payload).setProtectedHeader({
     alg: resolved.algorithm,
     kid: resolved.kid,

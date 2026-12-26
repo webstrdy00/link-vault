@@ -71,10 +71,6 @@ export async function runClassificationBatch(
   gateway: ClassificationGateway,
   limit: number,
 ): Promise<ClassificationBatchResult> {
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_BATCH_LIMIT) {
-    throw new TypeError("limit must be an integer between 1 and 20");
-  }
-
   const claimResult = await gateway.claimClassificationJobs(limit);
   if (claimResult.error !== null || !isClaimResult(claimResult.data)) {
     throw new Error("CLASSIFICATION_CLAIM_FAILED");

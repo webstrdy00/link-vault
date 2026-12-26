@@ -43,8 +43,6 @@ const MAX_URL_CHARACTERS = 4096;
 const MAX_TITLE_CHARACTERS = 300;
 const MAX_TEXT_CHARACTERS = 4000;
 const MAX_CATEGORY_NAME_CHARACTERS = 30;
-const MAX_NORMALIZED_CATEGORY_NAME_CHARACTERS = MAX_CATEGORY_NAME_CHARACTERS *
-  18;
 const MAX_CATEGORY_IDS = 5;
 const MAX_LIST_LIMIT = 50;
 const MAX_POSTGRES_INTEGER = 2_147_483_647;
@@ -1237,13 +1235,6 @@ function validateCategoryBody(value: unknown): { name: string } {
       `name must contain between 1 and ${MAX_CATEGORY_NAME_CHARACTERS} Unicode characters.`,
     );
   }
-  if (
-    codePointLength(normalizedName) > MAX_NORMALIZED_CATEGORY_NAME_CHARACTERS
-  ) {
-    throw invalidItemBodyError(
-      "Normalized category name exceeds the supported storage bounds.",
-    );
-  }
   return { name: value.name };
 }
 
@@ -1282,8 +1273,6 @@ function validateAssetReserveBody(
 ): { expected_version: number; mime_type: string } {
   if (
     !isObject(value) || Object.keys(value).length !== 2 ||
-    !Object.hasOwn(value, "expected_version") ||
-    !Object.hasOwn(value, "mime_type") ||
     !isPositivePostgresInteger(value.expected_version) ||
     typeof value.mime_type !== "string" ||
     !["image/jpeg", "image/png", "image/webp"].includes(value.mime_type)
@@ -1318,8 +1307,6 @@ function validateAssetOcrBody(
   ]);
   if (
     Object.keys(value).some((key) => !allowedKeys.has(key)) ||
-    !Object.hasOwn(value, "expected_version") ||
-    !Object.hasOwn(value, "ocr_state") ||
     !isPositivePostgresInteger(value.expected_version) ||
     typeof value.ocr_state !== "string" ||
     !["ready", "failed", ...(allowNotRequested ? ["not_requested"] : [])]
@@ -1476,9 +1463,6 @@ async function categoriesForUpdate(
       throw dependencyUnavailableError();
     }
     const id = value.id.toLowerCase();
-    if (byId.has(id)) {
-      throw dependencyUnavailableError();
-    }
     byId.set(id, { id: value.id, name: value.name });
   }
 
@@ -1489,9 +1473,6 @@ async function categoriesForUpdate(
       return null;
     }
     categories.push(category);
-  }
-  if (categories.length !== byId.size) {
-    throw dependencyUnavailableError();
   }
   return categories;
 }
@@ -2384,9 +2365,7 @@ function isCommittedConflictResult(
 ): value is { http_status: 409; error_code: string } {
   return isObject(value) &&
     Object.keys(value).length === 2 &&
-    Object.hasOwn(value, "http_status") &&
     value.http_status === 409 &&
-    Object.hasOwn(value, "error_code") &&
     typeof value.error_code === "string" &&
     allowedErrorCodes.has(value.error_code);
 }

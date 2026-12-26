@@ -391,7 +391,6 @@ export async function runMaintenanceBatch(
   gateway: MaintenanceGateway,
   limit = MAX_BATCH_LIMIT,
 ): Promise<MaintenanceBatchResult> {
-  requireLimit(limit);
   const accountDeletion = await runDeletionBatch(gateway, limit);
   const assetCleanup = await runAssetCleanupBatch(gateway, limit);
 
@@ -489,8 +488,6 @@ function isPrepareResult(value: unknown): value is PreparedAccountDeletion {
   return isObject(value) && Object.keys(value).length === 6 &&
     value.http_status === 200 && value.state === "storage_cleanup" &&
     Array.isArray(value.objects) && value.objects.every(isPreparedObject) &&
-    Number.isInteger(value.object_count) &&
-    (value.object_count as number) >= 0 &&
     value.object_count === value.objects.length &&
     Number.isInteger(value.ownership_conflict_count) &&
     (value.ownership_conflict_count as number) >= 0 &&
@@ -526,11 +523,6 @@ function isRetryResult(value: unknown, errorCode: string): boolean {
 }
 
 function rpcSentinel(result: DeletionRpcResult): string | null {
-  if (
-    result.error?.code === "P0001" && typeof result.error.message === "string"
-  ) {
-    return result.error.message;
-  }
   return isObject(result.data) && result.data.http_status === 409 &&
       typeof result.data.error_code === "string"
     ? result.data.error_code

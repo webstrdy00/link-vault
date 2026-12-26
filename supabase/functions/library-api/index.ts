@@ -109,9 +109,6 @@ const gateway: MemberGateway = {
   },
 
   async lookupCategories(call) {
-    if (call.categoryIds.length === 0) {
-      return { data: [], error: null };
-    }
     const { data, error } = await serviceClient
       .from("categories")
       .select("id,name")

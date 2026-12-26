@@ -227,15 +227,6 @@ function isOptionalNonnegativeNumber(value) {
   return value === "" || isNonnegativeNumber(value);
 }
 
-function isLeapYear(year) {
-  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-}
-
-function daysInMonth(year, month) {
-  if (month === 2) return isLeapYear(year) ? 29 : 28;
-  return [4, 6, 9, 11].includes(month) ? 30 : 31;
-}
-
 function isExplicitOffsetDate(value) {
   const match = OFFSET_DATE.exec(value);
   if (!match) return false;
@@ -247,7 +238,7 @@ function isExplicitOffsetDate(value) {
   const second = Number(match[6]);
   if (
     month < 1 || month > 12 ||
-    day < 1 || day > daysInMonth(year, month) ||
+    day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate() ||
     hour > 23 || minute > 59 || second > 59
   ) return false;
   if (match[8] !== "Z") {

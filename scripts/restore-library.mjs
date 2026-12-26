@@ -1008,43 +1008,14 @@ async function openRestoreArtifacts(
     credential,
     expectedKind: "snapshot",
   });
-  let ledger;
-  try {
-    ledger = await decryptAndValidateArtifact({
-      artifactPath: ledgerPath,
-      temporaryDirectory: join(temporaryDirectory, "ledger-authenticated"),
-      credential,
-      expectedKind: "deletion-ledger",
-    });
-  } catch (error) {
-    await rm(snapshot.packagePath, { force: true });
-    throw error;
-  }
+  const ledger = await decryptAndValidateArtifact({
+    artifactPath: ledgerPath,
+    temporaryDirectory: join(temporaryDirectory, "ledger-authenticated"),
+    credential,
+    expectedKind: "deletion-ledger",
+  });
   validateRestorePair(snapshot.manifest, ledger.manifest);
   return { snapshot, ledger };
-}
-
-export async function validateRestoreArtifacts(
-  { backupPath, ledgerPath, environment = process.env } = {},
-) {
-  const temporaryDirectory = await mkdtemp(
-    join(tmpdir(), "link-vault-restore-validate-"),
-  );
-  try {
-    const validated = await openRestoreArtifacts({
-      backupPath,
-      ledgerPath,
-      environment,
-      temporaryDirectory,
-    });
-    return {
-      status: "format-and-crypto-validated",
-      snapshot: validated.snapshot.manifest,
-      ledger: validated.ledger.manifest,
-    };
-  } finally {
-    await rm(temporaryDirectory, { recursive: true, force: true });
-  }
 }
 
 export async function restoreLibrary({

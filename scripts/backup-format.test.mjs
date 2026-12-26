@@ -16,7 +16,6 @@ import {
 import {
   assertRestoreFreshness,
   restoreLibrary,
-  validateRestoreArtifacts,
 } from "./restore-library.mjs";
 
 const DATABASE_ID = "11111111-1111-4111-8111-111111111111";
@@ -333,7 +332,7 @@ test("rejects a foreign-project ledger with a different database UUID", async (t
   });
   await assert.rejects(
     () =>
-      validateRestoreArtifacts({
+      restoreLibrary({
         backupPath,
         ledgerPath,
         environment: ENVIRONMENT,
@@ -346,7 +345,7 @@ test("rejects a missing deletion ledger", async (t) => {
   const directory = await temporary(t);
   const backupPath = await encryptedSnapshot(directory);
   await assert.rejects(() =>
-    validateRestoreArtifacts({
+    restoreLibrary({
       backupPath,
       ledgerPath: join(directory, "missing-ledger.lvbackup"),
       environment: ENVIRONMENT,
@@ -362,7 +361,7 @@ test("rejects ledger coverage that starts after the snapshot", async (t) => {
   });
   await assert.rejects(
     () =>
-      validateRestoreArtifacts({
+      restoreLibrary({
         backupPath,
         ledgerPath,
         environment: ENVIRONMENT,

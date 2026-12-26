@@ -527,18 +527,27 @@ async function assetResponse(config, asset, fetchAsset) {
   return response.body;
 }
 
-async function verifyWrittenArtifact(
-  { outputPath, temporaryDirectory, credential, expectedKind },
+async function writeVerifiedArtifact(
+  { packagePath, outputPath, temporaryDirectory, credential, expectedKind },
 ) {
-  const validationDirectory = join(temporaryDirectory, "verify");
-  const verified = await decryptAndValidateArtifact({
-    artifactPath: outputPath,
-    temporaryDirectory: validationDirectory,
+  await encryptPackageFile({
+    plaintextPath: packagePath,
+    outputPath,
     credential,
-    expectedKind,
   });
-  await rm(verified.packagePath, { force: true });
-  return verified.manifest;
+  try {
+    const verified = await decryptAndValidateArtifact({
+      artifactPath: outputPath,
+      temporaryDirectory: join(temporaryDirectory, "verify"),
+      credential,
+      expectedKind,
+    });
+    await rm(verified.packagePath, { force: true });
+    return verified.manifest;
+  } catch (error) {
+    await rm(outputPath, { force: true });
+    throw error;
+  }
 }
 
 export async function createLibraryBackup(
@@ -624,23 +633,13 @@ export async function createLibraryBackup(
     );
     await writer.finish(manifest);
     writer = null;
-    await encryptPackageFile({
-      plaintextPath: packagePath,
+    const verified = await writeVerifiedArtifact({
+      packagePath,
       outputPath: destination,
+      temporaryDirectory,
       credential,
+      expectedKind: "snapshot",
     });
-    let verified;
-    try {
-      verified = await verifyWrittenArtifact({
-        outputPath: destination,
-        temporaryDirectory,
-        credential,
-        expectedKind: "snapshot",
-      });
-    } catch (error) {
-      await rm(destination, { force: true });
-      throw error;
-    }
     const assetBytes = verified.assets.reduce(
       (sum, asset) => sum + asset.size,
       0,
@@ -775,23 +774,13 @@ export async function exportDeletionLedger(
     writer = null;
     const validatedPackage = await validatePackageFile(packagePath);
     validateLedgerManifest(validatedPackage.manifest, validatedPackage.entries);
-    await encryptPackageFile({
-      plaintextPath: packagePath,
+    const verified = await writeVerifiedArtifact({
+      packagePath,
       outputPath: destination,
+      temporaryDirectory,
       credential,
+      expectedKind: "deletion-ledger",
     });
-    let verified;
-    try {
-      verified = await verifyWrittenArtifact({
-        outputPath: destination,
-        temporaryDirectory,
-        credential,
-        expectedKind: "deletion-ledger",
-      });
-    } catch (error) {
-      await rm(destination, { force: true });
-      throw error;
-    }
     if (
       verified.exportId !== manifest.exportId ||
       verified.databaseId !== manifest.databaseId

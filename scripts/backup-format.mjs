@@ -277,9 +277,12 @@ async function readEncryptedPrefix(handle, size) {
   if (size < ENCRYPTED_MAGIC.length + 4 + TAG_BYTES + 1) {
     fail("BACKUP_TRUNCATED");
   }
-  const fixed = Buffer.alloc(ENCRYPTED_MAGIC.length + 4);
-  const fixedRead = await handle.read(fixed, 0, fixed.length, 0);
-  if (fixedRead.bytesRead !== fixed.length) fail("BACKUP_TRUNCATED");
+  const fixed = await readExactly(
+    handle,
+    0,
+    ENCRYPTED_MAGIC.length + 4,
+    "BACKUP_TRUNCATED",
+  );
   if (!fixed.subarray(0, ENCRYPTED_MAGIC.length).equals(ENCRYPTED_MAGIC)) {
     fail("BACKUP_MAGIC_INVALID");
   }
@@ -288,14 +291,12 @@ async function readEncryptedPrefix(handle, size) {
     fail("BACKUP_HEADER_INVALID");
   }
   if (fixed.length + headerLength + TAG_BYTES >= size) fail("BACKUP_TRUNCATED");
-  const headerBytes = Buffer.alloc(headerLength);
-  const headerRead = await handle.read(
-    headerBytes,
-    0,
-    headerLength,
+  const headerBytes = await readExactly(
+    handle,
     fixed.length,
+    headerLength,
+    "BACKUP_TRUNCATED",
   );
-  if (headerRead.bytesRead !== headerLength) fail("BACKUP_TRUNCATED");
   let header;
   try {
     header = JSON.parse(headerBytes.toString("utf8"));
@@ -338,28 +339,25 @@ export async function decryptPackageFile(
     const metadata = await input.stat();
     const parsed = await readEncryptedPrefix(input, metadata.size);
     const key = await deriveKey(credential, parsed.header.kdf);
-    const tag = Buffer.alloc(TAG_BYTES);
-    const tagRead = await input.read(
-      tag,
-      0,
-      TAG_BYTES,
+    const tag = await readExactly(
+      input,
       metadata.size - TAG_BYTES,
+      TAG_BYTES,
+      "BACKUP_TRUNCATED",
     );
-    if (tagRead.bytesRead !== TAG_BYTES) fail("BACKUP_TRUNCATED");
     const decipher = createDecipheriv("aes-256-gcm", key, parsed.nonce);
     decipher.setAAD(parsed.prefix);
     decipher.setAuthTag(tag);
-    let position = parsed.ciphertextOffset;
-    let remaining = parsed.ciphertextLength;
-    const chunk = Buffer.alloc(Math.min(COPY_CHUNK_BYTES, remaining));
-    while (remaining > 0) {
-      const wanted = Math.min(chunk.length, remaining);
-      const read = await input.read(chunk, 0, wanted, position);
-      if (read.bytesRead !== wanted) fail("BACKUP_TRUNCATED");
-      const plaintext = decipher.update(chunk.subarray(0, wanted));
+    for await (
+      const chunk of readChunks(
+        input,
+        parsed.ciphertextOffset,
+        parsed.ciphertextLength,
+        "BACKUP_TRUNCATED",
+      )
+    ) {
+      const plaintext = decipher.update(chunk);
       if (plaintext.length) await output.write(plaintext);
-      position += wanted;
-      remaining -= wanted;
     }
     decipher.final();
     await output.sync();
@@ -476,6 +474,7 @@ async function readExactly(
   handle,
   position,
   length,
+  truncatedCode = "PACKAGE_TRUNCATED",
 ) {
   const buffer = Buffer.alloc(length);
   let offset = 0;
@@ -486,26 +485,33 @@ async function readExactly(
       length - offset,
       position + offset,
     );
-    if (result.bytesRead <= 0) fail("PACKAGE_TRUNCATED");
+    if (result.bytesRead <= 0) fail(truncatedCode);
     offset += result.bytesRead;
   }
   return buffer;
 }
 
+// Every chunk shares one buffer, so consume it before asking for the next one.
+async function* readChunks(
+  handle,
+  offset,
+  size,
+  truncatedCode = "PACKAGE_TRUNCATED",
+) {
+  const buffer = Buffer.alloc(Math.min(COPY_CHUNK_BYTES, size));
+  for (let done = 0; done < size;) {
+    const wanted = Math.min(buffer.length, size - done);
+    const result = await handle.read(buffer, 0, wanted, offset + done);
+    if (result.bytesRead !== wanted) fail(truncatedCode);
+    yield buffer.subarray(0, wanted);
+    done += wanted;
+  }
+}
+
 async function hashRange(handle, offset, size) {
   const hash = createHash("sha256");
-  let position = offset;
-  let remaining = size;
-  const buffer = Buffer.alloc(
-    Math.min(COPY_CHUNK_BYTES, Math.max(1, remaining)),
-  );
-  while (remaining > 0) {
-    const wanted = Math.min(buffer.length, remaining);
-    const result = await handle.read(buffer, 0, wanted, position);
-    if (result.bytesRead !== wanted) fail("PACKAGE_TRUNCATED");
-    hash.update(buffer.subarray(0, wanted));
-    remaining -= wanted;
-    position += wanted;
+  for await (const chunk of readChunks(handle, offset, size)) {
+    hash.update(chunk);
   }
   return hash.digest("hex");
 }
@@ -819,20 +825,9 @@ export async function extractValidatedEntry(
   });
   try {
     const hash = createHash("sha256");
-    let position = entry.offset;
-    let remaining = entry.size;
-    const buffer = Buffer.alloc(
-      Math.min(COPY_CHUNK_BYTES, Math.max(1, remaining)),
-    );
-    while (remaining > 0) {
-      const wanted = Math.min(buffer.length, remaining);
-      const result = await source.read(buffer, 0, wanted, position);
-      if (result.bytesRead !== wanted) fail("PACKAGE_TRUNCATED");
-      const chunk = buffer.subarray(0, wanted);
+    for await (const chunk of readChunks(source, entry.offset, entry.size)) {
       hash.update(chunk);
       await writeAll(output, chunk);
-      position += wanted;
-      remaining -= wanted;
     }
     if (hash.digest("hex") !== entry.sha256) fail("PACKAGE_HASH_MISMATCH");
     await output.sync();

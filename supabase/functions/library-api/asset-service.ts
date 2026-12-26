@@ -471,13 +471,6 @@ export async function readBoundedAssetResponse(
   };
 }
 
-export function isInternalAssetCleanupPath(pathname: string): boolean {
-  return pathname === "/v1/internal/assets-cleanup" ||
-    pathname === "/library-api/v1/internal/assets-cleanup" ||
-    pathname ===
-      "/functions/v1/library-api/v1/internal/assets-cleanup";
-}
-
 export function createAssetCleanupHandler(
   gateway: AssetGateway,
   serviceRoleKey: string,

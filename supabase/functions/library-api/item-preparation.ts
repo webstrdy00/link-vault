@@ -1,5 +1,6 @@
 import rules from "./rules.json" with { type: "json" };
 import { isMetadataUrlEligible } from "./metadata-url.ts";
+import { sha256Hex } from "./shared.ts";
 
 export interface ItemPreparationInput {
   url: string;
@@ -152,7 +153,7 @@ export async function prepareItem(
 
   return {
     normalized_url: normalizedUrl,
-    url_hash: await sha256(normalizedUrl),
+    url_hash: await sha256Hex(normalizedUrl),
     source: sourceFor(parsed.hostname),
     display_fallback: displayFallback(body.shared_text, parsed.hostname),
     normalized_fields: index.fields,
@@ -198,7 +199,7 @@ export async function prepareItemUpdate(
 
   return {
     normalized_url: normalizedUrl,
-    url_hash: await sha256(normalizedUrl),
+    url_hash: await sha256Hex(normalizedUrl),
     source: sourceFor(parsed.hostname),
     display_fallback: displayFallback(
       snapshot.shared_text ?? undefined,
@@ -504,15 +505,4 @@ function displayFallback(
   return firstLine === undefined
     ? hostname
     : [...firstLine].slice(0, 80).join("");
-}
-
-async function sha256(value: string): Promise<string> {
-  const bytes = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(value),
-  );
-  return [...new Uint8Array(bytes)].map((byte) =>
-    byte.toString(16).padStart(2, "0")
-  )
-    .join("");
 }

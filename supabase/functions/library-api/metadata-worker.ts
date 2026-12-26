@@ -318,12 +318,6 @@ async function reportFailure(
   }
 }
 
-export function isInternalMetadataPath(pathname: string): boolean {
-  return pathname === "/v1/internal/metadata" ||
-    pathname === "/library-api/v1/internal/metadata" ||
-    pathname === "/functions/v1/library-api/v1/internal/metadata";
-}
-
 export function createMetadataHandler(
   gateway: MetadataGateway,
   serviceRoleKey: string,

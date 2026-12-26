@@ -175,16 +175,6 @@ async function processJob(
     errorCodes,
   );
   if (prepared === null) return;
-  if (prepared.ownership_conflict_count !== 0) {
-    await reportFailure(
-      gateway,
-      job,
-      "ACCOUNT_STORAGE_OWNERSHIP_CONFLICT",
-      summary,
-      errorCodes,
-    );
-    return;
-  }
 
   for (const object of prepared.objects) {
     let result: { status: "deleted" | "already_absent" | "failed" };
@@ -219,16 +209,6 @@ async function processJob(
       errorCodes,
     );
     if (verified === null) return;
-    if (verified.ownership_conflict_count !== 0) {
-      await reportFailure(
-        gateway,
-        job,
-        "ACCOUNT_STORAGE_OWNERSHIP_CONFLICT",
-        summary,
-        errorCodes,
-      );
-      return;
-    }
     if (verified.objects.length !== 0 || verified.object_count !== 0) {
       await reportFailure(
         gateway,
@@ -342,6 +322,16 @@ async function prepareForDeletion(
     );
     return null;
   }
+  if (result.data.ownership_conflict_count !== 0) {
+    await reportFailure(
+      gateway,
+      job,
+      "ACCOUNT_STORAGE_OWNERSHIP_CONFLICT",
+      summary,
+      errorCodes,
+    );
+    return null;
+  }
   return result.data;
 }
 
@@ -423,12 +413,6 @@ export function createMaintenanceHandler(
     (limit) => runMaintenanceBatch(gateway, limit),
     "MAINTENANCE_WORKER_UNAVAILABLE",
   );
-}
-
-export function isInternalMaintenancePath(pathname: string): boolean {
-  return pathname === "/v1/internal/maintenance" ||
-    pathname === "/library-api/v1/internal/maintenance" ||
-    pathname === "/functions/v1/library-api/v1/internal/maintenance";
 }
 
 function requireLimit(limit: number): void {

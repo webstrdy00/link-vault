@@ -18,12 +18,12 @@ import {
   createMaintenanceHandler,
   type DeletionGateway,
   type FailAccountDeletionCall,
-  isInternalMaintenancePath,
   type MaintenanceGateway,
   runDeletionBatch,
   runMaintenanceBatch,
 } from "./deletion-worker.ts";
 import type { RpcResult } from "./shared.ts";
+import { isInternalPath } from "./shared.ts";
 
 const OWNER_ONE = "0a6c0d3a-0f92-4608-9a32-dad06348d885";
 const OWNER_TWO = "3d8752d2-47bb-4f4c-b2c7-7a3590eb02a9";
@@ -155,15 +155,16 @@ Deno.test("deletion batch validates its bounded limit", async () => {
 });
 
 Deno.test("maintenance path and handler require exact service authentication and body", async () => {
-  assertEquals(isInternalMaintenancePath("/v1/internal/maintenance"), true);
+  assertEquals(isInternalPath("/v1/internal/maintenance", "maintenance"), true);
   assertEquals(
-    isInternalMaintenancePath(
+    isInternalPath(
       "/functions/v1/library-api/v1/internal/maintenance",
+      "maintenance",
     ),
     true,
   );
   assertEquals(
-    isInternalMaintenancePath("/v1/internal/maintenance/extra"),
+    isInternalPath("/v1/internal/maintenance/extra", "maintenance"),
     false,
   );
 

@@ -43,3 +43,21 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 export function isUuid(value: string): boolean {
   return UUID_PATTERN.test(value);
 }
+
+/** Matches an internal job path with and without the gateway's prefixes. */
+export function isInternalPath(pathname: string, job: string): boolean {
+  return ["", "/library-api", "/functions/v1/library-api"].some((prefix) =>
+    pathname === `${prefix}/v1/internal/${job}`
+  );
+}
+
+export async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(value),
+  );
+  return Array.from(
+    new Uint8Array(digest),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
+}

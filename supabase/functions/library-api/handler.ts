@@ -347,20 +347,7 @@ export function createHandler(
             prepared,
           })
         );
-        if (rpcResult.error !== null) {
-          throw mapRpcFailure(rpcResult.error);
-        }
-        if (
-          isCommittedConflictResult(
-            rpcResult.data,
-            CREATE_ITEM_COMMITTED_CONFLICTS,
-          )
-        ) {
-          throw mapRpcFailure({
-            code: "P0001",
-            message: rpcResult.data.error_code,
-          });
-        }
+        requireCommitted(rpcResult, CREATE_ITEM_COMMITTED_CONFLICTS);
         if (!isCreateResult(rpcResult.data)) {
           throw dependencyUnavailableError();
         }
@@ -510,15 +497,7 @@ export function createHandler(
             p_body: body,
           },
         });
-        if (rpcResult.error !== null) {
-          throw mapRpcFailure(rpcResult.error);
-        }
-        if (isVersionConflictUpdateResult(rpcResult.data)) {
-          throw mapRpcFailure({
-            code: "P0001",
-            message: rpcResult.data.error_code,
-          });
-        }
+        requireCommitted(rpcResult, VERSION_COMMITTED_CONFLICTS);
         if (!isReclassifyResult(rpcResult.data)) {
           throw dependencyUnavailableError();
         }
@@ -549,15 +528,7 @@ export function createHandler(
             p_body: body,
           },
         });
-        if (rpcResult.error !== null) {
-          throw mapRpcFailure(rpcResult.error);
-        }
-        if (isVersionConflictUpdateResult(rpcResult.data)) {
-          throw mapRpcFailure({
-            code: "P0001",
-            message: rpcResult.data.error_code,
-          });
-        }
+        requireCommitted(rpcResult, VERSION_COMMITTED_CONFLICTS);
         if (!isRetryMetadataResult(rpcResult.data)) {
           throw dependencyUnavailableError();
         }
@@ -780,15 +751,7 @@ export function createHandler(
             p_body: body,
           },
         });
-        if (deleteResult.error !== null) {
-          throw mapRpcFailure(deleteResult.error);
-        }
-        if (isVersionConflictUpdateResult(deleteResult.data)) {
-          throw mapRpcFailure({
-            code: "P0001",
-            message: "VERSION_CONFLICT",
-          });
-        }
+        requireCommitted(deleteResult, VERSION_COMMITTED_CONFLICTS);
         if (!isDeleteItemResult(deleteResult.data, route.itemId)) {
           throw dependencyUnavailableError();
         }
@@ -823,24 +786,17 @@ export function createHandler(
       requireValidRequestId(hasValidIncomingRequestId);
       const rawBody = await readJson(request, MAX_ITEM_BODY_BYTES);
       const body = validateItemUpdateBody(rawBody);
-      const snapshotResult = await callCallerRpc(gateway, {
+      const snapshot = await loadItemUpdateSnapshot(
+        gateway,
         authorization,
-        functionName: "library_get_item",
-        args: { p_item_id: route.itemId },
-      });
+        route.itemId,
+      );
       let prepared: PreparedItemUpdate | null = null;
-      if (snapshotResult.error !== null) {
-        if (!isRpcGuard(snapshotResult.error, "ITEM_NOT_FOUND")) {
-          throw mapRpcFailure(snapshotResult.error);
-        }
-      } else {
-        if (!isItemUpdateSnapshot(snapshotResult.data)) {
-          throw dependencyUnavailableError();
-        }
+      if (snapshot !== null) {
         const selectedCategories = await categoriesForUpdate(
           gateway,
           verification.userId,
-          snapshotResult.data,
+          snapshot,
           body,
         );
         // With an unknown category the database decides: it replays a request
@@ -848,7 +804,7 @@ export function createHandler(
         if (selectedCategories !== null) {
           try {
             prepared = await prepareItemUpdate(
-              snapshotResult.data,
+              snapshot,
               body,
               selectedCategories,
             );
@@ -867,15 +823,7 @@ export function createHandler(
           prepared,
         })
       );
-      if (updateResult.error !== null) {
-        throw mapRpcFailure(updateResult.error);
-      }
-      if (isVersionConflictUpdateResult(updateResult.data)) {
-        throw mapRpcFailure({
-          code: "P0001",
-          message: updateResult.data.error_code,
-        });
-      }
+      requireCommitted(updateResult, VERSION_COMMITTED_CONFLICTS);
       if (!isUpdateResult(updateResult.data)) {
         throw dependencyUnavailableError();
       }
@@ -1723,26 +1671,29 @@ async function loadItemUpdateSnapshot(
   return result.data;
 }
 
+/** Throws for a failed RPC and for a conflict the database stored for replay. */
+function requireCommitted(
+  rpcResult: RpcResult,
+  storedConflicts: ReadonlySet<string>,
+): void {
+  if (rpcResult.error !== null) {
+    throw mapRpcFailure(rpcResult.error);
+  }
+  if (isCommittedConflictResult(rpcResult.data, storedConflicts)) {
+    throw mapRpcFailure({
+      code: "P0001",
+      message: rpcResult.data.error_code,
+    });
+  }
+}
+
 function reserveAssetResponse(
   rpcResult: RpcResult,
   ownerId: string,
   itemId: string,
   requestId: string,
 ): Response {
-  if (rpcResult.error !== null) {
-    throw mapRpcFailure(rpcResult.error);
-  }
-  if (
-    isCommittedConflictResult(
-      rpcResult.data,
-      RESERVE_ASSET_COMMITTED_CONFLICTS,
-    )
-  ) {
-    throw mapRpcFailure({
-      code: "P0001",
-      message: rpcResult.data.error_code,
-    });
-  }
+  requireCommitted(rpcResult, RESERVE_ASSET_COMMITTED_CONFLICTS);
   if (
     !isReserveAssetResult(rpcResult.data) ||
     rpcResult.data.object_path !==
@@ -1769,15 +1720,7 @@ function assetItemMutationResponse(
   itemId: string,
   requestId: string,
 ): Response {
-  if (rpcResult.error !== null) {
-    throw mapRpcFailure(rpcResult.error);
-  }
-  if (isCommittedConflictResult(rpcResult.data, allowedConflicts)) {
-    throw mapRpcFailure({
-      code: "P0001",
-      message: rpcResult.data.error_code,
-    });
-  }
+  requireCommitted(rpcResult, allowedConflicts);
   if (
     !isAssetItemResult(rpcResult.data) ||
     rpcResult.data.item.id.toLowerCase() !== itemId.toLowerCase()
@@ -1792,20 +1735,7 @@ function deleteAssetResponse(
   assetId: string,
   requestId: string,
 ): Response {
-  if (rpcResult.error !== null) {
-    throw mapRpcFailure(rpcResult.error);
-  }
-  if (
-    isCommittedConflictResult(
-      rpcResult.data,
-      DELETE_ASSET_COMMITTED_CONFLICTS,
-    )
-  ) {
-    throw mapRpcFailure({
-      code: "P0001",
-      message: rpcResult.data.error_code,
-    });
-  }
+  requireCommitted(rpcResult, DELETE_ASSET_COMMITTED_CONFLICTS);
   if (
     !isDeleteAssetResult(rpcResult.data) ||
     rpcResult.data.asset_id.toLowerCase() !== assetId.toLowerCase()
@@ -1824,18 +1754,10 @@ function categoryMutationResponse(
   expectedStatus: 200 | 201,
   requestId: string,
 ): Response {
-  if (rpcResult.error !== null) {
-    throw mapRpcFailure(rpcResult.error);
-  }
   const allowedConflicts = expectedStatus === 201
     ? CREATE_CATEGORY_COMMITTED_CONFLICTS
     : RENAME_CATEGORY_COMMITTED_CONFLICTS;
-  if (isCommittedConflictResult(rpcResult.data, allowedConflicts)) {
-    throw mapRpcFailure({
-      code: "P0001",
-      message: rpcResult.data.error_code,
-    });
-  }
+  requireCommitted(rpcResult, allowedConflicts);
   if (!isCategoryMutationResult(rpcResult.data, expectedStatus)) {
     throw dependencyUnavailableError();
   }
@@ -1846,15 +1768,7 @@ function itemMutationResponse(
   rpcResult: RpcResult,
   requestId: string,
 ): Response {
-  if (rpcResult.error !== null) {
-    throw mapRpcFailure(rpcResult.error);
-  }
-  if (isVersionConflictUpdateResult(rpcResult.data)) {
-    throw mapRpcFailure({
-      code: "P0001",
-      message: rpcResult.data.error_code,
-    });
-  }
+  requireCommitted(rpcResult, VERSION_COMMITTED_CONFLICTS);
   if (!isUpdateResult(rpcResult.data)) {
     throw dependencyUnavailableError();
   }
@@ -2235,13 +2149,6 @@ function isUpdateResult(
   value: unknown,
 ): value is { http_status: 200; item: object } {
   return isObject(value) && value.http_status === 200 && isObject(value.item);
-}
-
-function isVersionConflictUpdateResult(
-  value: unknown,
-): value is { http_status: 409; error_code: "VERSION_CONFLICT" } {
-  return isCommittedConflictResult(value, VERSION_COMMITTED_CONFLICTS) &&
-    value.error_code === "VERSION_CONFLICT";
 }
 
 function isCommittedConflictResult(

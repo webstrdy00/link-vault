@@ -18,7 +18,6 @@ import {
   type CompleteClassificationCall,
   createClassificationHandler,
   type FailClassificationCall,
-  isInternalClassificationPath,
   runClassificationBatch,
 } from "./classification-worker.ts";
 import {
@@ -32,6 +31,7 @@ import {
 } from "./asset-service.ts";
 import type { RpcResult } from "./shared.ts";
 import { byteStream } from "./test-support.ts";
+import { isInternalPath } from "./shared.ts";
 
 const VALID_REQUEST_ID = "5e51d680-b8d8-4f7a-a29f-d764f2965aa2";
 const VALID_ITEM_ID = "3d8752d2-47bb-4f4c-b2c7-7a3590eb02a9";
@@ -49,7 +49,7 @@ Deno.test("private worker routing matches the configured versioned deployment pa
       "/library-api/v1/internal/classify",
       "/functions/v1/library-api/v1/internal/classify",
     ]
-  ) assertEquals(isInternalClassificationPath(path), true);
+  ) assertEquals(isInternalPath(path, "classify"), true);
   for (
     const path of [
       "/internal/classify",
@@ -58,7 +58,7 @@ Deno.test("private worker routing matches the configured versioned deployment pa
       "/v1/internal/classify/extra",
       "/v1/items",
     ]
-  ) assertEquals(isInternalClassificationPath(path), false);
+  ) assertEquals(isInternalPath(path, "classify"), false);
 });
 
 class FakeGateway implements MemberGateway {

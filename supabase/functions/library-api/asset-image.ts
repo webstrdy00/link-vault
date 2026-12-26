@@ -368,22 +368,13 @@ function inspectWebp(bytes: Uint8Array): InspectedImage {
       animated ||= (bytes[dataStart] & 0x02) !== 0;
       width = readU24Le(bytes, dataStart + 4) + 1;
       height = readU24Le(bytes, dataStart + 7) + 1;
-    } else if (type === "VP8 ") {
+    } else if (type === "VP8 " || type === "VP8L") {
       if (sawImagePayload) {
         throw new AssetImageError("INVALID_IMAGE");
       }
-      const dimensions = inspectVp8Dimensions(bytes, dataStart, length);
-      if (extended) {
-        requireMatchingDimensions(width, height, dimensions);
-      } else {
-        ({ width, height } = dimensions);
-      }
-      sawImagePayload = true;
-    } else if (type === "VP8L") {
-      if (sawImagePayload) {
-        throw new AssetImageError("INVALID_IMAGE");
-      }
-      const dimensions = inspectVp8lDimensions(bytes, dataStart, length);
+      const dimensions = type === "VP8 "
+        ? inspectVp8Dimensions(bytes, dataStart, length)
+        : inspectVp8lDimensions(bytes, dataStart, length);
       if (extended) {
         requireMatchingDimensions(width, height, dimensions);
       } else {

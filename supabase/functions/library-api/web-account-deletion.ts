@@ -8,7 +8,7 @@ import {
   MAX_ACCOUNT_DELETE_BODY_BYTES,
   parseAccountDeletionBody,
 } from "./account-deletion.ts";
-import { isUuid, type RpcResult } from "./shared.ts";
+import { isUuid, type RpcResult, sha256Hex } from "./shared.ts";
 
 export const WEB_ACCOUNT_ORIGIN = "https://linkfilebox.com";
 const encoder = new TextEncoder();
@@ -115,7 +115,7 @@ export class WebAccountDeletionService {
     const result = await this.call("library_web_account_challenge", {
       p_request_id: requestId,
       p_purpose: purpose,
-      p_nonce_hash: await sha256(nonce),
+      p_nonce_hash: await sha256Hex(nonce),
     });
     if (
       result.http_status !== 201 ||
@@ -142,7 +142,7 @@ export class WebAccountDeletionService {
       );
     }
     // Digest the token, never persist it. The purpose prevents cross-endpoint replay.
-    const requestHash = await sha256(JSON.stringify({
+    const requestHash = await sha256Hex(JSON.stringify({
       purpose,
       challenge_id: body.challenge_id.toLowerCase(),
       google_id_token: body.google_id_token,
@@ -186,7 +186,7 @@ export class WebAccountDeletionService {
       await this.call("library_web_account_finish", {
         ...args,
         p_google_subject: proof.subject,
-        p_nonce_hash: await sha256(proof.nonce),
+        p_nonce_hash: await sha256Hex(proof.nonce),
       }),
       purpose,
     );
@@ -537,12 +537,4 @@ function unavailable(): WebAccountError {
     RPC_ERRORS.DEPENDENCY_UNAVAILABLE[1],
     true,
   );
-}
-async function sha256(value: string): Promise<string> {
-  return Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", encoder.encode(value)),
-    ),
-    (v) => v.toString(16).padStart(2, "0"),
-  ).join("");
 }

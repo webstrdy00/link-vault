@@ -212,12 +212,6 @@ async function reportFailure(
   }
 }
 
-export function isInternalClassificationPath(pathname: string): boolean {
-  return pathname === "/v1/internal/classify" ||
-    pathname === "/library-api/v1/internal/classify" ||
-    pathname === "/functions/v1/library-api/v1/internal/classify";
-}
-
 export function createClassificationHandler(
   gateway: ClassificationGateway,
   serviceRoleKey: string,

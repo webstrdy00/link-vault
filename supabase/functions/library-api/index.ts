@@ -7,25 +7,21 @@ import {
 import {
   type ClassificationGateway,
   createClassificationHandler,
-  isInternalClassificationPath,
   runClassificationBatch,
 } from "./classification-worker.ts";
 import { createHandler, type MemberGateway, type RpcCall } from "./handler.ts";
 import {
   createMetadataHandler,
-  isInternalMetadataPath,
   type MetadataGateway,
   runMetadataBatch,
 } from "./metadata-worker.ts";
 import {
   createAssetCleanupHandler,
-  isInternalAssetCleanupPath,
   readBoundedAssetResponse,
   runAssetCleanupBatch,
 } from "./asset-service.ts";
 import {
   createMaintenanceHandler,
-  isInternalMaintenancePath,
   type MaintenanceGateway,
   runDeletionBatch,
 } from "./deletion-worker.ts";
@@ -37,6 +33,7 @@ import {
   type WebAccountGateway,
 } from "./web-account-deletion.ts";
 import type { JobBatchResult, RpcResult } from "./shared.ts";
+import { isInternalPath } from "./shared.ts";
 
 const supabaseUrl = requiredEnv("SUPABASE_URL");
 const supabaseAnonKey = requiredEnv("SUPABASE_ANON_KEY");
@@ -536,16 +533,16 @@ Deno.serve((request) => {
   if (isWebAccountDeletionPath(pathname)) {
     return webAccountHandler(request);
   }
-  if (isInternalClassificationPath(pathname)) {
+  if (isInternalPath(pathname, "classify")) {
     return classificationHandler(request);
   }
-  if (isInternalMetadataPath(pathname)) {
+  if (isInternalPath(pathname, "metadata")) {
     return metadataHandler(request);
   }
-  if (isInternalAssetCleanupPath(pathname)) {
+  if (isInternalPath(pathname, "assets-cleanup")) {
     return assetCleanupHandler(request);
   }
-  if (isInternalMaintenancePath(pathname)) {
+  if (isInternalPath(pathname, "maintenance")) {
     return maintenanceHandler(request);
   }
   return publicHandler(request);

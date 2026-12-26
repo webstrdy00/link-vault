@@ -9,7 +9,6 @@ import {
   createAssetCleanupHandler,
   type DownloadAssetObjectCall,
   type FailAssetCleanupCall,
-  isInternalAssetCleanupPath,
   type LookupAssetCall,
   prepareAssetIndex,
   readActiveAssetContent,
@@ -22,6 +21,7 @@ import {
 import type { ItemUpdateSnapshot } from "./item-preparation.ts";
 import type { RpcResult } from "./shared.ts";
 import { byteStream, fromBase64 } from "./test-support.ts";
+import { isInternalPath } from "./shared.ts";
 
 const OWNER_ID = "0a6c0d3a-0f92-4608-9a32-dad06348d885";
 const ITEM_ID = "3d8752d2-47bb-4f4c-b2c7-7a3590eb02a9";
@@ -406,9 +406,9 @@ Deno.test("internal asset cleanup endpoint uses exact path, service auth, and li
       "/library-api/v1/internal/assets-cleanup",
       "/functions/v1/library-api/v1/internal/assets-cleanup",
     ]
-  ) assertEquals(isInternalAssetCleanupPath(path), true);
+  ) assertEquals(isInternalPath(path, "assets-cleanup"), true);
   assertEquals(
-    isInternalAssetCleanupPath("/v1/internal/assets-cleanup/extra"),
+    isInternalPath("/v1/internal/assets-cleanup/extra", "assets-cleanup"),
     false,
   );
 

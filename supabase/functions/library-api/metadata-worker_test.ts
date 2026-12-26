@@ -10,13 +10,13 @@ import {
   type CompleteMetadataCall,
   createMetadataHandler,
   type FailMetadataCall,
-  isInternalMetadataPath,
   type MetadataCompletionResult,
   type MetadataFetcher,
   type MetadataGateway,
   runMetadataBatch,
 } from "./metadata-worker.ts";
 import type { JobBatchResult, RpcResult } from "./shared.ts";
+import { isInternalPath } from "./shared.ts";
 
 const JOB_ID = "3d8752d2-47bb-4f4c-b2c7-7a3590eb02a9";
 const LEASE_TOKEN = "5e51d680-b8d8-4f7a-a29f-d764f2965aa2";
@@ -392,7 +392,7 @@ Deno.test("internal metadata endpoint uses exact service auth and a strict bound
       "/functions/v1/library-api/v1/internal/metadata",
     ]
   ) {
-    assertEquals(isInternalMetadataPath(path), true);
+    assertEquals(isInternalPath(path, "metadata"), true);
   }
   for (
     const path of [
@@ -402,7 +402,7 @@ Deno.test("internal metadata endpoint uses exact service auth and a strict bound
       "/v1/items",
     ]
   ) {
-    assertEquals(isInternalMetadataPath(path), false);
+    assertEquals(isInternalPath(path, "metadata"), false);
   }
 
   const gateway = new FakeMetadataGateway();

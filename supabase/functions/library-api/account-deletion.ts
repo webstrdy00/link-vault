@@ -6,7 +6,13 @@ import {
   jwtVerify,
   type JWTVerifyGetKey,
 } from "jose";
-import { isObject, isUuid, type RpcFailure, type RpcResult } from "./shared.ts";
+import {
+  isObject,
+  isUuid,
+  type RpcFailure,
+  type RpcResult,
+  sha256Hex,
+} from "./shared.ts";
 
 const GOOGLE_JWKS_URL = new URL(
   "https://www.googleapis.com/oauth2/v3/certs",
@@ -619,14 +625,6 @@ function isTimestamp(value: unknown): value is string {
 
 function encodedLength(value: string): number {
   return encoder.encode(value).byteLength;
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
-  return Array.from(
-    new Uint8Array(digest),
-    (byte) => byte.toString(16).padStart(2, "0"),
-  ).join("");
 }
 
 export function base64Url(bytes: Uint8Array): string {

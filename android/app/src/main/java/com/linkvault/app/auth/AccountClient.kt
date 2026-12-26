@@ -225,21 +225,31 @@ class AccountClient(
         try {
             sessionBoundary.locked {
                 requireGeneration(expectedGeneration)
-                auth.signInWith(IDToken) {
-                    provider = Google
-                    this.idToken = idToken
-                    nonce = rawNonce
+                val previousToken = auth.currentSessionOrNull()?.accessToken
+                var accepted = false
+                try {
+                    auth.signInWith(IDToken) {
+                        provider = Google
+                        this.idToken = idToken
+                        nonce = rawNonce
+                    }
+                    val ownerId = auth.currentUserOrNull()?.id ?: throw invalidSdkSession()
+                    prepareLocalOwner(ownerId)
+                    commitIdentity(ownerId)
+                    accepted = true
+                } finally {
+                    // The SDK has already stored the session; keeping it would sign the member in
+                    // on the next launch even though this attempt was cancelled or failed.
+                    if (!accepted && auth.currentSessionOrNull()?.accessToken != previousToken) {
+                        withContext(NonCancellable) { auth.clearSession() }
+                        clearCurrent()
+                    }
                 }
-                val ownerId = auth.currentUserOrNull()?.id ?: run {
-                    auth.clearSession()
-                    clearCurrent()
-                    throw invalidSdkSession()
-                }
-                prepareLocalOwner(ownerId)
-                commitIdentity(ownerId)
             }
         } catch (error: SessionBoundaryChangedException) {
             throw sessionChanged()
+        } catch (error: AccountClientException) {
+            throw error
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             throw AccountClientException(
@@ -1418,10 +1428,8 @@ class AccountClient(
         response: RawResponse,
         envelope: ApiErrorEnvelope? = decodeApiError(response.body),
     ) = AccountClientException(
-        message = envelope?.error?.message
-            ?.takeIf(String::isNotBlank)
-            ?.take(MAX_ERROR_MESSAGE_LENGTH)
-            ?: "요청을 처리하지 못했어요. (HTTP ${response.status.value})",
+        // The server explains errors in English for developers; screens word known codes themselves.
+        message = "요청을 처리하지 못했어요. (HTTP ${response.status.value})",
         retryable = envelope?.error?.retryable ?: (response.status.value >= 500),
         code = envelope?.error?.code,
         requestId = envelope?.requestId,
@@ -1547,7 +1555,6 @@ class AccountClient(
         const val PROFILE_ACTIVE = "active"
         const val PROFILE_PENDING = "pending_approval"
         const val PROFILE_DELETING = "deleting"
-        const val MAX_ERROR_MESSAGE_LENGTH = 300
         const val MAX_ERROR_BODY_BYTES = 64 * 1024
         const val AUTH_REQUEST_TIMEOUT_SECONDS = 15
         const val AUTH_SESSION_OPERATION_TIMEOUT_MILLIS = 16_000L
@@ -2365,7 +2372,6 @@ private data class ApiErrorEnvelope(
 @Serializable
 private data class ApiErrorResponse(
     val code: String,
-    val message: String,
     val retryable: Boolean,
 )
 

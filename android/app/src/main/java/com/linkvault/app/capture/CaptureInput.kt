@@ -1,7 +1,6 @@
 package com.linkvault.app.capture
 
-import java.net.URI
-import java.net.URISyntaxException
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Pure URL extraction and validation for text received by the Android share surface. */
 object CaptureInput {
@@ -9,7 +8,7 @@ object CaptureInput {
     const val MAX_INPUT_LENGTH = 20_000
 
     private val urlPattern = Regex(
-        pattern = """(?i)(?<![\p{L}\p{N}_./+\-])https?://[^\s<>\"“”]+""",
+        pattern = """(?i)(?<![a-z0-9_/+\-])https?://[^\s<>\"“”]+""",
     )
 
     fun parse(text: String): ParseResult {
@@ -38,33 +37,27 @@ object CaptureInput {
         if (candidate.length > MAX_URL_LENGTH) {
             return UrlValidation.Invalid(InvalidUrlReason.TOO_LONG)
         }
-        if (candidate.isEmpty()) {
-            return UrlValidation.Invalid(InvalidUrlReason.MALFORMED)
-        }
+        return webUrlIssue(candidate)?.let { UrlValidation.Invalid(it) } ?: UrlValidation.Valid(candidate)
+    }
 
-        val uri = try {
-            URI(candidate)
-        } catch (_: URISyntaxException) {
-            return UrlValidation.Invalid(InvalidUrlReason.MALFORMED)
+    /** Accepts what the server's WHATWG parser accepts; java.net.URI rejects `|`, `^` and IDN hosts. */
+    internal fun webUrlIssue(url: String): InvalidUrlReason? {
+        if (url.isEmpty() || url.any(Char::isWhitespace) || '\\' in url) {
+            return InvalidUrlReason.MALFORMED
         }
-
         if (
-            !uri.scheme.equals("http", ignoreCase = true) &&
-            !uri.scheme.equals("https", ignoreCase = true)
+            !url.startsWith("http://", ignoreCase = true) &&
+            !url.startsWith("https://", ignoreCase = true)
         ) {
-            return UrlValidation.Invalid(InvalidUrlReason.UNSUPPORTED_SCHEME)
+            return InvalidUrlReason.UNSUPPORTED_SCHEME
         }
-        if (uri.rawUserInfo != null) {
-            return UrlValidation.Invalid(InvalidUrlReason.USER_INFO_NOT_ALLOWED)
+        val authority = url.substringAfter("://").takeWhile { it !in "/?#" }
+        return when {
+            '@' in authority -> InvalidUrlReason.USER_INFO_NOT_ALLOWED
+            authority.isEmpty() || authority.startsWith(':') -> InvalidUrlReason.HOST_REQUIRED
+            url.toHttpUrlOrNull() == null -> InvalidUrlReason.MALFORMED
+            else -> null
         }
-        if (uri.host.isNullOrBlank()) {
-            return UrlValidation.Invalid(InvalidUrlReason.HOST_REQUIRED)
-        }
-        if (uri.port !in -1..65_535) {
-            return UrlValidation.Invalid(InvalidUrlReason.MALFORMED)
-        }
-
-        return UrlValidation.Valid(candidate)
     }
 
     private fun trimSharedTextPunctuation(value: String): String {

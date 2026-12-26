@@ -138,7 +138,7 @@ class AttachmentSchedulingTest {
         }
         val running = enqueueReady()
         driver.setAllConstraintsMet(running.id)
-        awaitCondition("first upload entered") { entered.isCompleted }
+        awaitCondition({ "first upload entered" }) { entered.isCompleted }
         awaitState(running.id, WorkInfo.State.RUNNING)
         val lease = database.attachmentDao().find(first.operationId)!!
         assertTrue(lease.leaseToken != null)
@@ -449,17 +449,17 @@ class AttachmentSchedulingTest {
 
     private fun awaitRemoved(id: UUID) {
         // WorkManager 2.9.1 REPLACE cancels and deletes the old unique-work row.
-        awaitCondition("$id removed by replacement") { infoOrNull(id) == null }
+        awaitCondition({ "$id removed by replacement" }) { infoOrNull(id) == null }
     }
 
     private fun awaitState(id: UUID, state: WorkInfo.State) {
-        awaitCondition("$id reached $state; current=${info(id)}") { info(id).state == state }
+        awaitCondition({ "$id reached $state; current=${info(id)}" }) { info(id).state == state }
     }
 
-    private fun awaitCondition(message: String, predicate: () -> Boolean) {
+    private fun awaitCondition(message: () -> String, predicate: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS)
         while (!predicate()) {
-            check(SystemClock.elapsedRealtime() < deadline) { message }
+            check(SystemClock.elapsedRealtime() < deadline, message)
             SystemClock.sleep(10L)
         }
     }

@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets
 import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import kotlinx.serialization.SerialName
@@ -304,6 +305,14 @@ private fun discoveryWordCount(value: String): Int {
     }
     return count
 }
+
+/** The picker throws when its initial date falls outside [yearRange]. */
+internal fun datePickerInitialMillis(value: String, yearRange: IntRange): Long? =
+    runCatching { LocalDate.parse(value.trim()) }.getOrNull()
+        ?.takeIf { it.year in yearRange }
+        ?.atStartOfDay(ZoneOffset.UTC)
+        ?.toInstant()
+        ?.toEpochMilli()
 
 private fun parseInputDate(
     value: String,

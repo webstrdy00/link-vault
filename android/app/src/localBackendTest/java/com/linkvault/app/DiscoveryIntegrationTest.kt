@@ -414,7 +414,7 @@ class DiscoveryIntegrationTest {
     }
 
     private fun Throwable.fixedDiagnosticCode(): String =
-        (this as? AccountClientException)?.code.fixedDiagnosticCode()
+        (this as? AccountClientException)?.code?.fixedDiagnosticCode() ?: "OTHER"
 
     private fun String?.fixedDiagnosticCode(): String = when (this) {
         null -> "NONE"

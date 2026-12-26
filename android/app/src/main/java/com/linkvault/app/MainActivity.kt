@@ -73,8 +73,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
-import com.linkvault.app.attachment.IncomingImageCaptureException
-import com.linkvault.app.attachment.IncomingImageCaptureFailure
 import com.linkvault.app.auth.AccountScreen
 import com.linkvault.app.capture.CaptureInput
 import com.linkvault.app.capture.InvalidUrlReason
@@ -87,20 +85,17 @@ import com.linkvault.app.ui.StatusMessage
 import com.linkvault.app.ui.VaultTheme
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var capture by mutableStateOf(IncomingCapture())
     private var nextSequence by mutableIntStateOf(0)
-    private var imageCaptureError by mutableStateOf<String?>(null)
-    private var imageCaptureJob: Job? = null
-    private var imageCaptureRevision = 0L
     private var draftTouched = false
     private var recoveryError by mutableStateOf<String?>(null)
     private var handledLogoutGeneration = 0L
     private val app get() = application as LinkVaultApplication
     private val privateSessionStoreViewModel: PrivateSessionStoreViewModel by viewModels()
+    private val imageCapture: IncomingImageCaptureViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val currentLogout = app.logoutGeneration.value
@@ -114,17 +109,19 @@ class MainActivity : ComponentActivity() {
         capture = readIncomingCapture(intent, sequence = 0)
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (fromHistory && savedInstanceState == null) capture = IncomingCapture()
-        if (capture.isExternalShare && !staleState && savedInstanceState == null && !fromHistory) {
+        val receivesShare =
+            capture.isExternalShare && !staleState && savedInstanceState == null && !fromHistory
+        if (receivesShare) receiveIncomingImages(capture)
+        if (receivesShare && !capture.keepsDraft) {
             draftTouched = true
             app.persistCapture(capture.text, null)
-            receiveIncomingImages(capture)
         } else if (savedInstanceState == null || staleState) {
             lifecycleScope.launch {
                 try {
                     val pending = app.outboxRepository.readDraft(LinkVaultApplication.CAPTURE_DRAFT_ID)
                     if (!draftTouched && capture.sequence == 0 && pending != null) {
                         nextSequence += 1
-                        capture = IncomingCapture(
+                        capture = capture.copy(
                             text = pending.text,
                             selectedUrl = pending.selectedUrl,
                             isRestoredDraft = true,
@@ -151,6 +148,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.discardExpiredIncomingImage()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putLong("capture_logout_generation", handledLogoutGeneration)
@@ -163,7 +165,7 @@ class MainActivity : ComponentActivity() {
         draftTouched = true
         nextSequence += 1
         capture = readIncomingCapture(intent, sequence = nextSequence)
-        app.persistCapture(capture.text, null)
+        if (!capture.keepsDraft) app.persistCapture(capture.text, null)
         receiveIncomingImages(capture)
     }
 
@@ -281,10 +283,7 @@ class MainActivity : ComponentActivity() {
                 closePrivateRoutes()
                 inputLimitExceeded = false
                 openError = null
-                imageCaptureError = null
-                imageCaptureRevision += 1
-                imageCaptureJob?.cancel()
-                imageCaptureJob = null
+                imageCapture.reset()
                 selectedSharedImageIndex = null
                 draftTouched = true
                 nextSequence += 1
@@ -296,9 +295,13 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(capture.sequence) {
             if (capture.sequence > 0) {
-                input = capture.text
-                selectedUrl = capture.selectedUrl
-                inputLimitExceeded = capture.text.length > CaptureInput.MAX_INPUT_LENGTH
+                if (capture.keepsDraft) {
+                    discardAcceptedCapture()
+                } else {
+                    input = capture.text
+                    selectedUrl = capture.selectedUrl
+                    inputLimitExceeded = capture.text.length > CaptureInput.MAX_INPUT_LENGTH
+                }
                 openError = null
                 selectedSharedImageIndex = if (capture.imageUris.size == 1) 0 else null
                 if (capture.isExternalShare) {
@@ -328,8 +331,7 @@ class MainActivity : ComponentActivity() {
         val snackbarHostState = remember { SnackbarHostState() }
         val snackbarScope = rememberCoroutineScope()
         val openFromLibrary: (String) -> Unit = { url ->
-            openError = onOpenOriginal(url)
-            openError?.let { message ->
+            onOpenOriginal(url)?.let { message ->
                 snackbarScope.launch { snackbarHostState.showSnackbar(message) }
             }
         }
@@ -438,12 +440,12 @@ class MainActivity : ComponentActivity() {
                         },
                         onImageSelected = { index ->
                             selectedSharedImageIndex = index
-                            imageCaptureError = null
+                            imageCapture.clearError()
                         },
                         onImportImage = { index ->
-                            capture.imageUris.getOrNull(index)?.let(::copyIncomingImage)
+                            capture.imageUris.getOrNull(index)?.let(imageCapture::capture)
                         },
-                        imageError = imageCaptureError,
+                        imageError = imageCapture.error,
                         onAttachImportedImage = { url, sharedText ->
                             openSaveFlow(url, sharedText)
                         },
@@ -538,6 +540,7 @@ class MainActivity : ComponentActivity() {
                         AccountScreen(
                             client = app.accountClient,
                             outbox = app.outboxRepository,
+                            attachments = app.attachmentRepository,
                             onOpenPrivacy = { showPrivacy = true },
                         )
                     }
@@ -968,58 +971,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receiveIncomingImages(incoming: IncomingCapture) {
-        imageCaptureRevision += 1
-        imageCaptureJob?.cancel()
-        imageCaptureJob = null
-        imageCaptureError = null
+        imageCapture.reset()
         if (incoming.isImageShare && incoming.imageUris.size == 1) {
-            copyIncomingImage(incoming.imageUris.single())
+            imageCapture.capture(incoming.imageUris.single())
         }
     }
-
-    private fun copyIncomingImage(uri: Uri) {
-        imageCaptureRevision += 1
-        val revision = imageCaptureRevision
-        imageCaptureJob?.cancel()
-        imageCaptureError = null
-        val expectedGeneration = app.incomingImageStore.generation()
-        imageCaptureJob = lifecycleScope.launch {
-            try {
-                app.incomingImageStore.capture(uri, expectedGeneration)
-                if (revision == imageCaptureRevision) imageCaptureError = null
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: IncomingImageCaptureException) {
-                if (revision == imageCaptureRevision &&
-                    error.reason != IncomingImageCaptureFailure.STALE_CAPTURE
-                ) {
-                    imageCaptureError = incomingImageErrorMessage(error.reason)
-                }
-            } catch (_: Exception) {
-                if (revision == imageCaptureRevision) {
-                    imageCaptureError = "공유 이미지를 앱의 임시 보관소에 저장하지 못했어요."
-                }
-            }
-        }
-    }
-
-    private fun incomingImageErrorMessage(reason: IncomingImageCaptureFailure): String =
-        when (reason) {
-            IncomingImageCaptureFailure.INVALID_URI ->
-                "공유한 이미지를 불러올 수 없어요. 원래 앱에서 다시 공유해 주세요."
-            IncomingImageCaptureFailure.UNSUPPORTED_MIME_TYPE ->
-                "PNG, JPEG 또는 WebP 이미지만 가져올 수 있어요."
-            IncomingImageCaptureFailure.SOURCE_UNAVAILABLE ->
-                "공유 이미지를 읽을 수 없어요. 원본 앱에서 다시 공유해 주세요."
-            IncomingImageCaptureFailure.SOURCE_TOO_LARGE ->
-                "공유 이미지는 10MB 이하만 가져올 수 있어요."
-            IncomingImageCaptureFailure.STORAGE_UNAVAILABLE ->
-                "공유 이미지를 앱의 임시 보관소에 저장하지 못했어요."
-            IncomingImageCaptureFailure.STALE_CAPTURE -> ""
-        }
 
     private fun openOriginal(url: String): String? = try {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url).normalizeScheme()))
         null
     } catch (_: ActivityNotFoundException) {
         "이 링크를 열 수 있는 앱이 없어요."
@@ -1100,7 +1059,10 @@ private data class IncomingCapture(
     val isExternalShare: Boolean = false,
     val isRestoredDraft: Boolean = false,
     val sequence: Int = 0,
-)
+) {
+    /** An image without text adds to the link being written instead of replacing it. */
+    val keepsDraft: Boolean get() = isImageShare && text.isBlank()
+}
 
 internal data class PrivateSessionIdentity(
     val generation: Long,

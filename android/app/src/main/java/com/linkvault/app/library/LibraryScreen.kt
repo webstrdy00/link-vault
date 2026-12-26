@@ -141,19 +141,15 @@ fun LibraryScreen(
     val onBackFromDetail =
         if (initialItemId != null) onBack else libraryViewModel::closeDetail
     var confirmDiscardEdit by rememberSaveable { mutableStateOf(false) }
-    val leaveEdit: () -> Unit = {
-        if (state.edit?.hasUnsavedChanges == true) {
-            confirmDiscardEdit = true
-        } else {
-            libraryViewModel.cancelEdit()
-        }
-    }
+    val backAction = state.backAction()
     val navigateBack: () -> Unit = {
-        when {
-            state.edit != null -> leaveEdit()
-            state.delete != null -> libraryViewModel.cancelDeleteConfirmation()
-            state.detail !is LibraryDetailState.None -> onBackFromDetail()
-            else -> onBack()
+        when (backAction) {
+            LibraryBackAction.CONFIRM_DISCARD_EDIT -> confirmDiscardEdit = true
+            LibraryBackAction.CANCEL_EDIT -> libraryViewModel.cancelEdit()
+            LibraryBackAction.CANCEL_DELETE -> libraryViewModel.cancelDeleteConfirmation()
+            LibraryBackAction.CLOSE_DETAIL -> onBackFromDetail()
+            LibraryBackAction.LEAVE -> onBack()
+            LibraryBackAction.WAIT -> Unit
         }
     }
     BackHandler(
@@ -198,10 +194,12 @@ fun LibraryScreen(
                     title = when {
                         state.edit != null -> "제목·메모 수정"
                         state.detail !is LibraryDetailState.None -> "링크 상세"
+                        initialItemId != null -> "보관함"
                         else -> "링크 저장"
                     },
                     navigationLabel = when {
-                        state.edit != null || state.delete != null -> "상세로 돌아가기"
+                        backAction != LibraryBackAction.CLOSE_DETAIL &&
+                            backAction != LibraryBackAction.LEAVE -> "상세로 돌아가기"
                         initialItemId != null -> "검색 결과로 돌아가기"
                         state.detail !is LibraryDetailState.None -> "보관함 목록으로 돌아가기"
                         saveAccepted -> "보관함으로 돌아가기"
@@ -300,6 +298,8 @@ fun LibraryScreen(
                                         onReconfirmSave = libraryViewModel::reconfirmExpiredSave,
                                         onLoadLatest = libraryViewModel::loadLatestForEdit,
                                         onLoadLatestDelete = libraryViewModel::loadLatestForDelete,
+                                        onOpenItem = (libraryViewModel::openDetail)
+                                            .takeIf { state.detail is LibraryDetailState.None },
                                     )
                                     HorizontalDivider()
                                 }
@@ -361,7 +361,7 @@ fun LibraryScreen(
                                         onEditTitleChange = libraryViewModel::updateEditTitle,
                                         onEditNoteChange = libraryViewModel::updateEditNote,
                                         onSaveEdit = libraryViewModel::saveEdit,
-                                        onCancelEdit = leaveEdit,
+                                        onCancelEdit = navigateBack,
                                         onLoadLatest = libraryViewModel::loadLatestForEdit,
                                         onConfirmAgain = libraryViewModel::confirmEditAgain,
                                         onCancelDelete = libraryViewModel::cancelDeleteConfirmation,
@@ -790,6 +790,7 @@ private fun OutboxContent(
     onReconfirmSave: (String) -> Unit,
     onLoadLatest: () -> Unit,
     onLoadLatestDelete: () -> Unit,
+    onOpenItem: ((String) -> Unit)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -828,6 +829,17 @@ private fun OutboxContent(
                             Text(message, color = MaterialTheme.colorScheme.error)
                         }
                     }
+                    if (onOpenItem != null && entry.method != "POST" &&
+                        (entry.state == OutboxState.CONFLICT || entry.state == OutboxState.EXPIRED)
+                    ) {
+                        Button(
+                            onClick = { onOpenItem(entry.path.removePrefix("/items/")) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small,
+                        ) {
+                            Text("링크 열어 확인")
+                        }
+                    }
                     when (entry.state) {
                         OutboxState.FAILED -> {
                             Button(
@@ -852,7 +864,7 @@ private fun OutboxContent(
                             ) {
                                 Button(
                                     onClick = onLoadLatestDelete,
-                                    enabled = delete?.status !is LibraryDeleteStatus.LoadingLatest,
+                                    enabled = delete?.status is LibraryDeleteStatus.Blocked,
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = MaterialTheme.shapes.small,
                                 ) {
@@ -863,7 +875,7 @@ private fun OutboxContent(
                             ) {
                                 Button(
                                     onClick = onLoadLatest,
-                                    enabled = edit.status !is LibraryEditStatus.LoadingLatest,
+                                    enabled = edit.status is LibraryEditStatus.Blocked,
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = MaterialTheme.shapes.small,
                                 ) {
@@ -893,7 +905,7 @@ private fun OutboxContent(
                             ) {
                                 Button(
                                     onClick = onLoadLatestDelete,
-                                    enabled = delete?.status !is LibraryDeleteStatus.LoadingLatest,
+                                    enabled = delete?.status is LibraryDeleteStatus.Blocked,
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = MaterialTheme.shapes.small,
                                 ) {
@@ -902,7 +914,7 @@ private fun OutboxContent(
                             } else if (edit?.status?.requestIdForScreen() == entry.requestId) {
                                 Button(
                                     onClick = onLoadLatest,
-                                    enabled = edit.status !is LibraryEditStatus.LoadingLatest,
+                                    enabled = edit.status is LibraryEditStatus.Blocked,
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = MaterialTheme.shapes.small,
                                 ) {

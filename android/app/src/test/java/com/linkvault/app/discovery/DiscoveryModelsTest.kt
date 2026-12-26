@@ -5,13 +5,14 @@ import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
 class DiscoveryModelsTest {
     @Test
-    fun deletionFence_removesPrivateResultsAndDisclosureWithoutChangingServerPagination() {
+    fun deletionFence_removesPrivateResultsAndDisclosureAndMovesTheNextPageBack() {
         val deleted = LibraryItemSummary("deleted", url = "https://example.test/deleted")
         val retained = LibraryItemSummary("retained", url = "https://example.test/retained")
         val state = DiscoveryUiState(
@@ -27,13 +28,30 @@ class DiscoveryModelsTest {
         val filtered = state.withoutDeletedItems(setOf(deleted.id))
         assertEquals(listOf(retained), filtered.items)
         assertEquals(DiscoveryAliasDisclosure.None, filtered.aliasDisclosure)
-        assertEquals(20, filtered.nextOffset)
+        assertEquals(19, filtered.nextOffset)
         assertTrue(filtered.hasMore)
 
         val otherDisclosure = state.copy(
             aliasDisclosure = DiscoveryAliasDisclosure.Loading(retained.id),
         ).withoutDeletedItems(setOf(deleted.id))
         assertEquals(DiscoveryAliasDisclosure.Loading(retained.id), otherDisclosure.aliasDisclosure)
+    }
+
+    @Test
+    fun aliasFields_useTheNamesTheServerSends() {
+        assertEquals("공유 텍스트", aliasFieldDisplayName("shared"))
+        assertEquals("본문", aliasFieldDisplayName("body"))
+        assertEquals("이미지 글자", aliasFieldDisplayName("ocr"))
+    }
+
+    @Test
+    fun datePicker_ignoresDatesItCannotShow() {
+        val years = 1900..2100
+        assertNull(datePickerInitialMillis("2206-09-01", years))
+        assertNull(datePickerInitialMillis("0026-09-01", years))
+        assertNull(datePickerInitialMillis("2026-9", years))
+        assertEquals(0L, datePickerInitialMillis(" 1970-01-01 ", years))
+        assertEquals(4_133_894_400_000L, datePickerInitialMillis("2100-12-31", years))
     }
 
     @Test

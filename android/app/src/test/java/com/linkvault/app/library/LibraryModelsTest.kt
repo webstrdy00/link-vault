@@ -82,6 +82,15 @@ class LibraryModelsTest {
     }
 
     @Test
+    fun validationAcceptsUrlsThatTheServerAccepts() {
+        listOf("https://example.com/?ids=1|2", "https://한글.kr/path").forEach { url ->
+            assertTrue(
+                validateLibrarySaveForm(LibrarySaveForm(initialUrl = url, sharedText = "")).isEmpty(),
+            )
+        }
+    }
+
+    @Test
     fun requestBodyPreservesUnicodeAndOmitsEmptyOptionalFields() {
         val title = "  제주 맛집 🧭  "
         val sharedText = "친구가 보낸 원문\nhttps://example.com/길?값=하나 😀"

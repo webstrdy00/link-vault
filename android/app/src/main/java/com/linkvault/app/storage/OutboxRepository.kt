@@ -456,7 +456,7 @@ class OutboxRepository(
                 leaseUntil = leaseUntil,
                 retryable = false,
                 errorCode = "ITEM_NOT_FOUND",
-                errorMessage = "The requested item was not found.",
+                errorMessage = "보관한 링크를 찾지 못했어요.",
                 retryAfterSeconds = null,
             )
         }
@@ -559,7 +559,7 @@ class OutboxRepository(
                     action.nextAttemptAt,
                     errorCode,
                     errorMessage,
-                    UploadOutcome.Retry,
+                    if (OutboxPolicy.stopsBatch(errorCode)) UploadOutcome.Retry else UploadOutcome.Continue,
                 )
             }
             FailureAction.Fail -> {

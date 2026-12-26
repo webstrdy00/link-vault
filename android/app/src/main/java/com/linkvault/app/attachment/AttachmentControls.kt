@@ -101,10 +101,19 @@ fun AttachmentControls(
         factory = factory,
     )
     val state by attachmentViewModel.uiState.collectAsState()
+    // After a recreation the picker answers before the device queue has been read again.
+    var pickedImage by rememberSaveable(item.id) { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
-        if (uri != null) attachmentViewModel.selectImage(context.applicationContext, uri)
+        if (uri != null) pickedImage = uri
+    }
+    val queueLoaded = state.attachmentQueueLoaded && state.outboxLoaded
+    LaunchedEffect(attachmentViewModel, pickedImage, queueLoaded) {
+        val uri = pickedImage ?: return@LaunchedEffect
+        if (!queueLoaded) return@LaunchedEffect
+        pickedImage = null
+        attachmentViewModel.selectImage(context.applicationContext, uri)
     }
 
     LaunchedEffect(attachmentViewModel, item) {
@@ -233,8 +242,7 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
             when {
                 state.item.activeAsset != null ->
                     Text("서버에 저장된 이미지가 있어요.")
-                state.localStage != AttachmentLocalStage.IDLE ||
-                    state.pendingAttachments.isNotEmpty() ->
+                state.isAttachingImage ->
                     Text("새 이미지를 준비하거나 전송하고 있어요.")
                 state.attachmentQueueLoaded && state.outboxLoaded ->
                     Text("첨부 이미지가 없어요.")
@@ -259,7 +267,7 @@ private fun AttachmentStatusContent(state: AttachmentUiState) {
             if (state.pendingAttachments.any { it.stage in ATTACHMENT_UPLOADING_STAGES }) {
                 StatusLine("서버로 이미지를 전송하고 있어요.", busy = true)
             }
-            if (state.pendingAttachments.any { it.stage in ATTACHMENT_FAILED_STAGES }) {
+            if (state.pendingAttachments.any { it.stage in STOPPED_ATTACHMENT_STAGES }) {
                 Text(
                     "완료하지 못한 이미지 작업이 있어요. 아래에서 검토하거나 다시 시도해 주세요.",
                     color = MaterialTheme.colorScheme.error,
@@ -602,7 +610,7 @@ private fun PendingAttachmentContent(
     onConfirmAgain: () -> Unit,
     onDiscard: () -> Unit,
 ) {
-    val needsAttention = pending.stage in ATTACHMENT_FAILED_STAGES
+    val needsAttention = pending.stage in STOPPED_ATTACHMENT_STAGES
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = EditorialShape,
@@ -945,11 +953,6 @@ internal fun commandFailureMessage(code: String): String = when (code) {
 private val ATTACHMENT_UPLOADING_STAGES = setOf(
     AttachmentStage.UPLOAD,
     AttachmentStage.COMPLETE,
-)
-private val ATTACHMENT_FAILED_STAGES = setOf(
-    AttachmentStage.FAILED,
-    AttachmentStage.CONFLICT,
-    AttachmentStage.EXPIRED,
 )
 
 private val EditorialShape = RoundedCornerShape(8.dp)

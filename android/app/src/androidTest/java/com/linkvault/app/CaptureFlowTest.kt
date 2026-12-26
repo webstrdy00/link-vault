@@ -233,7 +233,7 @@ class CaptureFlowTest {
     @Test
     fun imageOnlyShareRequiresUrlAndDoesNotEnableOpen() {
         share(null, mimeType = "image/png", multiple = true)
-        compose.onNodeWithText("이미지 공유 요청을 받았습니다.", substring = true).assertExists()
+        compose.onNodeWithText("공유한 이미지를 불러올 수 없어요. 원래 앱에서 다시 공유해 주세요.", substring = true).assertExists()
         compose.onNodeWithText("원문 열기").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("공유 텍스트 또는 원문 URL").performScrollTo()
             .performTextReplacement("https://example.com/image-source")

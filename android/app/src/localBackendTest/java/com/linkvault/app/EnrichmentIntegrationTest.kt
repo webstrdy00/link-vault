@@ -77,11 +77,15 @@ class EnrichmentIntegrationTest {
             }
         } catch (error: androidx.compose.ui.test.ComposeTimeoutException) {
             shell("screencap -p /data/local/tmp/link-vault-enrichment.png")
-            val queue = runBlocking {
-                app.attachmentRepository.observe(argument("fixtureOwnerId"), fixtureItemId()).first()
-                    .joinToString(",") { "${it.stage.name}:${it.errorCode ?: "NONE"}" }
-            }
-            throw AssertionError("UI state timeout; queue=${queue.ifEmpty { "NONE" }}", error)
+            // Observing fails once the session is gone; that must not replace the timeout itself.
+            val queue = runCatching {
+                runBlocking {
+                    app.attachmentRepository.observe(argument("fixtureOwnerId"), fixtureItemId()).first()
+                        .joinToString(",") { "${it.stage.name}:${it.errorCode ?: "NONE"}" }
+                        .ifEmpty { "NONE" }
+                }
+            }.getOrElse { "UNAVAILABLE" }
+            throw AssertionError("UI state timeout; queue=$queue", error)
         }
     }
 

@@ -35,6 +35,7 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.linkvault.app.R
+import com.linkvault.app.attachment.AttachmentRepository
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.ui.ScreenTitle
 import com.linkvault.app.ui.formatBytes
@@ -63,11 +65,15 @@ import com.linkvault.app.ui.StatusMessage
 fun AccountScreen(
     client: AccountClient,
     outbox: OutboxRepository,
+    attachments: AttachmentRepository,
     onOpenPrivacy: () -> Unit,
 ) {
-    val factory = remember(client, outbox) { AccountViewModel.factory(client, outbox) }
+    val factory = remember(client, outbox, attachments) {
+        AccountViewModel.factory(client, outbox, attachments)
+    }
     val accountViewModel: AccountViewModel = viewModel(factory = factory)
     val state by accountViewModel.uiState.collectAsState()
+    LaunchedEffect(accountViewModel) { accountViewModel.refreshUsage() }
     val context = LocalContext.current
     val activity = context.findActivity()
     var fontLicenseText by remember { mutableStateOf<String?>(null) }

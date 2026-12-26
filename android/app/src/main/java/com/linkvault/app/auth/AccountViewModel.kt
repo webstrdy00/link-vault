@@ -4,6 +4,7 @@ import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.linkvault.app.attachment.AttachmentRepository
 import com.linkvault.app.storage.OutboxRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -15,21 +16,60 @@ import kotlinx.coroutines.launch
 class AccountViewModel internal constructor(
     private val client: AccountClient,
     private val outbox: OutboxRepository,
+    private val attachments: AttachmentRepository,
 ) : ViewModel() {
     private val mutableUiState = MutableStateFlow<AccountUiState>(AccountUiState.Loading())
     val uiState: StateFlow<AccountUiState> = mutableUiState.asStateFlow()
 
     private var operationJob: Job? = null
+    private var usageJob: Job? = null
     private var retryTarget = RetryTarget.RESTORE_SESSION
     private var displayedAccessSession: AccountSessionState? = null
 
     init {
         if (client.isConfigured) {
             restoreSession()
+            viewModelScope.launch { client.sessionState.collect(::leaveReplacedSession) }
         } else {
             mutableUiState.value = AccountUiState.Unconfigured(
                 client.configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
             )
+        }
+    }
+
+    /** Another screen or worker can end the session while this one still shows its account. */
+    private fun leaveReplacedSession(session: AccountSessionState) {
+        val state = mutableUiState.value
+        if (accessStateForSession(state, displayedAccessSession, session) == state) return
+        if (session.ownerId == null) {
+            mutableUiState.value = AccountUiState.Login("로그인이 만료됐어요. 다시 로그인해 주세요.")
+        } else {
+            restoreSession()
+        }
+    }
+
+    /** Saving and deleting links elsewhere changes the usage while this screen keeps its state. */
+    fun refreshUsage() {
+        if (usageJob?.isActive == true || operationJob?.isActive == true) return
+        if (mutableUiState.value !is AccountUiState.Active) return
+        val session = displayedAccessSession ?: return
+        usageJob = viewModelScope.launch {
+            val access = try {
+                client.getAccount(session.ownerId, session.generation)
+            } catch (_: AccountClientException) {
+                // The last known usage stays; leaveReplacedSession handles an ended session.
+                return@launch
+            }
+            if (operationJob?.isActive == true || displayedAccessSession != session ||
+                mutableUiState.value !is AccountUiState.Active
+            ) {
+                return@launch
+            }
+            if (access is AccountAccess.Active) {
+                mutableUiState.value = AccountUiState.Active(access.summary)
+            } else {
+                launchOperation { showAccess(access) }
+            }
         }
     }
 
@@ -101,7 +141,7 @@ class AccountViewModel internal constructor(
             return
         }
         val session = client.sessionState.value
-        val previous = logoutRequestPreviousState(
+        val previous = accessStateForSession(
             previous = mutableUiState.value,
             displayedSession = displayedAccessSession,
             session = session,
@@ -262,7 +302,16 @@ class AccountViewModel internal constructor(
         if (operationJob?.isActive == true) return
         val confirmation =
             mutableUiState.value as? AccountUiState.ConfirmAccountDeletion ?: return
-        mutableUiState.value = confirmation.previous
+        val next = accessStateForSession(
+            previous = confirmation.previous,
+            displayedSession = AccountSessionState(
+                generation = confirmation.expectedSessionGeneration,
+                ownerId = confirmation.expectedSessionOwner,
+            ),
+            session = client.sessionState.value,
+        )
+        if (next != confirmation.previous) retryTarget = RetryTarget.RESTORE_SESSION
+        mutableUiState.value = next
     }
 
     fun checkAccountDeletionStatus() {
@@ -279,6 +328,7 @@ class AccountViewModel internal constructor(
                 ) {
                     is AccountAccess.Active -> {
                         outbox.resumeOwner(unknown.expectedSessionOwner)
+                        attachments.resumeOwner(unknown.expectedSessionOwner)
                         mutableUiState.value = AccountUiState.ConfirmAccountDeletion(
                             previous = AccountUiState.Active(access.summary),
                             expectedSessionOwner = unknown.expectedSessionOwner,
@@ -419,6 +469,7 @@ class AccountViewModel internal constructor(
         when (access) {
             is AccountAccess.Active -> {
                 outbox.resumeOwner(ownerId)
+                attachments.resumeOwner(ownerId)
                 val currentSession = client.sessionState.value
                 if (
                     currentSession.ownerId != session.ownerId ||
@@ -470,7 +521,7 @@ class AccountViewModel internal constructor(
         showDeletionAcceptance(
             receipt = currentReceipt,
             acceptance = if (currentReceipt.localDataCleared) {
-                AccountDeletionAcceptance(localDataCleared = true)
+                acceptance.copy(localDataCleared = true)
             } else {
                 acceptance
             },
@@ -484,6 +535,8 @@ class AccountViewModel internal constructor(
                 block()
             } catch (error: CancellationException) {
                 throw error
+            } catch (error: AccountClientException) {
+                mutableUiState.value = AccountUiState.Error(error.message, error.retryable)
             } catch (_: Exception) {
                 mutableUiState.value = AccountUiState.Error(
                     message = "예상하지 못한 오류가 발생했어요. 다시 시도해 주세요.",
@@ -501,11 +554,12 @@ class AccountViewModel internal constructor(
         fun factory(
             client: AccountClient,
             outbox: OutboxRepository,
+            attachments: AttachmentRepository,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 require(modelClass.isAssignableFrom(AccountViewModel::class.java))
-                return AccountViewModel(client, outbox) as T
+                return AccountViewModel(client, outbox, attachments) as T
             }
         }
     }
@@ -563,7 +617,7 @@ sealed interface AccountUiState {
 internal fun AccountUiState.ConfirmLogout.matchesSession(session: AccountSessionState): Boolean =
     expectedSessionOwner == session.ownerId && expectedSessionGeneration == session.generation
 
-internal fun logoutRequestPreviousState(
+internal fun accessStateForSession(
     previous: AccountUiState,
     displayedSession: AccountSessionState?,
     session: AccountSessionState,

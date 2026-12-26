@@ -50,6 +50,10 @@ object OutboxPolicy {
         }
     }
 
+    /** A failure tied to one request must not hold back the healthy requests queued behind it. */
+    fun stopsBatch(errorCode: String?): Boolean =
+        errorCode == null || errorCode in BATCH_WIDE_ERROR_CODES
+
     fun retryDelayMillis(attemptCount: Int, retryAfterSeconds: Int?): Long {
         val exponent = (attemptCount - 1).coerceIn(0, 16)
         val exponential = (MIN_BACKOFF_MILLIS shl exponent).coerceAtMost(MAX_BACKOFF_MILLIS)
@@ -77,6 +81,12 @@ object OutboxPolicy {
         "ITEM_LIMIT_REACHED",
         "ITEM_NOT_FOUND",
         "STORAGE_LIMIT_REACHED",
+    )
+    // A missing code means that no API response arrived, so later requests would fail as well.
+    private val BATCH_WIDE_ERROR_CODES = setOf(
+        "RATE_LIMITED",
+        "SESSION_REFRESH_UNAVAILABLE",
+        "SESSION_ROTATED",
     )
     private val TRANSIENT_ERROR_CODES = setOf(
         "DEPENDENCY_UNAVAILABLE",

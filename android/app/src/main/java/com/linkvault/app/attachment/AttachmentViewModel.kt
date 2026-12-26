@@ -58,7 +58,6 @@ internal enum class AttachmentCommandKind {
 
 internal data class AttachmentDeleteConfirmation(
     val assetId: String,
-    val expectedVersion: Long,
 )
 
 internal data class AttachmentQueueReview(
@@ -106,6 +105,13 @@ internal data class AttachmentUiState(
     val canChooseImage: Boolean
         get() = canMutateActiveAsset
 
+    /** False once every attempt has stopped and waits for the user. */
+    val isAttachingImage: Boolean
+        get() = localStage == AttachmentLocalStage.PREPARING ||
+            localStage == AttachmentLocalStage.OCR_RUNNING ||
+            localStage == AttachmentLocalStage.QUEUED ||
+            pendingAttachments.any { it.stage !in STOPPED_ATTACHMENT_STAGES }
+
     val canRetryOcr: Boolean
         get() = canMutateActiveAsset && item.activeAsset != null && item.ocrState == "failed"
 
@@ -143,6 +149,16 @@ internal fun attachmentPollDecision(
     !visible || !identityMatches || latest.id != itemId -> AttachmentPollDecision.STOP
     !isAtLeastVersion(latest, current) -> AttachmentPollDecision.SKIP_STALE
     else -> AttachmentPollDecision.APPLY
+}
+
+/** Enrichment raises the version without touching the image; only a changed image may conflict. */
+internal fun attachmentExpectedVersion(
+    selectedOn: LibraryItemDetail,
+    current: LibraryItemDetail,
+): Long? = if (selectedOn.activeAsset?.id == current.activeAsset?.id) {
+    current.version
+} else {
+    selectedOn.version
 }
 
 private fun isAtLeastVersion(candidate: LibraryItemDetail, current: LibraryItemDetail): Boolean {
@@ -230,6 +246,8 @@ internal class AttachmentViewModel(
         val activeId = item.activeAsset?.id
         if (oldKey != newKey) clearPreview()
         val awaitedAsset = awaitingAssetId
+        val shownImageWasRemoved = current.activeAsset != null &&
+            activeId != current.activeAsset.id && activeId != awaitedAsset
         if (awaitedAsset != null &&
             (activeId == awaitedAsset ||
                 isNewerVersion(item.version, awaitingAssetAfterVersion))
@@ -266,6 +284,7 @@ internal class AttachmentViewModel(
         }
         mutableUiState.value = mutableUiState.value.copy(
             item = item,
+            localOcrFailed = mutableUiState.value.localOcrFailed && !shownImageWasRemoved,
             deleteConfirmation = deleteConfirmation,
             queueReview = queueReview,
             commandReview = commandReview,
@@ -288,9 +307,15 @@ internal class AttachmentViewModel(
         uri: Uri,
         isIncomingImage: Boolean = false,
     ) {
-        if (!identityMatches() || !mutableUiState.value.canChooseImage) return
+        if (!identityMatches()) return
+        if (!mutableUiState.value.canChooseImage) {
+            mutableUiState.value = mutableUiState.value.copy(
+                actionError = "진행 중인 작업이 있어 고른 이미지를 첨부하지 못했어요. 끝난 뒤 다시 골라 주세요.",
+            )
+            return
+        }
         val boundOwner = ownerId ?: return
-        val expectedVersion = mutableUiState.value.item.version ?: return
+        val selectedOn = mutableUiState.value.item
         mutableUiState.value = mutableUiState.value.copy(
             localStage = AttachmentLocalStage.PREPARING,
             localOcrFailed = false,
@@ -298,11 +323,10 @@ internal class AttachmentViewModel(
             actionError = null,
         )
         preparationJob = viewModelScope.launch {
-            var preparedFile: File? = null
-            var queueOwnsFile = false
+            var preparation: AttachmentPreparation? = null
             try {
                 val token = attachments.beginPreparation(boundOwner)
-                preparedFile = token.file
+                preparation = token
                 if (!identityMatches()) return@launch
                 val prepared = ImagePreparation.prepareImage(
                     context.applicationContext,
@@ -315,6 +339,9 @@ internal class AttachmentViewModel(
                 )
                 val ocr = OcrProcessor.recognize(context.applicationContext, prepared.file)
                 if (!identityMatches()) return@launch
+                val expectedVersion = checkNotNull(
+                    attachmentExpectedVersion(selectedOn, mutableUiState.value.item),
+                )
                 attachments.enqueuePrepared(
                     ownerId = boundOwner,
                     itemId = itemId,
@@ -327,7 +354,6 @@ internal class AttachmentViewModel(
                     operationId = token.operationId,
                     expectedSessionGeneration = token.sessionGeneration,
                 )
-                queueOwnsFile = true
                 if (!identityMatches()) return@launch
                 mutableUiState.value = mutableUiState.value.copy(
                     localStage = AttachmentLocalStage.QUEUED,
@@ -351,18 +377,16 @@ internal class AttachmentViewModel(
                     actionError = error.attachmentMessage("이미지를 기기에 보관하지 못했어요."),
                 )
             } finally {
-                if (!queueOwnsFile) runCatching { preparedFile?.delete() }
+                preparation?.let { runCatching { attachments.releasePreparation(it) } }
             }
         }
     }
 
     fun requestDelete() {
         if (!identityMatches() || !mutableUiState.value.canMutateActiveAsset) return
-        val item = mutableUiState.value.item
-        val asset = item.activeAsset ?: return
-        val version = item.version ?: return
+        val asset = mutableUiState.value.item.activeAsset ?: return
         mutableUiState.value = mutableUiState.value.copy(
-            deleteConfirmation = AttachmentDeleteConfirmation(asset.id, version),
+            deleteConfirmation = AttachmentDeleteConfirmation(asset.id),
             actionError = null,
         )
     }
@@ -383,11 +407,12 @@ internal class AttachmentViewModel(
             )
             return
         }
+        val version = mutableUiState.value.item.version ?: return
         enqueueOutboxCommand(
             kind = AttachmentCommandKind.DELETE,
             method = "DELETE",
             path = "/items/$itemId/assets/${confirmation.assetId}",
-            body = expectedVersionBody(confirmation.expectedVersion),
+            body = expectedVersionBody(version),
             replacesRequestId = null,
         )
     }
@@ -409,7 +434,6 @@ internal class AttachmentViewModel(
         val boundOwner = ownerId ?: return
         val item = mutableUiState.value.item
         val asset = item.activeAsset ?: return
-        val expectedVersion = item.version ?: return
         mutableUiState.value = mutableUiState.value.copy(
             localStage = AttachmentLocalStage.OCR_RUNNING,
             actionRunning = true,
@@ -441,7 +465,7 @@ internal class AttachmentViewModel(
                     invalidateOldAssetAction()
                     return@launch
                 }
-                val body = buildOcrBody(expectedVersion, ocr)
+                val body = buildOcrBody(checkNotNull(mutableUiState.value.item.version), ocr)
                 val requestId = UUID.randomUUID().toString()
                 outbox.enqueue(
                     ownerId = boundOwner,
@@ -499,7 +523,7 @@ internal class AttachmentViewModel(
         if (!identityMatches() || mutableUiState.value.actionRunning) return
         val boundOwner = ownerId ?: return
         val entry = mutableUiState.value.pendingAttachments.firstOrNull {
-            it.operationId == operationId && it.stage in DISCARDABLE_ATTACHMENT_STAGES
+            it.operationId == operationId && it.stage in STOPPED_ATTACHMENT_STAGES
         } ?: return
         launchAction("이미지 첨부를 취소하지 못했어요.") {
             attachments.discard(boundOwner, entry.operationId)
@@ -1236,6 +1260,18 @@ private suspend fun writePrivateOcrFile(file: File, bytes: ByteArray): Unit =
         }
     }
 
+/** The JPEG decoder rounds scaled sides up, so the size check has to round up too. */
+internal fun previewSampleSize(width: Int, height: Int): Int {
+    var sample = 1
+    while (
+        ((width + sample - 1) / sample).toLong() * ((height + sample - 1) / sample) >
+        MAX_PREVIEW_PIXELS
+    ) {
+        sample *= 2
+    }
+    return sample
+}
+
 private suspend fun decodePreview(bytes: ByteArray, asset: LibraryActiveAsset): Bitmap? =
     withContext(Dispatchers.Default) {
         if (bytes.isEmpty() || bytes.size.toLong() > ImagePreparation.MAX_OUTPUT_BYTES ||
@@ -1254,12 +1290,8 @@ private suspend fun decodePreview(bytes: ByteArray, asset: LibraryActiveAsset): 
         ) {
             return@withContext null
         }
-        var sample = 1
-        while ((width / sample).toLong() * (height / sample).toLong() > MAX_PREVIEW_PIXELS) {
-            sample *= 2
-        }
         val options = BitmapFactory.Options().apply {
-            inSampleSize = sample
+            inSampleSize = previewSampleSize(width, height)
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         try {
@@ -1281,7 +1313,7 @@ private suspend fun decodePreview(bytes: ByteArray, asset: LibraryActiveAsset): 
 private fun Throwable.attachmentMessage(fallback: String): String = when (this) {
     is AccountClientException -> when (code) {
         "VERSION_CONFLICT" -> "다른 변경이 먼저 저장됐어요. 최신 내용을 확인해 주세요."
-        "ASSET_NOT_ACTIVE" -> "대상 이미지가 더 이상 현재 이미지가 아니에요."
+        "ASSET_NOT_ACTIVE", "ASSET_NOT_FOUND" -> "대상 이미지가 더 이상 현재 이미지가 아니에요."
         "ASSET_RESERVATION_EXISTS" -> "이미 다른 이미지 첨부가 진행 중이에요."
         "STORAGE_LIMIT_REACHED" -> "이미지 저장 용량 한도에 도달했어요."
         "RATE_LIMITED" -> "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
@@ -1315,7 +1347,7 @@ private val QUEUED_ATTACHMENT_STAGES = setOf(
     AttachmentStage.RETRY,
     AttachmentStage.WAITING_LOGIN,
 )
-private val DISCARDABLE_ATTACHMENT_STAGES = setOf(
+internal val STOPPED_ATTACHMENT_STAGES = setOf(
     AttachmentStage.FAILED,
     AttachmentStage.CONFLICT,
     AttachmentStage.EXPIRED,

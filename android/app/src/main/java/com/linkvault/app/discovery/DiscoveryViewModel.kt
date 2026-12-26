@@ -271,6 +271,7 @@ class DiscoveryViewModel internal constructor(
         mutableUiState.value = mutableUiState.value.copy(
             isCategoriesLoading = true,
             categoryError = null,
+            categoryReviewRequestId = null,
         )
         val job = screenScope?.launch {
             try {
@@ -507,19 +508,13 @@ class DiscoveryViewModel internal constructor(
                 if (!identityMatches()) {
                     invalidateIdentity()
                 } else if (responseBelongsTo(token)) {
-                    mutableUiState.value = mutableUiState.value.copy(
-                        categoryReviewRequestId = null,
-                        categoryMutationError = error.discoveryMessage(),
-                    )
+                    showCategoryReviewFailure(token, error.discoveryMessage())
                 }
             } catch (error: Exception) {
                 if (!responseBelongsTo(token)) {
                     if (!identityMatches()) invalidateIdentity()
                 } else {
-                    mutableUiState.value = mutableUiState.value.copy(
-                        categoryReviewRequestId = null,
-                        categoryMutationError = error.discoveryMessage(),
-                    )
+                    showCategoryReviewFailure(token, error.discoveryMessage())
                 }
             }
         } ?: return
@@ -805,10 +800,13 @@ class DiscoveryViewModel internal constructor(
                     return@launch
                 }
                 val existing = if (replace) emptyList() else current.items
+                // A deletion during this request shifted the server rows, so read this range again.
+                val shifted = !replace && current.nextOffset < offset
+                val served = page.items.count { it.id !in deletedIds }
                 mutableUiState.value = current.copy(
-                    items = existing + page.items,
-                    hasMore = page.hasMore,
-                    nextOffset = offset + page.items.size,
+                    items = (existing + page.items.filter { it.id !in deletedIds }).distinctBy { it.id },
+                    hasMore = page.hasMore || shifted,
+                    nextOffset = if (shifted) current.nextOffset else offset + served,
                     isSearchLoading = false,
                     searchError = null,
                     failedOffset = null,
@@ -888,11 +886,26 @@ class DiscoveryViewModel internal constructor(
         )
     }
 
+    private suspend fun showCategoryReviewFailure(token: DiscoveryRequestToken, message: String) {
+        mutableUiState.value = mutableUiState.value.copy(
+            categoryReviewRequestId = null,
+            categoryMutationError = message,
+        )
+        // The review replaced a refresh that was still loading, so finish that one as well.
+        if (mutableUiState.value.isCategoriesLoading) showCachedCategoriesOrFailure(token, message)
+    }
+
     private suspend fun showCachedCategoriesOrFailure(
         token: DiscoveryRequestToken,
         message: String,
     ) {
-        val cached = runCatching { outbox.readCachedCategories(token.ownerId) }.getOrNull()
+        val cached = try {
+            outbox.readCachedCategories(token.ownerId)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
         if (!responseBelongsTo(token)) {
             if (!identityMatches()) invalidateIdentity()
             return
@@ -1289,8 +1302,11 @@ internal fun DiscoveryUiState.withoutDeletedItems(deletedItemIds: Set<String>): 
         is DiscoveryAliasDisclosure.Loaded -> disclosure.detail.itemId
         is DiscoveryAliasDisclosure.Failed -> disclosure.itemId
     }
+    val remaining = items.filterNot { it.id in deletedItemIds }
     return copy(
-        items = items.filterNot { it.id in deletedItemIds },
+        items = remaining,
+        // The server no longer counts these rows, so the next page starts that many rows earlier.
+        nextOffset = (nextOffset - (items.size - remaining.size)).coerceAtLeast(0),
         aliasDisclosure = if (disclosedItemId != null && disclosedItemId in deletedItemIds) {
             DiscoveryAliasDisclosure.None
         } else {

@@ -889,7 +889,9 @@ private class ClassificationControlsViewModel(
                     path = "/items/$itemId",
                 )
                 val latest = parseLibraryDetailResponse(response)
-                if (!identityMatches() || latest.id != itemId || !isCurrentVersion(latest)) {
+                if (!identityMatches()) return@launch
+                if (latest.id != itemId || !isCurrentVersion(latest)) {
+                    mutableUiState.value = mutableUiState.value.copy(loadingLatest = false)
                     return@launch
                 }
                 outbox.cacheDetail(boundOwner, response)
@@ -1183,7 +1185,13 @@ private class ClassificationControlsViewModel(
             } catch (_: AccountAuthenticationRequiredException) {
                 invalidateSession()
             } catch (error: Exception) {
-                val cached = runCatching { outbox.readCachedCategories(boundOwner) }.getOrNull()
+                val cached = try {
+                    outbox.readCachedCategories(boundOwner)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    null
+                }
                 val categories = cached?.let { row ->
                     runCatching {
                         parseClassificationCategories(json.parseToJsonElement(row.responseJson).jsonObject)
@@ -1232,16 +1240,13 @@ private class ClassificationControlsViewModel(
                         )
                     } ?: break
                     val latest = parseLibraryDetailResponse(response)
-                    if (!visible ||
-                        !identityMatches() ||
-                        latest.id != itemId ||
-                        !isCurrentVersion(latest)
-                    ) {
-                        return@launch
-                    }
-                    outbox.cacheDetail(boundOwner, response)
-                    if (!visible || !identityMatches() || !isCurrentVersion(latest)) {
-                        return@launch
+                    if (!visible || !identityMatches() || latest.id != itemId) return@launch
+                    if (isCurrentVersion(latest)) outbox.cacheDetail(boundOwner, response)
+                    if (!visible || !identityMatches()) return@launch
+                    if (!isCurrentVersion(latest)) {
+                        // The screen already moved on; only its own state decides whether to keep polling.
+                        if (mutableUiState.value.item.classificationState != "pending") return@launch
+                        continue
                     }
                     val currentState = mutableUiState.value
                     mutableUiState.value = currentState.copy(

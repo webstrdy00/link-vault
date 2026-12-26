@@ -16,6 +16,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -52,6 +53,15 @@ class AttachmentRepository(
             file = destination,
         )
     }
+
+    /**
+     * Deletes a prepared file unless its attachment was queued. A cancelled enqueue can still have
+     * committed, so the stored row decides rather than how the call ended.
+     */
+    suspend fun releasePreparation(preparation: AttachmentPreparation): Unit =
+        withContext(NonCancellable) {
+            if (attachments.find(preparation.operationId) == null) preparation.file.delete()
+        }
 
     fun observe(ownerId: String, itemId: String? = null): Flow<List<PendingAttachment>> {
         val owner = ownerId.requireCanonicalUuid("Owner ID")
@@ -119,7 +129,6 @@ class AttachmentRepository(
             nextRetryAt = now,
         )
 
-        var preserveExistingFile = false
         val queued = try {
             withBoundSession(initialSession) {
                 database.withTransaction {
@@ -129,8 +138,7 @@ class AttachmentRepository(
                     requireItemNotDeleted(owner, item)
                     val existing = attachments.find(operation)
                     if (existing != null) {
-                        preserveExistingFile = existing.matchesPreparedInput(entry)
-                        check(preserveExistingFile) {
+                        check(existing.matchesPreparedInput(entry)) {
                             "The attachment operation is already bound to different input."
                         }
                         existing
@@ -141,7 +149,9 @@ class AttachmentRepository(
                 }
             }
         } catch (error: Exception) {
-            if (!preserveExistingFile) destination.delete()
+            releasePreparation(
+                AttachmentPreparation(operation, initialSession.generation, destination),
+            )
             throw error
         }
         AttachmentWorker.enqueue(applicationContext, owner)
@@ -161,17 +171,16 @@ class AttachmentRepository(
     suspend fun discard(ownerId: String, operationId: String) {
         val owner = ownerId.requireCanonicalUuid("Owner ID")
         val operation = operationId.requireCanonicalUuid("Attachment operation ID")
-        val session = currentSession(owner)
-        var removed: PendingAttachment? = null
-        withBoundSession(session) {
+        val removed = withBoundSession(currentSession(owner)) {
             database.withTransaction {
-                val existing = attachments.find(operation)
-                if (
-                    existing?.ownerId == owner &&
-                    existing.sessionGeneration == session.generation &&
-                    attachments.deleteOperation(owner, operation, session.generation) == 1
-                ) {
-                    removed = existing
+                // The row may still carry the generation of the member's previous sign-in.
+                attachments.find(operation)?.takeIf { existing ->
+                    existing.ownerId == owner &&
+                        attachments.deleteOperation(
+                            owner,
+                            operation,
+                            existing.sessionGeneration,
+                        ) == 1
                 }
             }
         }
@@ -781,7 +790,7 @@ class AttachmentRepository(
         val state = client.sessionState.value
         if (state.ownerId != session.ownerId || state.generation != session.generation) {
             throw AccountClientException(
-                message = "The attachment session changed before local state could be updated.",
+                message = "로그인 계정 상태가 바뀌어 이미지 작업을 멈췄어요.",
                 retryable = false,
                 code = "SESSION_CHANGED",
             )

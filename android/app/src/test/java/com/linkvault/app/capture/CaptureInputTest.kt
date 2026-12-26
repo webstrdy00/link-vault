@@ -77,6 +77,29 @@ class CaptureInputTest {
     }
 
     @Test
+    fun `accepts addresses that the server accepts`() {
+        listOf(
+            "https://example.com/?ids=1|2",
+            "https://example.com/a^b",
+            "https://example.com/{id}",
+            "https://example.com/100%",
+            "https://example.com/list[1]",
+            "https://한글.kr/path",
+            "https://my_shop.example.com/item",
+        ).forEach { url ->
+            assertEquals(UrlValidation.Valid(url), CaptureInput.validate(url))
+        }
+    }
+
+    @Test
+    fun `extracts links attached to Korean text or a sentence end`() {
+        assertEquals(
+            listOf("https://example.com/a", "https://example.com/b"),
+            CaptureInput.parse("링크https://example.com/a 확인했어요.https://example.com/b").urls,
+        )
+    }
+
+    @Test
     fun `rejects an oversized candidate instead of accepting a truncated prefix`() {
         val oversized = "https://example.com/" + "a".repeat(CaptureInput.MAX_URL_LENGTH)
         val result = CaptureInput.parse(oversized)

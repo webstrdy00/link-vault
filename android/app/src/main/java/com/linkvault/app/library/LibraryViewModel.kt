@@ -240,6 +240,7 @@ class LibraryViewModel internal constructor(
         viewModelScope.launch {
             try {
                 outbox.resumeOwner(boundOwner)
+                attachments.resumeOwner(boundOwner)
             } catch (_: AccountAuthenticationRequiredException) {
                 invalidateIdentity()
             } catch (_: Exception) {
@@ -313,6 +314,7 @@ class LibraryViewModel internal constructor(
                 detail = LibraryDetailState.Loading(itemId),
                 edit = null,
                 delete = null,
+                deletionNotice = null,
             )
         }
         val job = viewModelScope.launch {
@@ -334,13 +336,16 @@ class LibraryViewModel internal constructor(
                             itemId = itemId,
                             message = "서버 상세 응답을 확인하지 못했어요. 다시 시도해 주세요.",
                         )
+                        restoreOpenItemRequests()
                     }
                     return@launch
                 }
-                mutableUiState.value = mutableUiState.value.copy(
+                val state = mutableUiState.value
+                mutableUiState.value = state.copy(
                     detail = publication.toDetailState(),
+                    items = state.items.withDetail(publication.item),
                 )
-                restoreDelete(mutableUiState.value.outboxEntries)
+                restoreOpenItemRequests()
             } catch (error: CancellationException) {
                 throw error
             } catch (_: AccountAuthenticationRequiredException) {
@@ -354,6 +359,7 @@ class LibraryViewModel internal constructor(
                         itemId = itemId,
                         message = error.detailMessage(),
                     )
+                    restoreOpenItemRequests()
                 }
             }
         }
@@ -1100,6 +1106,7 @@ class LibraryViewModel internal constructor(
                     return@launch
                 }
                 outbox.resumeOwner(requestOwner)
+                attachments.resumeOwner(requestOwner)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1199,21 +1206,18 @@ class LibraryViewModel internal constructor(
                     invalidateIdentity()
                     return@launch
                 }
-                val existing = if (reset || mutableUiState.value.isShowingCache) {
-                    emptyList()
-                } else {
-                    mutableUiState.value.items
+                val state = mutableUiState.value
+                val existing = if (reset || state.isShowingCache) emptyList() else state.items
+                val activeItems = page.items.filter {
+                    it.id in activeItemIds && it.id !in deletedItemIds
                 }
                 val knownIds = existing.asSequence().map { it.id }.toHashSet()
-                val appended = page.items.filter {
-                    it.id in activeItemIds &&
-                        it.id !in deletedItemIds &&
-                        knownIds.add(it.id)
-                }
-                mutableUiState.value = mutableUiState.value.copy(
-                    items = existing + appended,
-                    hasMore = page.hasMore,
-                    nextOffset = offset + page.items.size,
+                // A deletion during this request shifted the server rows, so read this range again.
+                val shifted = !reset && state.nextOffset < offset
+                mutableUiState.value = state.copy(
+                    items = existing + activeItems.filter { knownIds.add(it.id) },
+                    hasMore = page.hasMore || shifted,
+                    nextOffset = if (shifted) state.nextOffset else offset + activeItems.size,
                     isListLoading = false,
                     listError = null,
                     isShowingCache = false,
@@ -1391,8 +1395,7 @@ class LibraryViewModel internal constructor(
             pendingDeleteItemId = null
         }
         cachedItems = cachedItems.filterNot { it.id in deletedIds }
-        mutableUiState.value = state.copy(
-            items = state.items.filterNot { it.id in deletedIds },
+        mutableUiState.value = state.withoutListItems(deletedIds).copy(
             detail = if (state.detail.itemIdOrNull() in deletedIds) {
                 LibraryDetailState.None
             } else {
@@ -1582,19 +1585,17 @@ class LibraryViewModel internal constructor(
         )
     }
 
+    private suspend fun restoreOpenItemRequests() {
+        val entries = mutableUiState.value.outboxEntries
+        restoreBlockedEdit(entries)
+        restoreDelete(entries)
+    }
+
     private suspend fun restoreBlockedEdit(entries: List<OutboxEntry>) {
-        val openItemId = when (val detail = mutableUiState.value.detail) {
-            LibraryDetailState.None -> null
-            is LibraryDetailState.Loading -> detail.itemId
-            is LibraryDetailState.Loaded -> detail.item.id
-            is LibraryDetailState.Failed -> detail.itemId
-        }
+        val openItemId = mutableUiState.value.detail.itemIdOrNull() ?: return
         val entry = entries
             .asSequence()
-            .filter(OutboxEntry::isLibraryTextEdit)
-            .filter {
-                openItemId == null || it.path.removePrefix("/items/") == openItemId
-            }
+            .filter { it.libraryTextEditItemIdOrNull() == openItemId }
             .filter { it.state == OutboxState.CONFLICT || it.state == OutboxState.EXPIRED }
             .maxByOrNull { it.createdAt }
             ?: return
@@ -1632,7 +1633,13 @@ class LibraryViewModel internal constructor(
             invalidateIdentity()
             return
         }
-        val original = cached?.parseDetailOrNull()
+        val loaded = mutableUiState.value.detail as? LibraryDetailState.Loaded
+        if (mutableUiState.value.edit != null ||
+            mutableUiState.value.detail.itemIdOrNull() != itemId
+        ) {
+            return
+        }
+        val original = loaded?.item ?: cached?.parseDetailOrNull()
         val form = LibraryEditForm(
             title = if (patch.changesTitle) patch.title.orEmpty() else original?.userTitle.orEmpty(),
             note = if (patch.changesNote) patch.note.orEmpty() else original?.note.orEmpty(),
@@ -1644,7 +1651,7 @@ class LibraryViewModel internal constructor(
         }
         if (!acquireEditRequestOwnership(entry.ownerId, entry.requestId)) return
         mutableUiState.value = mutableUiState.value.copy(
-            detail = original?.let {
+            detail = loaded ?: original?.let {
                 LibraryDetailState.Loaded(it, isCached = true, fetchedAt = cached?.fetchedAt)
             } ?: mutableUiState.value.detail,
             edit = LibraryEditUiState(
@@ -1723,8 +1730,7 @@ class LibraryViewModel internal constructor(
                         ownedRequestId = ownedRequestId,
                         ownedItemId = deletion?.itemId,
                     )
-                    mutableUiState.value = state.copy(
-                        items = state.items.filterNot { it.id == deletedId },
+                    mutableUiState.value = state.withoutListItems(setOf(deletedId)).copy(
                         detail = if (state.detail.itemIdOrNull() == deletedId) {
                             LibraryDetailState.None
                         } else {
@@ -1810,6 +1816,7 @@ class LibraryViewModel internal constructor(
                         edit
                     }
                     mutableUiState.value = state.copy(
+                        items = state.items.withDetail(publication.item),
                         detail = nextDetail,
                         edit = nextEdit,
                     )
@@ -2355,6 +2362,53 @@ sealed interface LibraryDetailState {
     ) : LibraryDetailState
 
     data class Failed(val itemId: String, val message: String) : LibraryDetailState
+}
+
+internal enum class LibraryBackAction {
+    CONFIRM_DISCARD_EDIT,
+    CANCEL_EDIT,
+    CANCEL_DELETE,
+    CLOSE_DETAIL,
+    LEAVE,
+
+    /** The request is being written to this device; leaving now would drop it. */
+    WAIT,
+}
+
+/** A request that already sits in the queue survives leaving the detail. */
+internal fun LibraryUiState.backAction(): LibraryBackAction {
+    if (edit != null) {
+        return when {
+            edit.hasUnsavedChanges -> LibraryBackAction.CONFIRM_DISCARD_EDIT
+            edit.status.allowsEditing() || edit.status is LibraryEditStatus.Saved ->
+                LibraryBackAction.CANCEL_EDIT
+            edit.status is LibraryEditStatus.Queuing -> LibraryBackAction.WAIT
+            else -> LibraryBackAction.CLOSE_DETAIL
+        }
+    }
+    if (delete != null) {
+        return when (delete.status) {
+            LibraryDeleteStatus.Confirming,
+            is LibraryDeleteStatus.ReadyToConfirm,
+            -> LibraryBackAction.CANCEL_DELETE
+            LibraryDeleteStatus.Queuing -> LibraryBackAction.WAIT
+            else -> LibraryBackAction.CLOSE_DETAIL
+        }
+    }
+    return if (detail is LibraryDetailState.None) {
+        LibraryBackAction.LEAVE
+    } else {
+        LibraryBackAction.CLOSE_DETAIL
+    }
+}
+
+/** The server no longer counts these rows, so the next page starts that many rows earlier. */
+internal fun LibraryUiState.withoutListItems(itemIds: Set<String>): LibraryUiState {
+    val remaining = items.filterNot { it.id in itemIds }
+    return copy(
+        items = remaining,
+        nextOffset = (nextOffset - (items.size - remaining.size)).coerceAtLeast(0),
+    )
 }
 
 private fun LibraryDetailState.itemIdOrNull(): String? = when (this) {

@@ -40,6 +40,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -94,7 +95,6 @@ import com.linkvault.app.ui.ScreenTitle
 import com.linkvault.app.ui.StatusMessage
 import java.text.DateFormat
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.ZoneId
 import java.util.Date
@@ -677,9 +677,7 @@ private fun DateFilterField(
     )
     if (showPicker) {
         val initialMillis = remember(value) {
-            runCatching {
-                LocalDate.parse(value.trim()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-            }.getOrNull()
+            datePickerInitialMillis(value, DatePickerDefaults.YearRange)
         }
         val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
         DatePickerDialog(
@@ -1522,14 +1520,14 @@ private fun sourceDisplayName(source: String?): String = when (source) {
     else -> "확인 중"
 }
 
-private fun aliasFieldDisplayName(field: String): String = when (field) {
+internal fun aliasFieldDisplayName(field: String): String = when (field) {
     "user_title" -> "사용자 제목"
     "fetched_title" -> "가져온 제목"
-    "shared_text" -> "공유 텍스트"
+    "shared" -> "공유 텍스트"
     "description" -> "설명"
-    "body_text" -> "본문"
+    "body" -> "본문"
     "note" -> "나중에 찾을 메모"
-    "ocr_text" -> "이미지 글자"
+    "ocr" -> "이미지 글자"
     "categories" -> "분류"
     "url" -> "URL"
     else -> "일치 표현"

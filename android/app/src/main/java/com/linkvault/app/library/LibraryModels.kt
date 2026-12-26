@@ -1,6 +1,6 @@
 package com.linkvault.app.library
 
-import java.net.URI
+import com.linkvault.app.capture.CaptureInput
 import java.util.UUID
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -216,7 +216,7 @@ fun validateLibrarySaveForm(form: LibrarySaveForm): List<LibraryFormIssue> = bui
             ),
         )
 
-        !url.isValidLibraryUrl() -> add(
+        CaptureInput.webUrlIssue(url) != null -> add(
             LibraryFormIssue(
                 LibraryFormField.URL,
                 "HTTP 또는 HTTPS 원문 URL을 다시 확인해 주세요.",
@@ -542,6 +542,30 @@ data class LibraryItemDetail(
     @SerialName("active_asset") val activeAsset: LibraryActiveAsset? = null,
 )
 
+/** Refreshes the card of [detail] while keeping its search match and a newer row untouched. */
+internal fun List<LibraryItemSummary>.withDetail(detail: LibraryItemDetail): List<LibraryItemSummary> =
+    map { summary ->
+        if (summary.id != detail.id || (detail.version ?: 0L) < (summary.version ?: 0L)) {
+            summary
+        } else {
+            summary.copy(
+                version = detail.version,
+                url = detail.url,
+                displayTitle = detail.displayTitle,
+                source = detail.source,
+                noteExcerpt = detail.noteExcerpt,
+                categoryRefs = detail.categoryRefs,
+                hasAttachment = detail.hasAttachment,
+                metadataState = detail.metadataState,
+                ocrState = detail.ocrState,
+                classificationState = detail.classificationState,
+                cueState = detail.cueState,
+                cueFlags = detail.cueFlags,
+                updatedAt = detail.updatedAt,
+            )
+        }
+    }
+
 fun LibraryItemDetail.currentClassificationExplanations(
     category: LibraryCategoryRef,
 ): List<LibraryClassificationExplanation> {
@@ -601,22 +625,6 @@ internal fun parseLibrarySummaryResponse(response: JsonObject): LibraryItemSumma
     libraryJson.decodeFromJsonElement(response)
 
 internal fun String.codePointLength(): Int = codePointCount(0, length)
-
-private fun String.isValidLibraryUrl(): Boolean {
-    if (any(Char::isWhitespace)) return false
-    val uri = try {
-        URI(this)
-    } catch (_: Exception) {
-        return false
-    }
-    val schemeIsAllowed = uri.scheme.equals("http", ignoreCase = true) ||
-        uri.scheme.equals("https", ignoreCase = true)
-    return schemeIsAllowed &&
-        !uri.isOpaque &&
-        !uri.host.isNullOrBlank() &&
-        uri.rawUserInfo == null &&
-        uri.port in -1..65_535
-}
 
 private fun String.isCanonicalUuid(): Boolean = try {
     UUID.fromString(this).toString().equals(this, ignoreCase = true)

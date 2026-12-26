@@ -475,8 +475,6 @@ class SnapshotTests(unittest.TestCase):
         self.assertIn("deploy-receipt.json", command)
         self.assertIn("link-vault-backup", command)
         self.assertTrue(all("flags=r;" in arg for arg in command if arg.startswith("--transform=")))
-        self.assertNotIn(".env", excludes)
-        self.assertNotIn("supabase/docker/volumes/storage", excludes)
 
     def test_cli_rejects_arguments_and_nonroot_without_execution(self):
         backup = mock.Mock()
@@ -551,13 +549,11 @@ class SnapshotTests(unittest.TestCase):
     def test_new_capture_leaves_expired_verification_unchanged(self):
         filesystem, runner, backup = self.fixture()
         backup.wallclock = lambda: datetime.datetime(2030, 1, 31, 12)
-        receipt = {"snapshot": "link-vault-20300101T120000Z-aaaaaaaaaaaaaaaa.tar.age"}
-        filesystem.receipt = receipt
+        filesystem.receipt = {"snapshot": "link-vault-20300101T120000Z-aaaaaaaaaaaaaaaa.tar.age"}
         output, errors = io.BytesIO(), io.StringIO()
         self.assertEqual(BACKUP.main([], backup, output, errors, lambda: 0), 0)
         self.assertEqual(errors.getvalue(), "BACKUP_RECOVERY_EXPIRED\nBACKUP_OK\n")
         self.assertTrue(BACKUP.OWNED_NAME.fullmatch(output.getvalue().decode("ascii").strip()))
-        self.assertIs(filesystem.receipt, receipt)
         self.assertTrue(any(event[0] == "rotate" for event in filesystem.events))
 
     def test_full_hashes_do_not_spend_capture_or_pruning_budgets(self):

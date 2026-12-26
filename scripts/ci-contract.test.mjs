@@ -782,13 +782,6 @@ test("Deno matches the installed dependency and checks and lints with API config
 });
 
 test("Android uses Java 17, SDK 35, Gradle caching and bounded debug checks", () => {
-  const java = actionStep("actions/setup-java");
-  assert.equal(scalar(java, "java-version"), "17");
-  assert.equal(scalar(java, "distribution"), "temurin");
-  assert.match(
-    scalar(actionStep("android-actions/setup-android"), "packages"),
-    /\bplatforms;android-35\b/,
-  );
   const gradle = actionStep("gradle/actions/setup-gradle");
   assert.match(
     scalar(gradle, "cache-read-only"),

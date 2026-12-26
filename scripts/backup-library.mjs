@@ -9,8 +9,12 @@ import {
   assertOutsideWorktree,
   backupCredentialFromEnv,
   BackupPackageWriter,
+  codedError,
   decryptAndValidateArtifact,
   encryptPackageFile,
+  exactKeys,
+  fail,
+  isUuid,
   LOCAL_PROJECT_ID,
   snapshotSchemas,
   validateDatabaseExtensions,
@@ -18,7 +22,10 @@ import {
   validatePackageFile,
   validateSnapshotManifest,
 } from "./backup-format.mjs";
-import { localBackendConfig } from "./local-backend-fixture.mjs";
+import {
+  encodedObjectPath,
+  localBackendConfig,
+} from "./local-backend-fixture.mjs";
 
 const SOURCE_CONTAINER = `supabase_db_${LOCAL_PROJECT_ID}`;
 const STORAGE_BUCKET = "library-images";
@@ -31,26 +38,6 @@ const DATABASE_DUMP_TIMEOUT_MS = 120_000;
 const DATABASE_DUMP_SERVER_TIMEOUT_SECONDS = 110;
 const DATABASE_LOCK_TIMEOUT_MS = 10_000;
 const SNAPSHOT_IDLE_TIMEOUT_MS = 300_000;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-function fail(code) {
-  const error = new Error(code);
-  error.code = code;
-  throw error;
-}
-
-function exactKeys(value, expected) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const actual = Object.keys(value).sort();
-  const wanted = [...expected].sort();
-  return actual.length === wanted.length &&
-    actual.every((key, index) => key === wanted[index]);
-}
-
-function isUuid(value) {
-  return typeof value === "string" && UUID_PATTERN.test(value);
-}
 
 function isoUtc(value, code) {
   const match = typeof value === "string"
@@ -125,23 +112,14 @@ async function runCaptured(
     });
     child.once(
       "error",
-      () =>
-        reject(
-          Object.assign(new Error("LOCAL_PROCESS_FAILED"), {
-            code: "LOCAL_PROCESS_FAILED",
-          }),
-        ),
+      () => reject(codedError("LOCAL_PROCESS_FAILED")),
     );
     child.once("close", (status, signal) => {
       if (
         status !== 0 || signal || stdoutBytes > maxBytes ||
         stderrBytes > maxBytes
       ) {
-        reject(
-          Object.assign(new Error("LOCAL_PROCESS_FAILED"), {
-            code: "LOCAL_PROCESS_FAILED",
-          }),
-        );
+        reject(codedError("LOCAL_PROCESS_FAILED"));
       } else {
         resolvePromise(Buffer.concat(stdout).toString("utf8").trim());
       }
@@ -284,10 +262,7 @@ select pg_catalog.jsonb_build_object(
     resolveOutput = resolvePromise;
     rejectOutput = reject;
   });
-  const snapshotError = () =>
-    Object.assign(new Error("DATABASE_SNAPSHOT_FAILED"), {
-      code: "DATABASE_SNAPSHOT_FAILED",
-    });
+  const snapshotError = () => codedError("DATABASE_SNAPSHOT_FAILED");
   const rejectSession = () => {
     failed = true;
     rejectOutput(snapshotError());
@@ -429,11 +404,7 @@ async function dumpDatabase(destination, snapshotId, spawnProcess) {
     });
     child.once("close", (status, signal) => {
       if (failed || status !== 0 || signal || stderrBytes > MAX_CAPTURE_BYTES) {
-        reject(
-          Object.assign(new Error("DATABASE_DUMP_FAILED"), {
-            code: "DATABASE_DUMP_FAILED",
-          }),
-        );
+        reject(codedError("DATABASE_DUMP_FAILED"));
       } else {
         resolvePromise();
       }
@@ -512,31 +483,23 @@ rollback;`;
     } catch {
       fail("ASSET_METADATA_INVALID");
     }
-    if (!Array.isArray(page) || page.length > PAGE_SIZE) {
-      fail("ASSET_METADATA_INVALID");
-    }
+    if (!Array.isArray(page)) fail("ASSET_METADATA_INVALID");
     for (const row of page) assets.push(validateAssetRow(row));
     if (page.length < PAGE_SIZE) break;
   }
   const ownerBytes = new Map();
   for (const asset of assets) {
     const total = (ownerBytes.get(asset.owner_id) ?? 0) + asset.actual_bytes;
-    if (!Number.isSafeInteger(total) || total > MAX_OWNER_BYTES) {
-      fail("ASSET_OWNER_LIMIT_EXCEEDED");
-    }
+    if (total > MAX_OWNER_BYTES) fail("ASSET_OWNER_LIMIT_EXCEEDED");
     ownerBytes.set(asset.owner_id, total);
   }
   return assets;
 }
 
-function encodedStoragePath(path) {
-  return path.split("/").map(encodeURIComponent).join("/");
-}
-
 async function assetResponse(config, asset, fetchAsset) {
   const response = await fetchAsset(
     `${config.API_URL}/storage/v1/object/authenticated/${STORAGE_BUCKET}/${
-      encodedStoragePath(asset.storagePath)
+      encodedObjectPath(asset.storagePath)
     }`,
     {
       method: "GET",

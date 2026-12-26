@@ -2,6 +2,61 @@ import assert from "node:assert/strict";
 import { execSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
+import { deflateSync } from "node:zlib";
+
+let checks = 0;
+
+export function check(condition, label) {
+  assert.ok(condition, label);
+  checks++;
+  console.log(`PASS ${label}`);
+}
+
+export function checkCount() {
+  return checks;
+}
+
+export function encodedObjectPath(objectPath) {
+  return objectPath.split("/").map(encodeURIComponent).join("/");
+}
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc >>> 1) ^ ((crc & 1) === 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const typeBytes = Buffer.from(type, "ascii");
+  const payload = Buffer.concat([typeBytes, Buffer.from(data)]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.byteLength);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(crc32(payload));
+  return Buffer.concat([length, payload, checksum]);
+}
+
+export function smallPng(red, green, blue) {
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(2, 0);
+  header.writeUInt32BE(2, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const pixel = [red, green, blue, 255];
+  const scanlines = Buffer.from([0, ...pixel, ...pixel, 0, ...pixel, ...pixel]);
+  return new Uint8Array(Buffer.concat([
+    signature,
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(scanlines)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]));
+}
 
 // Status includes credentials. Keep it in memory and never print it.
 export function localBackendConfig() {

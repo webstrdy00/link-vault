@@ -35,13 +35,15 @@ export const BACKUP_PASSWORD_ENV = "LINK_VAULT_BACKUP_PASSWORD";
 export const BACKUP_KEY_ENV = "LINK_VAULT_BACKUP_KEY_BASE64";
 export const LOCAL_PROJECT_ID = "link-vault";
 
-function fail(code) {
-  const error = new Error(code);
-  error.code = code;
-  throw error;
+export function codedError(code) {
+  return Object.assign(new Error(code), { code });
 }
 
-function exactKeys(value, expected) {
+export function fail(code) {
+  throw codedError(code);
+}
+
+export function exactKeys(value, expected) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const actual = Object.keys(value).sort();
   const wanted = [...expected].sort();
@@ -49,7 +51,7 @@ function exactKeys(value, expected) {
     actual.every((key, index) => key === wanted[index]);
 }
 
-function isUuid(value) {
+export function isUuid(value) {
   return typeof value === "string" && UUID_PATTERN.test(value);
 }
 
@@ -80,7 +82,7 @@ export function validateDatabaseExtensions(extensions) {
   return extensions;
 }
 
-function parseUtc(value, code) {
+export function parseUtc(value, code) {
   const match = typeof value === "string"
     ? /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(value)
     : null;
@@ -105,7 +107,13 @@ export function assertCanonicalPackagePath(value) {
   ) {
     fail("INVALID_PACKAGE_PATH");
   }
-  return value;
+}
+
+export function isInsideWorktree(path) {
+  const relation = relative(REPOSITORY_ROOT, path);
+  return relation === "" ||
+    (!relation.startsWith(`..${sep}`) && relation !== ".." &&
+      !isAbsolute(relation));
 }
 
 export function assertOutsideWorktree(outputPath) {
@@ -113,14 +121,7 @@ export function assertOutsideWorktree(outputPath) {
     fail("OUTPUT_PATH_REQUIRED");
   }
   const absolute = resolve(outputPath);
-  const relation = relative(resolve(REPOSITORY_ROOT), absolute);
-  if (
-    relation === "" ||
-    (!relation.startsWith(`..${sep}`) && relation !== ".." &&
-      !isAbsolute(relation))
-  ) {
-    fail("OUTPUT_MUST_BE_OUTSIDE_WORKTREE");
-  }
+  if (isInsideWorktree(absolute)) fail("OUTPUT_MUST_BE_OUTSIDE_WORKTREE");
   return absolute;
 }
 
@@ -259,8 +260,7 @@ export async function encryptPackageFile(
       const encrypted = cipher.update(chunk);
       if (encrypted.length) await output.write(encrypted);
     }
-    const final = cipher.final();
-    if (final.length) await output.write(final);
+    cipher.final();
     await output.write(cipher.getAuthTag());
     await output.sync();
   } catch (error) {
@@ -361,8 +361,7 @@ export async function decryptPackageFile(
       position += wanted;
       remaining -= wanted;
     }
-    const final = decipher.final();
-    if (final.length) await output.write(final);
+    decipher.final();
     await output.sync();
   } catch (error) {
     await input.close().catch(() => undefined);
@@ -425,7 +424,6 @@ export class BackupPackageWriter {
     await writeAll(this.handle, headerLength);
     const headerPosition = (await this.handle.stat()).size;
     await writeAll(this.handle, placeholder);
-    const dataOffset = (await this.handle.stat()).size;
     const hash = createHash("sha256");
     let written = 0;
     for await (const value of stream) {
@@ -439,7 +437,7 @@ export class BackupPackageWriter {
     const sha256 = hash.digest("hex");
     const completed = recordHeader(path, size, sha256);
     await writeAll(this.handle, completed, headerPosition);
-    return { path, size, sha256, offset: dataOffset };
+    return { path, size, sha256 };
   }
 
   async addFile(path, sourcePath) {
@@ -449,14 +447,6 @@ export class BackupPackageWriter {
       metadata.size,
       createReadStream(sourcePath, { highWaterMark: COPY_CHUNK_BYTES }),
     );
-  }
-
-  async addBuffer(path, buffer) {
-    const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
-    async function* chunks() {
-      yield bytes;
-    }
-    return await this.addStream(path, bytes.length, chunks());
   }
 
   async finish(manifest) {
@@ -486,7 +476,6 @@ async function readExactly(
   handle,
   position,
   length,
-  code = "PACKAGE_TRUNCATED",
 ) {
   const buffer = Buffer.alloc(length);
   let offset = 0;
@@ -497,7 +486,7 @@ async function readExactly(
       length - offset,
       position + offset,
     );
-    if (result.bytesRead <= 0) fail(code);
+    if (result.bytesRead <= 0) fail("PACKAGE_TRUNCATED");
     offset += result.bytesRead;
   }
   return buffer;
@@ -681,9 +670,7 @@ export function validateSnapshotManifest(manifest, entries) {
       entries,
       packagePath,
     );
-    if (
-      assetPaths.has(asset.path) || asset.size < 1 || asset.size > 2_000_000
-    ) fail("MANIFEST_INVALID");
+    if (asset.size < 1 || asset.size > 2_000_000) fail("MANIFEST_INVALID");
     assetPaths.add(asset.path);
     priorPath = asset.path;
   }
@@ -698,11 +685,7 @@ export function validateSnapshotManifest(manifest, entries) {
   ) {
     fail("MANIFEST_ENTRY_MISMATCH");
   }
-  if (
-    !manifest.schemaFunctionCounts ||
-    typeof manifest.schemaFunctionCounts !== "object" ||
-    Array.isArray(manifest.schemaFunctionCounts)
-  ) {
+  if (!exactKeys(manifest.schemaFunctionCounts, BACKUP_SCHEMAS)) {
     fail("MANIFEST_INVALID");
   }
   for (const schema of BACKUP_SCHEMAS) {
@@ -711,10 +694,6 @@ export function validateSnapshotManifest(manifest, entries) {
       manifest.schemaFunctionCounts[schema] < 0
     ) fail("MANIFEST_INVALID");
   }
-  if (
-    Object.keys(manifest.schemaFunctionCounts).sort().join(",") !==
-      [...BACKUP_SCHEMAS].sort().join(",")
-  ) fail("MANIFEST_INVALID");
   if (
     !Array.isArray(manifest.rlsTables) || manifest.rlsTables.some((value) => {
       return typeof value !== "string" ||
@@ -728,7 +707,6 @@ export function validateSnapshotManifest(manifest, entries) {
   ) {
     fail("MANIFEST_INVALID");
   }
-  return manifest;
 }
 
 export function validateLedgerManifest(manifest, entries) {
@@ -785,7 +763,6 @@ export function validateLedgerManifest(manifest, entries) {
   if (entries.size !== 1 || !entries.has("manifest.json")) {
     fail("LEDGER_INVALID");
   }
-  return manifest;
 }
 
 export function validateRestorePair(snapshot, ledger) {
@@ -798,7 +775,6 @@ export function validateRestorePair(snapshot, ledger) {
   if (coveredFrom > snapshotTime || coveredThrough < snapshotTime) {
     fail("STALE_DELETION_LEDGER");
   }
-  return { snapshot, ledger };
 }
 
 export async function decryptAndValidateArtifact(

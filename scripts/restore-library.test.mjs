@@ -122,8 +122,7 @@ function mockedItemAuditFails({
         ...conditions.matchAll(/item\.([a-z_]+) is not null/g),
       ]
         .map((field) => field[1]);
-      const testsContent = contentFields.length > 0;
-      exists = item !== null && (!testsContent ||
+      exists = item !== null && (
         (/item\.deleted_at is null/.test(conditions) &&
           item.deleted_at === null) ||
         contentFields.some((field) => item[field] !== null) ||
@@ -207,7 +206,8 @@ async function cleanupFixture(t, responses) {
   return {
     calls,
     options,
-    sentinel,
+    assertDumpKept: async () =>
+      assert.equal(await readFile(sentinel, "utf8"), "synthetic plaintext dump"),
     cleanup: async (containerStarted = true) => {
       await cleanupRestoreResources({ ...options, containerStarted }, {
         execute: async (_command, args, settings) => {
@@ -319,10 +319,7 @@ for (
       "inspect",
       "container",
     ]);
-    assert.equal(
-      await readFile(fixture.sentinel, "utf8"),
-      "synthetic plaintext dump",
-    );
+    await fixture.assertDumpKept();
   });
 }
 
@@ -335,10 +332,7 @@ for (
   test(`transport error during ${name} preserves plaintext`, async (t) => {
     const fixture = await cleanupFixture(t, responses);
     await assert.rejects(fixture.cleanup(), /mock transport failed/);
-    assert.equal(
-      await readFile(fixture.sentinel, "utf8"),
-      "synthetic plaintext dump",
-    );
+    await fixture.assertDumpKept();
     assert.ok(
       !fixture.calls.some((args) => ["rm", "directory"].includes(args[0])),
     );
@@ -354,10 +348,7 @@ test("a foreign ownership label cannot trigger container or plaintext removal", 
     code: "RESTORE_CONTAINER_OWNERSHIP_LOST",
   });
   assert.deepEqual(fixture.calls.map((args) => args[0]), ["inspect"]);
-  assert.equal(
-    await readFile(fixture.sentinel, "utf8"),
-    "synthetic plaintext dump",
-  );
+  await fixture.assertDumpKept();
 });
 
 test("an interrupted inspection cannot establish ownership", async (t) => {
@@ -372,10 +363,7 @@ test("an interrupted inspection cannot establish ownership", async (t) => {
     "inspect",
     "container",
   ]);
-  assert.equal(
-    await readFile(fixture.sentinel, "utf8"),
-    "synthetic plaintext dump",
-  );
+  await fixture.assertDumpKept();
 });
 
 for (
@@ -390,9 +378,6 @@ for (
       code: "RESTORE_CONTAINER_CLEANUP_FAILED",
     });
     assert.deepEqual(fixture.calls.map((args) => args[0]), ["inspect", "rm"]);
-    assert.equal(
-      await readFile(fixture.sentinel, "utf8"),
-      "synthetic plaintext dump",
-    );
+    await fixture.assertDumpKept();
   });
 }

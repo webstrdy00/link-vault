@@ -4,12 +4,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { deflateSync } from "node:zlib";
+import { exactKeys, fail } from "./backup-format.mjs";
 import {
   createLibraryBackup,
   exportDeletionLedger,
 } from "./backup-library.mjs";
-import { localBackendFixture } from "./local-backend-fixture.mjs";
+import {
+  encodedObjectPath,
+  localBackendFixture,
+  smallPng,
+} from "./local-backend-fixture.mjs";
 import { restoreLibrary } from "./restore-library.mjs";
 
 let request;
@@ -38,23 +42,10 @@ function initializeFixture() {
   } = localBackendFixture("backup"));
 }
 
-function fail(code) {
-  const error = new Error(code);
-  error.code = code;
-  throw error;
-}
-
 function check(condition, code) {
   if (!condition) fail(code);
   checks++;
   console.log(`PASS ${code}`);
-}
-
-function exactKeys(value, keys) {
-  return value !== null &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
-    Object.keys(value).sort().join("|") === [...keys].sort().join("|");
 }
 
 function requireUuid(value) {
@@ -121,55 +112,6 @@ function sha256(value) {
 function apiErrorCode(result) {
   return result.body?.error?.code ?? result.body?.error_code ??
     result.body?.code ?? null;
-}
-
-function encodedObjectPath(objectPath) {
-  return objectPath.split("/").map(encodeURIComponent).join("/");
-}
-
-function crc32(bytes) {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) {
-      crc = (crc >>> 1) ^ ((crc & 1) === 1 ? 0xedb88320 : 0);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function pngChunk(type, data) {
-  const typeBytes = Buffer.from(type, "ascii");
-  const payload = Buffer.concat([typeBytes, Buffer.from(data)]);
-  const length = Buffer.alloc(4);
-  length.writeUInt32BE(data.byteLength);
-  const checksum = Buffer.alloc(4);
-  checksum.writeUInt32BE(crc32(payload));
-  return Buffer.concat([length, payload, checksum]);
-}
-
-function smallPng(red, green, blue) {
-  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(2, 0);
-  header.writeUInt32BE(2, 4);
-  header[8] = 8;
-  header[9] = 6;
-  const pixel = [red, green, blue, 255];
-  const scanlines = Buffer.from([0, ...pixel, ...pixel, 0, ...pixel, ...pixel]);
-  return new Uint8Array(Buffer.concat([
-    signature,
-    pngChunk("IHDR", header),
-    pngChunk("IDAT", deflateSync(scanlines)),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]));
-}
-
-function sameBytes(left, right) {
-  return left instanceof Uint8Array &&
-    right instanceof Uint8Array &&
-    left.byteLength === right.byteLength &&
-    Buffer.compare(Buffer.from(left), Buffer.from(right)) === 0;
 }
 
 async function assertEmptyFixtureDatabase() {
@@ -905,9 +847,9 @@ async function exerciseBackupRestore(temporaryDirectory) {
       usageC.used_image_bytes === 0 &&
       usageC.reserved_image_bytes === 0 &&
       sourceDeletedObject.status === 200 &&
-      sameBytes(sourceDeletedObject.body, pngA) &&
+      Buffer.compare(sourceDeletedObject.body, pngA) === 0 &&
       sourceRetainedObject.status === 200 &&
-      sameBytes(sourceRetainedObject.body, pngB),
+      Buffer.compare(sourceRetainedObject.body, pngB) === 0,
     "BACKUP_FIXTURE_REAL_SOURCE_READY",
   );
 
@@ -1134,7 +1076,7 @@ async function exerciseBackupRestore(temporaryDirectory) {
       sourceUsageAfter.used_image_bytes === pngB.byteLength &&
       sourceUsageAfter.reserved_image_bytes === 0 &&
       sourceObjectAfter.status === 200 &&
-      sameBytes(sourceObjectAfter.body, pngB) &&
+      Buffer.compare(sourceObjectAfter.body, pngB) === 0 &&
       accountAAfter.auth_users === 1 &&
       accountAAfter.profiles === 1 &&
       accountAAfter.items === 1 &&

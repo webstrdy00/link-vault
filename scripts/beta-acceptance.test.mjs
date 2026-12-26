@@ -62,14 +62,6 @@ function testOnlyFixture() {
   return { captures, tasks };
 }
 
-function cloneFixture() {
-  const fixture = testOnlyFixture();
-  return {
-    captures: fixture.captures.map((row) => ({ ...row })),
-    tasks: fixture.tasks.map((row) => ({ ...row })),
-  };
-}
-
 function markFailed(task) {
   task.success = "false";
   task.failure_reason = "TEST ONLY retrieval failure";
@@ -122,7 +114,7 @@ test("synthetic TEST-ONLY 30/10 fixture passes only implemented local gates", ()
 });
 
 test("AT01 separates complete coverage from thirty actual saves", () => {
-  const { captures, tasks } = cloneFixture();
+  const { captures, tasks } = testOnlyFixture();
   captures[0].save_status = "input_error";
   captures[0].failure_reason = "TEST ONLY explicit input failure";
   markFailed(tasks[0]);
@@ -136,7 +128,7 @@ test("AT01 separates complete coverage from thirty actual saves", () => {
 });
 
 test("AT01 rejects an input error without an explicit reason", () => {
-  const { captures, tasks } = cloneFixture();
+  const { captures, tasks } = testOnlyFixture();
   captures[0].save_status = "input_error";
   const report = evaluateBetaAcceptance(captures, tasks);
   assert.equal(report.valid_evidence, false);
@@ -146,7 +138,7 @@ test("AT01 rejects an input error without an explicit reason", () => {
 });
 
 test("success cannot claim an input-error capture, while explained failure can", () => {
-  const contradictory = cloneFixture();
+  const contradictory = testOnlyFixture();
   contradictory.captures[0].save_status = "input_error";
   contradictory.captures[0].failure_reason = "TEST ONLY input failure";
   let report = evaluateBetaAcceptance(
@@ -168,7 +160,7 @@ test("success cannot claim an input-error capture, while explained failure can",
 });
 
 test("search tasks require a query and unsuccessful tasks require a reason", () => {
-  const { captures, tasks } = cloneFixture();
+  const { captures, tasks } = testOnlyFixture();
   tasks[0].first_query = "";
   tasks[6].success = "false";
   const report = evaluateBetaAcceptance(captures, tasks);
@@ -178,7 +170,7 @@ test("search tasks require a query and unsuccessful tasks require a reason", () 
 });
 
 test("capture device context, MIME, and predeclared memory cue are required", () => {
-  const { captures, tasks } = cloneFixture();
+  const { captures, tasks } = testOnlyFixture();
   captures[0].app_version = "";
   captures[1].android_version = "";
   captures[2].mime = "";
@@ -194,7 +186,7 @@ test("capture device context, MIME, and predeclared memory cue are required", ()
 });
 
 test("capture URLs reject user information and missing hosts", () => {
-  const { captures, tasks } = cloneFixture();
+  const { captures, tasks } = testOnlyFixture();
   captures[0].url = "https://private-user:private-password@example.test/item";
   captures[1].url = "http://";
   const report = evaluateBetaAcceptance(captures, tasks);
@@ -204,14 +196,14 @@ test("capture URLs reject user information and missing hosts", () => {
 });
 
 test("AT07 threshold is eight qualified successes, with sixty inclusive", () => {
-  const seven = cloneFixture();
+  const seven = testOnlyFixture();
   seven.tasks.slice(7).forEach(markFailed);
   let report = evaluateBetaAcceptance(seven.captures, seven.tasks);
   assert.equal(report.valid_evidence, true);
   assert.equal(report.local_summary.AT07.successes_within_60_seconds, 7);
   assert.equal(report.local_summary.AT07.passed, false);
 
-  const eight = cloneFixture();
+  const eight = testOnlyFixture();
   eight.tasks.slice(8).forEach(markFailed);
   eight.tasks[7].seconds_to_original = "60";
   report = evaluateBetaAcceptance(eight.captures, eight.tasks);
@@ -225,13 +217,13 @@ test("AT07 threshold is eight qualified successes, with sixty inclusive", () => 
 });
 
 test("foreign capture references and non-predeclared memory cues fail closed", () => {
-  const foreign = cloneFixture();
+  const foreign = testOnlyFixture();
   foreign.tasks[0].case_id = "TEST-ONLY-NOT-A-CAPTURE";
   let report = evaluateBetaAcceptance(foreign.captures, foreign.tasks);
   assert.equal(report.valid_evidence, false);
   assert.equal(report.error_counts.TASK_FOREIGN_CASE_REF, 1);
 
-  const mismatch = cloneFixture();
+  const mismatch = testOnlyFixture();
   mismatch.tasks[0].memory_cue = "TEST ONLY changed after capture";
   report = evaluateBetaAcceptance(mismatch.captures, mismatch.tasks);
   assert.equal(report.valid_evidence, false);
@@ -239,7 +231,7 @@ test("foreign capture references and non-predeclared memory cues fail closed", (
 });
 
 test("invalid numeric, boolean, and explicit-offset date fields fail closed", () => {
-  const { captures, tasks } = cloneFixture();
+  const { captures, tasks } = testOnlyFixture();
   captures[0].save_ms = "NaN";
   captures[1].has_stream = "yes";
   tasks[0].seconds_to_original = "-1";
@@ -258,7 +250,7 @@ test("invalid numeric, boolean, and explicit-offset date fields fail closed", ()
 });
 
 test("quoted CSV preserves commas while enforcing the exact headers", () => {
-  const { captures } = cloneFixture();
+  const { captures } = testOnlyFixture();
   captures[0].url = "https://example.test/item/1?label=alpha,beta";
   captures[0].memory_cue = "TEST ONLY alpha, beta";
   const parsed = parseAcceptanceCsv(
@@ -357,7 +349,7 @@ test("CLI exits zero only when the implemented local gates pass", () => {
   const directory = mkdtempSync(join(tmpdir(), "beta-acceptance-cli-test-"));
   const capturePath = join(directory, "captures.csv");
   const taskPath = join(directory, "tasks.csv");
-  const { captures, tasks } = cloneFixture();
+  const { captures, tasks } = testOnlyFixture();
   try {
     writeFileSync(capturePath, toCsv(CAPTURE_HEADERS, captures));
     writeFileSync(taskPath, toCsv(RETRIEVAL_TASK_HEADERS, tasks));
@@ -387,7 +379,7 @@ test("CLI exits zero only when the implemented local gates pass", () => {
 });
 
 test("duplicate capture and task IDs are counted without echoing IDs", () => {
-  const { captures, tasks } = cloneFixture();
+  const { captures, tasks } = testOnlyFixture();
   captures[1].case_id = captures[0].case_id;
   tasks[1].task_id = tasks[0].task_id;
   const report = evaluateBetaAcceptance(captures, tasks);
@@ -399,7 +391,7 @@ test("duplicate capture and task IDs are counted without echoing IDs", () => {
 });
 
 test("each exact source count is required", () => {
-  const { captures, tasks } = cloneFixture();
+  const { captures, tasks } = testOnlyFixture();
   const otherIndex = captures.findIndex(
     (row) => row.source === "기타 공개 웹",
   );
@@ -412,7 +404,7 @@ test("each exact source count is required", () => {
 });
 
 test("reports and CLI errors redact source, URL, notes, query, token, and path", () => {
-  const { captures, tasks } = cloneFixture();
+  const { captures, tasks } = testOnlyFixture();
   const secrets = [
     "PRIVATE_SOURCE_VALUE",
     "private-url-token",

@@ -3,12 +3,9 @@ import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +13,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildWebAccountConfig } from "./build-web-account-config.mjs";
+import {
+  assertFailure,
+  createDirectoryAlias,
+  temporaryDirectory,
+} from "./cli-test-support.mjs";
 import {
   API_BASE,
   GOOGLE_CLIENT_ID,
@@ -43,12 +45,6 @@ function jwt(role) {
   ].join(".");
 }
 
-function temporaryDirectory(t) {
-  const directory = mkdtempSync(join(tmpdir(), "web-account-config-test-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  return directory;
-}
-
 function runNode(args, environment = ENVIRONMENT, cwd = tmpdir()) {
   const env = { ...process.env };
   for (const name of Object.keys(ENVIRONMENT)) delete env[name];
@@ -66,12 +62,6 @@ function runNode(args, environment = ENVIRONMENT, cwd = tmpdir()) {
 
 function runCli(args, environment = ENVIRONMENT, cwd = tmpdir()) {
   return runNode([SCRIPT_PATH, ...args], environment, cwd);
-}
-
-function assertFailure(execution, code) {
-  assert.equal(execution.status, 1);
-  assert.equal(execution.stdout, "");
-  assert.equal(execution.stderr, `${code}\n`);
 }
 
 for (const key of [PUBLIC_KEY, jwt("anon")]) {
@@ -281,19 +271,7 @@ test("CLI rejects missing parent directories and repository destinations", (t) =
 test("CLI rejects an external directory alias pointing into the repository", (t) => {
   const directory = temporaryDirectory(t);
   const alias = join(directory, "PRIVATE_SOURCE_ALIAS");
-  try {
-    symlinkSync(
-      REPOSITORY_PATH,
-      alias,
-      process.platform === "win32" ? "junction" : "dir",
-    );
-  } catch (error) {
-    if (["EPERM", "EACCES", "ENOTSUP"].includes(error.code)) {
-      t.skip("Host does not permit directory symlinks or junctions.");
-      return;
-    }
-    throw error;
-  }
+  if (!createDirectoryAlias(t, REPOSITORY_PATH, alias)) return;
   assertFailure(
     runCli(["--output", join(alias, "config.json")]),
     "WEB_ACCOUNT_CONFIG_OUTPUT_IN_REPOSITORY",

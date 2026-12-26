@@ -4,11 +4,8 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +18,11 @@ import {
   loadAcceptanceCsv,
   RETRIEVAL_TASK_HEADERS,
 } from "./beta-acceptance.mjs";
+import {
+  assertFailure,
+  createDirectoryAlias,
+  temporaryDirectory,
+} from "./cli-test-support.mjs";
 
 const SCRIPT_PATH = fileURLToPath(
   new URL("./beta-templates.mjs", import.meta.url),
@@ -28,12 +30,6 @@ const SCRIPT_PATH = fileURLToPath(
 const REPOSITORY_PATH = fileURLToPath(new URL("../", import.meta.url));
 const CAPTURE_NAME = "device_capture_template.csv";
 const TASK_NAME = "retrieval_tasks_template.csv";
-
-function temporaryDirectory(t, parent = tmpdir()) {
-  const directory = mkdtempSync(join(parent, "beta-templates-test-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  return directory;
-}
 
 function runCli(args, cwd = tmpdir()) {
   const execution = spawnSync(process.execPath, [SCRIPT_PATH, ...args], {
@@ -43,29 +39,6 @@ function runCli(args, cwd = tmpdir()) {
   });
   assert.equal(execution.error, undefined);
   return execution;
-}
-
-function assertFailure(execution, code) {
-  assert.equal(execution.status, 1);
-  assert.equal(execution.stdout, "");
-  assert.equal(execution.stderr, `${code}\n`);
-}
-
-function createDirectoryAlias(t, target, alias) {
-  try {
-    symlinkSync(
-      target,
-      alias,
-      process.platform === "win32" ? "junction" : "dir",
-    );
-    return true;
-  } catch (error) {
-    if (["EPERM", "EACCES", "ENOTSUP"].includes(error.code)) {
-      t.skip("Host does not permit directory symlinks or junctions.");
-      return false;
-    }
-    throw error;
-  }
 }
 
 test("CLI creates only UTF-8 header rows matching both parser schemas", (t) => {

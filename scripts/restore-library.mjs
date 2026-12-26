@@ -7,9 +7,14 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   backupCredentialFromEnv,
+  codedError,
   decryptAndValidateArtifact,
+  exactKeys,
   extractValidatedEntry,
+  fail,
+  isUuid,
   LOCAL_PROJECT_ID,
+  parseUtc,
   validateDatabaseExtensions,
   validateRestorePair,
 } from "./backup-format.mjs";
@@ -22,48 +27,17 @@ const SOURCE_CONTAINER = `supabase_db_${LOCAL_PROJECT_ID}`;
 const RESTORE_LABEL = "link-vault.restore-token";
 const RESTORE_DATABASE = "link_vault_restore";
 const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LEDGER_FRESHNESS_MICROSECONDS = 5n * 60n * 1_000_000n;
 const SNAPSHOT_RETENTION_MICROSECONDS = 30n * 24n * 60n * 60n * 1_000_000n;
-
-function fail(code) {
-  const error = new Error(code);
-  error.code = code;
-  throw error;
-}
 
 function executable(name) {
   return process.platform === "win32" ? `${name}.exe` : name;
 }
 
-function exactKeys(value, expected) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const actual = Object.keys(value).sort();
-  const wanted = [...expected].sort();
-  return actual.length === wanted.length &&
-    actual.every((key, index) => key === wanted[index]);
-}
-
-function utcMicroseconds(value, code) {
-  const match = typeof value === "string"
-    ? /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(value)
-    : null;
-  if (!match) fail(code);
-  const milliseconds = Date.parse(`${match[1]}Z`);
-  if (
-    !Number.isFinite(milliseconds) ||
-    new Date(milliseconds).toISOString().slice(0, 19) !== match[1]
-  ) fail(code);
-  return BigInt(milliseconds) * 1000n +
-    BigInt((match[2] ?? "").padEnd(6, "0"));
-}
-
 export function assertRestoreFreshness({ snapshot, ledger, source }) {
   if (
     !exactKeys(source, ["databaseId", "currentHighWater", "databaseTime"]) ||
-    typeof source.databaseId !== "string" ||
-    !UUID_PATTERN.test(source.databaseId) ||
+    !isUuid(source.databaseId) ||
     typeof source.currentHighWater !== "string" ||
     !/^(?:0|[1-9][0-9]*)$/.test(source.currentHighWater)
   ) fail("SOURCE_FRESHNESS_INVALID");
@@ -71,15 +45,15 @@ export function assertRestoreFreshness({ snapshot, ledger, source }) {
   if (BigInt(ledger.throughSequence) < BigInt(source.currentHighWater)) {
     fail("STALE_DELETION_LEDGER_SEQUENCE");
   }
-  const databaseTime = utcMicroseconds(
+  const databaseTime = parseUtc(
     source.databaseTime,
     "SOURCE_FRESHNESS_INVALID",
   );
-  const coveredThrough = utcMicroseconds(
+  const coveredThrough = parseUtc(
     ledger.coveredThrough,
     "LEDGER_INVALID",
   );
-  const snapshotTime = utcMicroseconds(
+  const snapshotTime = parseUtc(
     snapshot.snapshotTime,
     "MANIFEST_INVALID",
   );
@@ -97,7 +71,6 @@ export function assertRestoreFreshness({ snapshot, ledger, source }) {
 export async function runProcess(command, args, {
   input,
   environment = process.env,
-  maxBytes = MAX_CAPTURE_BYTES,
   allowFailure = false,
   timeoutMs = COMMAND_TIMEOUT_MS,
 } = {}) {
@@ -116,26 +89,21 @@ export async function runProcess(command, args, {
     let killedForLimit = false;
     child.stdout.on("data", (chunk) => {
       stdoutBytes += chunk.length;
-      if (stdoutBytes > maxBytes) {
+      if (stdoutBytes > MAX_CAPTURE_BYTES) {
         killedForLimit = true;
         child.kill();
       } else stdout.push(chunk);
     });
     child.stderr.on("data", (chunk) => {
       stderrBytes += chunk.length;
-      if (stderrBytes > maxBytes) {
+      if (stderrBytes > MAX_CAPTURE_BYTES) {
         killedForLimit = true;
         child.kill();
       } else stderr.push(chunk);
     });
     child.once(
       "error",
-      () =>
-        reject(
-          Object.assign(new Error("ISOLATED_PROCESS_FAILED"), {
-            code: "ISOLATED_PROCESS_FAILED",
-          }),
-        ),
+      () => reject(codedError("ISOLATED_PROCESS_FAILED")),
     );
     child.once("close", (status, signal) => {
       const result = {
@@ -1019,12 +987,7 @@ function validateAuditReceipt(value) {
     "function_mismatches",
     "rls_mismatches",
   ];
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    fail("RESTORE_AUDIT_INVALID");
-  }
-  if (Object.keys(value).sort().join(",") !== keys.sort().join(",")) {
-    fail("RESTORE_AUDIT_INVALID");
-  }
+  if (!exactKeys(value, keys)) fail("RESTORE_AUDIT_INVALID");
   for (const key of keys) {
     if (!Number.isSafeInteger(value[key]) || value[key] !== 0) {
       fail("RESTORE_AUDIT_FAILED");
@@ -1039,31 +1002,26 @@ async function openRestoreArtifacts(
     fail("RESTORE_INPUTS_MUST_BE_SEPARATE");
   }
   const credential = backupCredentialFromEnv(environment);
-  const ownedTemporary = temporaryDirectory;
+  const snapshot = await decryptAndValidateArtifact({
+    artifactPath: backupPath,
+    temporaryDirectory: join(temporaryDirectory, "snapshot-authenticated"),
+    credential,
+    expectedKind: "snapshot",
+  });
+  let ledger;
   try {
-    const snapshot = await decryptAndValidateArtifact({
-      artifactPath: backupPath,
-      temporaryDirectory: join(ownedTemporary, "snapshot-authenticated"),
+    ledger = await decryptAndValidateArtifact({
+      artifactPath: ledgerPath,
+      temporaryDirectory: join(temporaryDirectory, "ledger-authenticated"),
       credential,
-      expectedKind: "snapshot",
+      expectedKind: "deletion-ledger",
     });
-    let ledger;
-    try {
-      ledger = await decryptAndValidateArtifact({
-        artifactPath: ledgerPath,
-        temporaryDirectory: join(ownedTemporary, "ledger-authenticated"),
-        credential,
-        expectedKind: "deletion-ledger",
-      });
-    } catch (error) {
-      await rm(snapshot.packagePath, { force: true });
-      throw error;
-    }
-    validateRestorePair(snapshot.manifest, ledger.manifest);
-    return { snapshot, ledger };
   } catch (error) {
+    await rm(snapshot.packagePath, { force: true });
     throw error;
   }
+  validateRestorePair(snapshot.manifest, ledger.manifest);
+  return { snapshot, ledger };
 }
 
 export async function validateRestoreArtifacts(

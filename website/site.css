@@ -249,9 +249,6 @@ section {
   height: 20px;
   vertical-align: middle;
 }
-.account-deletion #account-message {
-  white-space: pre-line;
-}
 .account-deletion #account-message[data-error="true"] {
   border-left-color: #9b2424;
 }

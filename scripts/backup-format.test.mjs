@@ -57,12 +57,12 @@ test("backups stay outside the repository whatever the current directory is", (t
   assert.equal(assertOutsideWorktree(root), root);
 });
 
-function snapshotManifest(database, databaseId = DATABASE_ID) {
+function snapshotManifest(database) {
   return {
     formatVersion: 1,
     kind: "snapshot",
     sourceProjectId: "link-vault",
-    databaseId,
+    databaseId: DATABASE_ID,
     createdUtc: "2026-09-16T00:00:00.000Z",
     snapshotTime: "2026-09-16T00:00:00.000Z",
     database: {
@@ -131,10 +131,7 @@ test("rejects unsafe, unsorted, and duplicate extension inventory fields", () =>
   }
 });
 
-async function encryptedSnapshot(
-  directory,
-  { databaseId = DATABASE_ID, mutatePackage } = {},
-) {
+async function encryptedSnapshot(directory, { mutatePackage } = {}) {
   const packagePath = join(
     directory,
     `snapshot-${randomBytes(4).toString("hex")}.pack`,
@@ -144,11 +141,9 @@ async function encryptedSnapshot(
     `snapshot-${randomBytes(4).toString("hex")}.lvbackup`,
   );
   const writer = await BackupPackageWriter.create(packagePath);
-  const database = await writer.addBuffer(
-    "database.dump",
-    Buffer.from("custom-format-database"),
-  );
-  await writer.finish(snapshotManifest(database, databaseId));
+  const dump = Buffer.from("custom-format-database");
+  const database = await writer.addStream("database.dump", dump.length, [dump]);
+  await writer.finish(snapshotManifest(database));
   if (mutatePackage) await mutatePackage(packagePath);
   await encryptPackageFile({
     plaintextPath: packagePath,
@@ -177,29 +172,20 @@ async function encryptedLedger(directory, options = {}) {
   return artifactPath;
 }
 
-async function rejectsCode(action, code) {
-  await assert.rejects(
-    action,
-    (error) => error?.code === code || error?.message === code,
-  );
-}
-
 function freshnessInput({
-  databaseId = DATABASE_ID,
   sourceDatabaseId = DATABASE_ID,
   throughSequence = 12,
   currentHighWater = "12",
   coveredThrough = "2026-09-16T00:05:00.000000Z",
   snapshotTime = "2026-08-17T00:10:00.000000Z",
-  databaseTime = "2026-09-16T00:10:00.000000Z",
 } = {}) {
   return {
     snapshot: { snapshotTime },
-    ledger: { databaseId, throughSequence, coveredThrough },
+    ledger: { databaseId: DATABASE_ID, throughSequence, coveredThrough },
     source: {
       databaseId: sourceDatabaseId,
       currentHighWater,
-      databaseTime,
+      databaseTime: "2026-09-16T00:10:00.000000Z",
     },
   };
 }
@@ -330,13 +316,13 @@ test("rejects package path traversal", async (t) => {
       await writeFile(packagePath, bytes);
     },
   });
-  await rejectsCode(() =>
+  await assert.rejects(() =>
     decryptAndValidateArtifact({
       artifactPath,
       temporaryDirectory: join(directory, "traversal"),
       credential: CREDENTIAL,
       expectedKind: "snapshot",
-    }), "INVALID_PACKAGE_PATH");
+    }), { code: "INVALID_PACKAGE_PATH" });
 });
 
 test("rejects a foreign-project ledger with a different database UUID", async (t) => {
@@ -345,26 +331,26 @@ test("rejects a foreign-project ledger with a different database UUID", async (t
   const ledgerPath = await encryptedLedger(directory, {
     databaseId: FOREIGN_DATABASE_ID,
   });
-  await rejectsCode(
+  await assert.rejects(
     () =>
       validateRestoreArtifacts({
         backupPath,
         ledgerPath,
         environment: ENVIRONMENT,
       }),
-    "FOREIGN_DELETION_LEDGER",
+    { code: "FOREIGN_DELETION_LEDGER" },
   );
 });
 
 test("rejects a missing deletion ledger", async (t) => {
   const directory = await temporary(t);
   const backupPath = await encryptedSnapshot(directory);
-  await rejectsCode(() =>
+  await assert.rejects(() =>
     validateRestoreArtifacts({
       backupPath,
       ledgerPath: join(directory, "missing-ledger.lvbackup"),
       environment: ENVIRONMENT,
-    }), "BACKUP_INPUT_UNAVAILABLE");
+    }), { code: "BACKUP_INPUT_UNAVAILABLE" });
 });
 
 test("rejects ledger coverage that starts after the snapshot", async (t) => {
@@ -374,14 +360,14 @@ test("rejects ledger coverage that starts after the snapshot", async (t) => {
     coveredFrom: "2026-09-16T00:00:00.001Z",
     coveredThrough: "2026-09-16T02:00:00.000Z",
   });
-  await rejectsCode(
+  await assert.rejects(
     () =>
       validateRestoreArtifacts({
         backupPath,
         ledgerPath,
         environment: ENVIRONMENT,
       }),
-    "STALE_DELETION_LEDGER",
+    { code: "STALE_DELETION_LEDGER" },
   );
 });
 

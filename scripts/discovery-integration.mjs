@@ -4,19 +4,17 @@ import { execFileSync } from "node:child_process";
 import { setTimeout as pause } from "node:timers/promises";
 import fixtures from "../supabase/functions/library-api/discovery-fixtures.json" with { type: "json" };
 import { buildIndex, cues } from "../supabase/functions/library-api/item-preparation.ts";
-import { localBackendFixture } from "./local-backend-fixture.mjs";
+import {
+  check,
+  checkCount,
+  localBackendFixture,
+} from "./local-backend-fixture.mjs";
 
 const fixture = localBackendFixture("discovery");
 const { request, user, approve, bootstrap, cleanup, settleClassification, serviceKey } = fixture;
 const prefix = "/functions/v1/library-api/v1";
-let checks = 0;
 const saves = [];
 const saveCounts = new Map();
-function check(condition, label) {
-  assert.ok(condition, label);
-  checks++;
-  console.log(`PASS ${label}`);
-}
 function api(account, path, method = "GET", body, requestId = randomUUID()) {
   return request(`${prefix}${path}`, {
     token: account.token, method, body,
@@ -378,4 +376,4 @@ try {
 } finally {
   await cleanup();
 }
-console.log(`${checks} real local discovery checks passed; Google, S23, OCR ingestion and production acceptance remain separate.`);
+console.log(`${checkCount()} real local discovery checks passed; Google, S23, OCR ingestion and production acceptance remain separate.`);

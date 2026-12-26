@@ -20,7 +20,6 @@ const {
 const API_PREFIX = "/functions/v1/library-api/v1";
 const STORAGE_BUCKET = "library-images";
 const MAX_IMAGE_BYTES = 2_000_000;
-const parentEnvironment = { ...process.env };
 const remoteScreenshot = "/data/local/tmp/link-vault-enrichment.png";
 
 function selectRunningEmulator() {
@@ -678,7 +677,7 @@ try {
   if (restoreDefaultApk) {
     const restored = invokeGradle(
       ["-p", "android", ":app:assembleDebug", "--console=plain"],
-      parentEnvironment,
+      process.env,
       8 * 60_000,
     );
     try {

@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { localBackendFixture } from "./local-backend-fixture.mjs";
+import {
+  check,
+  checkCount,
+  localBackendFixture,
+} from "./local-backend-fixture.mjs";
 
 const { request, user, approve, bootstrap, cleanup, settleClassification, serviceKey } =
   localBackendFixture();
-let checks = 0;
 
-function check(condition, label) {
-  assert.ok(condition, label);
-  checks++;
-  console.log(`PASS ${label}`);
-}
 try {
   const health = await request("/functions/v1/library-api/v1/health");
   check(
@@ -394,5 +392,5 @@ try {
   await cleanup();
 }
 console.log(
-  `${checks} real local Auth/API/RLS checks passed; Google provider not exercised.`,
+  `${checkCount()} real local Auth/API/RLS checks passed; Google provider not exercised.`,
 );

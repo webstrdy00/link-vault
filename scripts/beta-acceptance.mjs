@@ -104,10 +104,6 @@ function csvError(prefix, suffix) {
   return new BetaAcceptanceError(`${prefix}_CSV_${suffix}`);
 }
 
-function bytes(value) {
-  return Buffer.byteLength(value, "utf8");
-}
-
 export function parseAcceptanceCsv(input, kind) {
   const { headers, prefix } = schemaFor(kind);
   if (Buffer.byteLength(input) === 0) throw csvError(prefix, "EMPTY");
@@ -140,7 +136,7 @@ export function parseAcceptanceCsv(input, kind) {
     if (
       record.some(
         (cell) =>
-          bytes(cell) > BETA_ACCEPTANCE_LIMITS.max_cell_bytes,
+          Buffer.byteLength(cell) > BETA_ACCEPTANCE_LIMITS.max_cell_bytes,
       )
     ) {
       throw csvError(prefix, "CELL_LIMIT_EXCEEDED");
@@ -198,10 +194,6 @@ export function loadAcceptanceCsv(filePath, kind) {
   return parseAcceptanceCsv(input, kind);
 }
 
-function isRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function isPresent(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -226,7 +218,6 @@ function isOptionalBoolean(value) {
 
 function isNonnegativeNumber(value) {
   return (
-    typeof value === "string" &&
     NONNEGATIVE_NUMBER.test(value) &&
     Number.isFinite(Number(value))
   );
@@ -246,7 +237,6 @@ function daysInMonth(year, month) {
 }
 
 function isExplicitOffsetDate(value) {
-  if (typeof value !== "string") return false;
   const match = OFFSET_DATE.exec(value);
   if (!match) return false;
   const year = Number(match[1]);
@@ -288,21 +278,15 @@ function captureSourceCounts(captures) {
     Object.keys(ACCEPTED_CAPTURE_SOURCE_COUNTS).map((source) => [source, 0]),
   );
   for (const capture of captures) {
-    if (isRecord(capture) && Object.hasOwn(counts, capture.source)) {
+    if (Object.hasOwn(counts, capture.source)) {
       counts[capture.source] += 1;
     }
   }
   return counts;
 }
 
-export function evaluateBetaAcceptance(captureRows, taskRows) {
+export function evaluateBetaAcceptance(captures, tasks) {
   const errorCounts = new Map();
-  const captures = Array.isArray(captureRows) ? captureRows : [];
-  const tasks = Array.isArray(taskRows) ? taskRows : [];
-  if (!Array.isArray(captureRows)) {
-    addError(errorCounts, "CAPTURE_DATA_INVALID");
-  }
-  if (!Array.isArray(taskRows)) addError(errorCounts, "TASK_DATA_INVALID");
   if (captures.length !== BETA_ACCEPTANCE_LIMITS.required_capture_rows) {
     addError(errorCounts, "CAPTURE_ROW_COUNT_INVALID");
   }
@@ -317,11 +301,6 @@ export function evaluateBetaAcceptance(captureRows, taskRows) {
   let silentFailureCount = 0;
 
   for (const capture of captures) {
-    if (!isRecord(capture)) {
-      addError(errorCounts, "CAPTURE_ROW_INVALID");
-      silentFailureCount += 1;
-      continue;
-    }
     const caseId = capture.case_id;
     if (!isPresent(caseId)) {
       addError(errorCounts, "CAPTURE_CASE_ID_REQUIRED");
@@ -398,10 +377,6 @@ export function evaluateBetaAcceptance(captureRows, taskRows) {
   let searchHitAt5Count = 0;
 
   for (const task of tasks) {
-    if (!isRecord(task)) {
-      addError(errorCounts, "TASK_ROW_INVALID");
-      continue;
-    }
     const taskId = task.task_id;
     if (!isPresent(taskId)) {
       addError(errorCounts, "TASK_ID_REQUIRED");
@@ -421,8 +396,7 @@ export function evaluateBetaAcceptance(captureRows, taskRows) {
       addError(errorCounts, "TASK_MEMORY_CUE_REQUIRED");
     } else if (
       referencedCapture &&
-      (!isPresent(referencedCapture.memory_cue) ||
-        referencedCapture.memory_cue !== task.memory_cue)
+      referencedCapture.memory_cue !== task.memory_cue
     ) {
       addError(errorCounts, "TASK_MEMORY_CUE_NOT_PREDECLARED");
     }
@@ -491,14 +465,11 @@ export function evaluateBetaAcceptance(captureRows, taskRows) {
   const validEvidence = errorCounts.size === 0;
   const coverageCount = actualSavedCount + explicitInputErrorCount;
   const at01Passed = validEvidence &&
-    captures.length === BETA_ACCEPTANCE_LIMITS.required_capture_rows &&
-    coverageCount === BETA_ACCEPTANCE_LIMITS.required_capture_rows &&
-    silentFailureCount === 0;
+    coverageCount === BETA_ACCEPTANCE_LIMITS.required_capture_rows;
   const at07Passed = validEvidence &&
-    tasks.length === BETA_ACCEPTANCE_LIMITS.required_task_rows &&
     successWithin60Count >=
       BETA_ACCEPTANCE_LIMITS.required_successes_within_60_seconds;
-  const implementedAtGatesPassed = validEvidence && at01Passed && at07Passed;
+  const implementedAtGatesPassed = at01Passed && at07Passed;
 
   return {
     schema_version: "beta-acceptance-v1",
@@ -566,7 +537,7 @@ function parseArguments(args) {
     if (
       (flag !== "--captures" && flag !== "--tasks") ||
       values.has(flag) ||
-      typeof value !== "string" || value.length === 0
+      value.length === 0
     ) {
       throw new BetaAcceptanceError("BETA_ACCEPTANCE_INVALID_ARGUMENTS");
     }

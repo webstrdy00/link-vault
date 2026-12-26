@@ -621,8 +621,7 @@ def deployment_import_map(files, current):
                             object_pairs_hook=unique_object)
         imports = config["imports"]
         if (not isinstance(imports, dict) or not imports
-                or any(not isinstance(key, str) or not isinstance(value, str)
-                       for key, value in imports.items())):
+                or any(not isinstance(value, str) for value in imports.values())):
             fail("DEPLOY_IMPORT_MAP_INVALID")
         # This stack's deno.jsonc is plain JSON; never rewrite unparsed JSONC.
         document = json.loads(current.decode("utf-8"), object_pairs_hook=unique_object)

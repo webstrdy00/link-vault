@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   API_BASE,
   APPROVED_ORIGIN,
+  CHALLENGE_LIFETIME_MS,
   createAccountDeletionController,
   GIS_URL,
   GOOGLE_CLIENT_ID,
@@ -315,7 +316,7 @@ test("status needs fresh Google proof but no deletion consent or signup", async 
   }
 });
 
-test("challenge rejects malformed, wrong-purpose, elapsed and overlong expiry replies", async () => {
+test("challenge rejects malformed and wrong-purpose replies", async () => {
   for (
     const bad of [
       null,
@@ -327,11 +328,6 @@ test("challenge rejects malformed, wrong-purpose, elapsed and overlong expiry re
       challenge("delete", { nonce: `${"n".repeat(42)}=` }),
       challenge("delete", { expires_at: null }),
       challenge("delete", { expires_at: "not a timestamp" }),
-      challenge("delete", { expires_at: new Date(NOW).toISOString() }),
-      challenge("delete", { expires_at: new Date(NOW - 1).toISOString() }),
-      challenge("delete", {
-        expires_at: new Date(NOW + RETRY_WINDOW_MS + 30001).toISOString(),
-      }),
       { ...challenge("delete"), unexpected: "value" },
     ]
   ) {
@@ -358,8 +354,29 @@ test("challenge rejects malformed, wrong-purpose, elapsed and overlong expiry re
   assert.equal(
     await start,
     false,
-    "Expiry is checked on receipt, not request start",
+    "A reply that outlasts the challenge lifetime is unusable",
   );
+});
+
+test("a wrong device clock neither blocks a challenge nor changes its lifetime", async () => {
+  for (const skew of [-86400000, -31000, 301000, 40 * 86400000]) {
+    const f = fixture();
+    f.setClock(NOW + skew);
+    await f.ready("status");
+    f.setClock(NOW + skew + CHALLENGE_LIFETIME_MS - 1);
+    f.controller.expire();
+    assert.equal(f.controller.getState().phase, "proof");
+    f.enqueue(200, status("deleted"));
+    assert.equal(await f.controller.send(), true);
+    assert.equal(f.controller.getState().result.state, "deleted");
+
+    const late = fixture();
+    late.setClock(NOW + skew);
+    await late.ready("status");
+    late.setClock(NOW + skew + CHALLENGE_LIFETIME_MS);
+    assert.equal(await late.controller.send(), false);
+    assert.equal(late.controller.getState().phase, "error");
+  }
 });
 
 test("expiry races at Google callback and final send invalidate proof", async () => {

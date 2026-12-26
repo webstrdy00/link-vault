@@ -207,7 +207,7 @@ async function processJob(
     return;
   }
 
-  const result: MetadataCompletionResult = {
+  const fetchedResult: MetadataCompletionResult = {
     fetched_title: fetched.fetched_title,
     description: fetched.description,
     body_text: fetched.body_text,
@@ -225,15 +225,27 @@ async function processJob(
   let snapshot = job.item;
 
   for (let retry = 0; retry <= MAX_COMMIT_RETRIES; retry++) {
+    let result: MetadataCompletionResult;
     let prepared: PreparedMetadataCompletion;
     try {
       const enriched = prepareEnrichedSnapshot(snapshot, {
-        fetched_title: result.fetched_title,
-        description: result.description,
-        body_text: result.body_text,
-        metadata_state: result.metadata_state,
-        extraction_meta: { ...result.extraction_meta },
+        fetched_title: fetchedResult.fetched_title,
+        description: fetchedResult.description,
+        body_text: fetchedResult.body_text,
+        metadata_state: fetchedResult.metadata_state,
+        extraction_meta: { ...fetchedResult.extraction_meta },
       });
+      // A field this fetch left empty keeps its stored text and truncation flag.
+      result = {
+        ...fetchedResult,
+        extraction_meta: {
+          ...fetchedResult.extraction_meta,
+          title_truncated: enriched.extraction_meta.title_truncated === true,
+          description_truncated:
+            enriched.extraction_meta.description_truncated === true,
+          body_truncated: enriched.extraction_meta.body_truncated === true,
+        },
+      };
       prepared = {
         snapshot_version: snapshot.version,
         normalized_fields: enriched.normalized_fields,

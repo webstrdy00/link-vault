@@ -12,6 +12,7 @@ import {
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 3;
 const MAX_BODY_BYTES = 2_000_000;
+const META_CHARSET_SCAN_BYTES = 8_192;
 const REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_RETRY_AFTER_SECONDS = 60;
 const MAX_RETRY_AFTER_SECONDS = 86_400;
@@ -292,7 +293,11 @@ export async function fetchMetadataWithAdapters(
         response.cancel?.();
         throw new MetadataFetchFailure("NETWORK_ERROR");
       }
-      if (response.status === 401 || response.status === 403) {
+      // Codes above 599 are non-standard refusals such as LinkedIn's 999.
+      if (
+        response.status === 401 || response.status === 403 ||
+        response.status > 599
+      ) {
         response.cancel?.();
         return emptyResult(
           "partial",
@@ -313,9 +318,8 @@ export async function fetchMetadataWithAdapters(
 
       const contentType = headerValue(response.headers, "content-type");
       const contentEncoding = headerValue(response.headers, "content-encoding");
-      const charset = htmlCharset(contentType);
       if (
-        charset === null ||
+        !isHtmlContentType(contentType) ||
         (contentEncoding !== null && norm(contentEncoding) !== "identity")
       ) {
         response.cancel?.();
@@ -366,7 +370,7 @@ export async function fetchMetadataWithAdapters(
 
       let html: string;
       try {
-        html = new TextDecoder(charset).decode(bytes);
+        html = new TextDecoder(htmlCharset(contentType, bytes)).decode(bytes);
       } catch {
         return emptyResult(
           "failed",
@@ -460,7 +464,7 @@ async function requestOnce(
     const response = await abortable(transport.request(input), input.signal);
     if (
       !Number.isInteger(response.status) || response.status < 100 ||
-      response.status > 599
+      response.status > 999
     ) {
       throw new MetadataFetchFailure("INTERNAL_ERROR");
     }
@@ -652,6 +656,7 @@ interface ParsedMetadataHtml {
   hasPasswordInput: boolean;
   hasLoginForm: boolean;
   hasChallengeMarker: boolean;
+  isArticle: boolean;
 }
 
 function parseMetadataHtml(html: string): ParsedMetadataHtml {
@@ -668,6 +673,7 @@ function parseMetadataHtml(html: string): ParsedMetadataHtml {
   let hasPasswordInput = false;
   let hasLoginForm = false;
   let hasChallengeMarker = false;
+  let isArticle = false;
   const ignoredTags = new Set([
     "script",
     "style",
@@ -690,6 +696,9 @@ function parseMetadataHtml(html: string): ParsedMetadataHtml {
       if (name === "meta") {
         const key = norm(attributes.property ?? attributes.name);
         const content = cleanMetadataText(attributes.content);
+        if (key === "og:type" && norm(content) === "article") {
+          isArticle = true;
+        }
         if (
           content !== null &&
           (key === "og:title" || key === "og:description" ||
@@ -702,6 +711,9 @@ function parseMetadataHtml(html: string): ParsedMetadataHtml {
       }
       if (name === "body") {
         bodyStarted = true;
+      }
+      if (name === "article") {
+        isArticle = true;
       }
       if (name === "title" && !documentTitleSeen && !bodyStarted) {
         documentTitleSeen = true;
@@ -779,6 +791,7 @@ function parseMetadataHtml(html: string): ParsedMetadataHtml {
     hasPasswordInput,
     hasLoginForm,
     hasChallengeMarker,
+    isArticle,
   };
 }
 
@@ -811,7 +824,8 @@ function isAccessDeniedDocument(parsed: ParsedMetadataHtml): boolean {
       .test(norm(description))
   );
   return accessDescription || parsed.hasChallengeMarker ||
-    (parsed.hasPasswordInput && parsed.hasLoginForm) ||
+    // Public posts often carry a login box in the header or sidebar.
+    (parsed.hasPasswordInput && parsed.hasLoginForm && !parsed.isArticle) ||
     documentLabels(parsed).some((label) =>
       /^(?:(?:네이버|naver)\s*)?(로그인|log\s?in|sign\s?in)(?:[.…!]*|\s*[:|•·–—-].*|\s+(?:to|into|on)\s+.*)$/u
         .test(label) ||
@@ -875,7 +889,7 @@ function cleanMetadataText(value: string | undefined): string | null {
   if (value === undefined) {
     return null;
   }
-  const cleaned = value.replace(/\r\n?/gu, "\n").split("\n")
+  const cleaned = withoutNul(value).replace(/\r\n?/gu, "\n").split("\n")
     .map((line) => line.replace(/\s+/gu, " ").trim()).filter(Boolean).join(
       "\n",
     );
@@ -886,26 +900,68 @@ function cleanText(value: string | null | undefined): string | null {
   if (value === null || value === undefined) {
     return null;
   }
-  const cleaned = value.replace(/\s+/gu, " ").trim();
+  const cleaned = withoutNul(value).replace(/\s+/gu, " ").trim();
   return cleaned.length === 0 ? null : cleaned;
 }
 
-function htmlCharset(contentType: string | null): string | null {
-  if (contentType === null) {
-    return null;
-  }
-  const [rawMediaType] = contentType.split(";", 1);
-  const mediaType = norm(rawMediaType);
-  if (mediaType !== "text/html" && mediaType !== "application/xhtml+xml") {
-    return null;
-  }
-  const charsetMatch = /(?:^|;)\s*charset\s*=\s*["']?([^;\s"']+)/iu.exec(
-    contentType,
-  );
-  if (charsetMatch === null) {
+// PostgreSQL text cannot store NUL.
+function withoutNul(value: string): string {
+  return value.replaceAll("\0", "");
+}
+
+function isHtmlContentType(
+  contentType: string | null,
+): contentType is string {
+  const mediaType = norm(contentType?.split(";", 1)[0]);
+  return mediaType === "text/html" || mediaType === "application/xhtml+xml";
+}
+
+// Same order as browsers: byte order mark, HTTP header, <meta>, then UTF-8.
+function htmlCharset(contentType: string, bytes: Uint8Array): string {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     return "utf-8";
   }
-  const charset = norm(charsetMatch[1]);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return "utf-16be";
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return "utf-16le";
+  }
+  const headerCharset = /(?:^|;)\s*charset\s*=\s*["']?([^;\s"']+)/iu.exec(
+    contentType,
+  );
+  return headerCharset === null
+    ? metaCharset(bytes) ?? "utf-8"
+    : decoderLabel(headerCharset[1]);
+}
+
+function metaCharset(bytes: Uint8Array): string | null {
+  // Charset declarations are ASCII, so a single-byte decoding finds them.
+  const head = new TextDecoder("windows-1252")
+    .decode(bytes.subarray(0, META_CHARSET_SCAN_BYTES))
+    .replace(/<!--[\s\S]*?-->/gu, "");
+  for (const [tag] of head.matchAll(/<meta\s[^>]*>/giu)) {
+    const declared = /[\s;"']charset\s*=\s*["']?\s*([^\s"'/>;]+)/iu.exec(tag);
+    if (declared === null) {
+      continue;
+    }
+    const label = decoderLabel(declared[1]);
+    // The tag was readable as ASCII, so the page cannot really be UTF-16.
+    if (label.startsWith("utf-16")) {
+      return "utf-8";
+    }
+    try {
+      new TextDecoder(label);
+      return label;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function decoderLabel(rawCharset: string): string {
+  const charset = norm(rawCharset);
   if (charset === "utf-8" || charset === "utf8") {
     return "utf-8";
   }

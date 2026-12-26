@@ -1855,22 +1855,57 @@ Deno.test("PATCH item treats an explicit empty category array as a direct clear"
   assertEquals(gateway.updateCalls[0].body.category_ids, []);
 });
 
-Deno.test("PATCH item rejects category ids absent from the owned lookup", async () => {
+Deno.test("PATCH item leaves category ids absent from the owned lookup to the update RPC", async () => {
   const gateway = new FakeGateway();
   gateway.rpcResult = { data: itemSnapshot(), error: null };
   gateway.categoryResult = {
     data: [{ id: VALID_CATEGORY_ID, name: "첫째" }],
     error: null,
   };
-
-  const response = await createHandler(gateway)(updateRequest({
+  const body = {
     expected_version: 4,
     category_ids: [VALID_CATEGORY_ID, SECOND_CATEGORY_ID],
-  }));
+  };
 
-  assertEquals(response.status, 400);
-  assertEquals(await errorCode(response), "INVALID_CATEGORY_IDS");
+  gateway.updateResult = {
+    data: null,
+    error: { code: "P0001", message: "INVALID_CATEGORY_IDS" },
+  };
+  const rejected = await createHandler(gateway)(updateRequest(body));
+  assertEquals(rejected.status, 400);
+  assertEquals(await errorCode(rejected), "INVALID_CATEGORY_IDS");
+  assertEquals(gateway.updateCalls[0].prepared, null);
+
+  // The category was deleted after the first attempt succeeded.
+  gateway.updateResult = {
+    data: { http_status: 200, item: { id: VALID_ITEM_ID, version: 5 } },
+    error: null,
+  };
+  const replayed = await createHandler(gateway)(updateRequest(body));
+  assertEquals(replayed.status, 200);
+  assertEquals(await replayed.json(), { id: VALID_ITEM_ID, version: 5 });
+});
+
+Deno.test("PATCH item rejects NUL and drops byte order marks before preparing text", async () => {
+  const gateway = new FakeGateway();
+  gateway.rpcResult = { data: itemSnapshot(), error: null };
+
+  const rejected = await createHandler(gateway)(updateRequest({
+    expected_version: 4,
+    note: "메모\0",
+  }));
+  assertEquals(rejected.status, 400);
   assertEquals(gateway.updateCalls, []);
+
+  await createHandler(gateway)(updateRequest({
+    expected_version: 4,
+    title: "\uFEFF붙여 넣은\uFEFF제목",
+  }));
+  assertEquals(gateway.updateCalls[0].body.title, "붙여 넣은제목");
+  assertEquals(
+    gateway.updateCalls[0].prepared?.normalized_fields.user_title,
+    "붙여 넣은제목",
+  );
 });
 
 Deno.test("PATCH forwards stale expected versions and missing snapshots to the trusted update RPC", async () => {
@@ -2464,6 +2499,32 @@ Deno.test("classification worker claims snapshots and retries version-only confl
   });
 });
 
+Deno.test("classification worker reads OCR text from the active image", async () => {
+  const gateway = new FakeClassificationGateway();
+  const job = classificationJob();
+  gateway.claimResult = {
+    data: {
+      jobs: [{
+        ...job,
+        item: {
+          ...job.item,
+          user_title: null,
+          note: null,
+          active_asset: { ocr_text: "제주 맛집 추천" },
+        },
+      }],
+    },
+    error: null,
+  };
+
+  await runClassificationBatch(gateway, 1);
+
+  assertEquals(
+    gateway.completeCalls[0].result.categories.map(({ code }) => code),
+    ["food"],
+  );
+});
+
 Deno.test("classification worker treats discarded leases as normal and reports transient failures lease-aware", async () => {
   const discardedGateway = new FakeClassificationGateway();
   discardedGateway.completeResults = [{
@@ -2999,7 +3060,7 @@ function classificationJob() {
       shared_text: null,
       description: null,
       body_text: null,
-      ocr_text: null,
+      active_asset: null,
     },
   };
 }

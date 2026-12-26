@@ -527,6 +527,8 @@ function initializeWebpDecoder(): Promise<void> {
       ) => Promise<void>;
       await initializeModule(module);
     } catch {
+      // The next request retries instead of reusing this rejection.
+      webpInitialization = undefined;
       throw new Error("WebP decoder is unavailable.");
     }
   })();

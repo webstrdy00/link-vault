@@ -27,9 +27,12 @@ export interface ClaimedClassificationJob {
   item: ClassificationJobSnapshot;
 }
 
-export interface ClassificationJobSnapshot extends ItemDetailSnapshot {
+// The database nests OCR text under the active image.
+export interface ClassificationJobSnapshot
+  extends Omit<ItemDetailSnapshot, "ocr_text"> {
   version: number;
   text_revision: number;
+  active_asset: { ocr_text?: string | null } | null;
 }
 
 export interface CompleteClassificationCall {
@@ -109,7 +112,10 @@ async function processJob(
   for (let retry = 0; retry <= MAX_COMMIT_RETRIES; retry++) {
     let result: ReturnType<typeof classifySnapshot>;
     try {
-      result = classifySnapshot(snapshot, job.target_revision);
+      result = classifySnapshot(
+        { ...snapshot, ocr_text: snapshot.active_asset?.ocr_text },
+        job.target_revision,
+      );
     } catch {
       await reportFailure(
         gateway,
@@ -355,7 +361,8 @@ function isClaimedJob(value: unknown): value is ClaimedClassificationJob {
 function isJobSnapshot(value: unknown): value is ClassificationJobSnapshot {
   if (
     !isObject(value) || !isPositiveInteger(value.version) ||
-    !isPositiveInteger(value.text_revision)
+    !isPositiveInteger(value.text_revision) ||
+    !isActiveAsset(value.active_asset)
   ) {
     return false;
   }
@@ -366,11 +373,15 @@ function isJobSnapshot(value: unknown): value is ClassificationJobSnapshot {
     "shared_text",
     "description",
     "body_text",
-    "ocr_text",
-  ].every((key) =>
-    !Object.hasOwn(value, key) || value[key] === null ||
-    typeof value[key] === "string"
-  );
+  ].every((key) => isOptionalText(value[key]));
+}
+
+function isActiveAsset(value: unknown): boolean {
+  return value === null || (isObject(value) && isOptionalText(value.ocr_text));
+}
+
+function isOptionalText(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string";
 }
 
 function isCompleteResult(value: unknown): value is

@@ -146,6 +146,39 @@ Deno.test("metadata worker fetches once and recomputes exact prepared payloads a
   });
 });
 
+Deno.test("metadata worker keeps the truncation flag of stored text a new fetch left empty", async () => {
+  const gateway = new FakeMetadataGateway();
+  const job = metadataJob();
+  gateway.claimResult = {
+    data: {
+      jobs: [{
+        ...job,
+        item: {
+          ...job.item,
+          description: "저장된 설명",
+          extraction_meta: {
+            title_truncated: true,
+            description_truncated: true,
+          },
+        },
+      }],
+    },
+    error: null,
+  };
+  const fetched = {
+    ...metadataResult("ACCESS_DENIED"),
+    description: null,
+    metadata_state: "partial" as const,
+  };
+
+  await runMetadataBatch(gateway, 1, () => Promise.resolve(fetched));
+
+  const { result, prepared } = gateway.completeCalls[0];
+  assertEquals(result.extraction_meta.description_truncated, true);
+  assertEquals(result.extraction_meta.title_truncated, false);
+  assertEquals(prepared.cue_flags.includes("truncated"), true);
+});
+
 Deno.test("metadata worker stops stale or revoked work without refetching or applying", async () => {
   const staleGateway = new FakeMetadataGateway();
   staleGateway.completeResults = [{

@@ -862,14 +862,18 @@ export function createHandler(
           snapshotResult.data,
           body,
         );
-        try {
-          prepared = await prepareItemUpdate(
-            snapshotResult.data,
-            body,
-            selectedCategories,
-          );
-        } catch {
-          throw dependencyUnavailableError();
+        // With an unknown category the database decides: it replays a request
+        // that already succeeded and otherwise reports the invalid category.
+        if (selectedCategories !== null) {
+          try {
+            prepared = await prepareItemUpdate(
+              snapshotResult.data,
+              body,
+              selectedCategories,
+            );
+          } catch {
+            throw dependencyUnavailableError();
+          }
         }
       }
 
@@ -1163,7 +1167,7 @@ function validateItemBody(value: unknown): ItemPreparationInput {
 
   if (
     typeof value.url !== "string" || codePointLength(value.url) === 0 ||
-    codePointLength(value.url) > MAX_URL_CHARACTERS
+    codePointLength(value.url) > MAX_URL_CHARACTERS || value.url.includes("\0")
   ) {
     throw invalidItemBodyError(
       `url must be a string of at most ${MAX_URL_CHARACTERS} characters.`,
@@ -1227,7 +1231,7 @@ function validateCategoryBody(value: unknown): { name: string } {
   const normalizedName = norm(value.name);
   if (
     length < 1 || length > MAX_CATEGORY_NAME_CHARACTERS ||
-    normalizedName.length === 0
+    normalizedName.length === 0 || value.name.includes("\0")
   ) {
     throw invalidItemBodyError(
       `name must contain between 1 and ${MAX_CATEGORY_NAME_CHARACTERS} Unicode characters.`,
@@ -1333,12 +1337,14 @@ function validateAssetOcrBody(
   }
   if (value.ocr_state === "ready") {
     if (
-      !Object.hasOwn(value, "ocr_text") || typeof value.ocr_text !== "string"
+      !Object.hasOwn(value, "ocr_text") ||
+      typeof value.ocr_text !== "string" || value.ocr_text.includes("\0")
     ) {
       throw invalidItemBodyError(
-        "ocr_text must be a string when ocr_state is ready.",
+        "ocr_text must be a string without NUL when ocr_state is ready.",
       );
     }
+    value.ocr_text = withoutByteOrderMark(value.ocr_text);
   } else if (
     (Object.hasOwn(value, "ocr_text") && value.ocr_text !== null) ||
     (Object.hasOwn(value, "ocr_truncated") && value.ocr_truncated !== false)
@@ -1368,15 +1374,11 @@ function validateOptionalString(
   if (!Object.hasOwn(value, field)) {
     return;
   }
-  const fieldValue = value[field];
-  if (
-    typeof fieldValue !== "string" ||
-    codePointLength(fieldValue) > maxCharacters
-  ) {
-    throw invalidItemBodyError(
-      `${field} must be a string of at most ${maxCharacters} characters.`,
-    );
-  }
+  value[field] = validText(
+    value[field],
+    maxCharacters,
+    `${field} must be a string of at most ${maxCharacters} characters without NUL.`,
+  );
 }
 
 function validateOptionalNullableString(
@@ -1387,15 +1389,31 @@ function validateOptionalNullableString(
   if (!Object.hasOwn(value, field) || value[field] === null) {
     return;
   }
-  const fieldValue = value[field];
+  value[field] = validText(
+    value[field],
+    maxCharacters,
+    `${field} must be null or a string of at most ${maxCharacters} characters without NUL.`,
+  );
+}
+
+function validText(
+  value: unknown,
+  maxCharacters: number,
+  message: string,
+): string {
   if (
-    typeof fieldValue !== "string" ||
-    codePointLength(fieldValue) > maxCharacters
+    typeof value !== "string" || codePointLength(value) > maxCharacters ||
+    value.includes("\0")
   ) {
-    throw invalidItemBodyError(
-      `${field} must be null or a string of at most ${maxCharacters} characters.`,
-    );
+    throw invalidItemBodyError(message);
   }
+  return withoutByteOrderMark(value);
+}
+
+// JavaScript treats this invisible character as whitespace and PostgreSQL does
+// not, so keeping it makes the database reject the prepared search text.
+function withoutByteOrderMark(value: string): string {
+  return value.replaceAll("\uFEFF", "");
 }
 
 function validateCategoryIds(value: Record<string, unknown>): void {
@@ -1428,7 +1446,7 @@ async function categoriesForUpdate(
   ownerId: string,
   snapshot: ItemUpdateSnapshot,
   body: ItemUpdateInput,
-): Promise<ItemCategoryReference[]> {
+): Promise<ItemCategoryReference[] | null> {
   if (!Object.hasOwn(body, "category_ids")) {
     return snapshot.category_refs;
   }
@@ -1468,11 +1486,7 @@ async function categoriesForUpdate(
   for (const categoryId of body.category_ids!) {
     const category = byId.get(categoryId.toLowerCase());
     if (category === undefined) {
-      throw new ApiError(
-        400,
-        "INVALID_CATEGORY_IDS",
-        "category_ids contains an invalid category.",
-      );
+      return null;
     }
     categories.push(category);
   }

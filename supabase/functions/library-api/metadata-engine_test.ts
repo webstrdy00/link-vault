@@ -797,6 +797,88 @@ Deno.test("general HTML encodings can supply metadata within the same resource l
   assertEquals(result.metadata_state, "ready");
 });
 
+Deno.test("a missing header charset falls back to the BOM and then the meta declaration", async () => {
+  // "한국 맛집" in EUC-KR.
+  const eucKr = [0xc7, 0xd1, 0xb1, 0xb9, 0x20, 0xb8, 0xc0, 0xc1, 0xfd];
+  const page = (head: string, title: Uint8Array | number[]) =>
+    new Uint8Array([
+      ...encoder.encode(`<html><head>${head}<title>`),
+      ...title,
+      ...encoder.encode("</title></head></html>"),
+    ]);
+  const korean = encoder.encode("한국 맛집");
+  const cases = [
+    page('<meta charset="euc-kr">', eucKr),
+    page(
+      '<meta http-equiv="Content-Type" content="text/html; charset=ks_c_5601-1987">',
+      eucKr,
+    ),
+    page('<meta charset="utf-8">', korean),
+    page('<!-- <meta charset="euc-kr"> -->', korean),
+    page('<meta charset="utf-16">', korean),
+    page('<meta charset="not-a-charset">', korean),
+    new Uint8Array([
+      0xef,
+      0xbb,
+      0xbf,
+      ...page('<meta charset="euc-kr">', korean),
+    ]),
+  ];
+  for (const bytes of cases) {
+    const result = await fetchMetadataWithAdapters(
+      "https://example.com/article",
+      fakeAdapters(
+        new FakeTransport([
+          response(200, [bytes], { "content-type": "text/html" }),
+        ]),
+      ),
+    );
+    assertEquals(result.fetched_title, "한국 맛집");
+  }
+});
+
+Deno.test("NUL characters are dropped and non-standard refusals end without a retry", async () => {
+  const withNul = await fetchMetadataWithAdapters(
+    "https://example.com/article",
+    fakeAdapters(
+      new FakeTransport([
+        htmlResponse(
+          '<title>공개\0 글</title><meta name="description" content="읽을 수\0 있는 설명">',
+        ),
+      ]),
+    ),
+  );
+  assertEquals(withNul.fetched_title, "공개 글");
+  assertEquals(withNul.description?.includes("\0"), false);
+
+  const refused = await fetchMetadataWithAdapters(
+    "https://example.com/article",
+    fakeAdapters(new FakeTransport([response(999)])),
+  );
+  assertEquals(refused.metadata_state, "partial");
+  assertEquals(refused.extraction_meta.error_code, "ACCESS_DENIED");
+});
+
+Deno.test("a login box beside a public article does not hide its metadata", async () => {
+  const loginBox =
+    '<form action="/login"><input name="id"><input type="password"></form>';
+  const meta =
+    '<meta property="og:title" content="동네 맛집 후기"><meta property="og:description" content="누구나 읽는 글입니다">';
+  for (
+    const html of [
+      `${meta}<meta property="og:type" content="article">${loginBox}`,
+      `${meta}${loginBox}<article>본문</article>`,
+    ]
+  ) {
+    const result = await fetchMetadataWithAdapters(
+      "https://example.com/article",
+      fakeAdapters(new FakeTransport([htmlResponse(html)])),
+    );
+    assertEquals(result.metadata_state, "ready");
+    assertEquals(result.fetched_title, "동네 맛집 후기");
+  }
+});
+
 Deno.test("content-length and streamed body enforce the decimal two MB boundary", async () => {
   const headerRejected = await fetchMetadataWithAdapters(
     "https://blog.naver.com/declared-large",

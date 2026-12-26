@@ -1090,6 +1090,22 @@ select is(
   'failed',
   'the third total claim exhausts the retry budget'
 );
+select ok(
+  (
+    select state = 'unclassified'
+    from public.item_classification
+    where item_id = '52000000-0000-0000-0000-000000000009'
+  )
+  and (
+    select version = 2
+    from public.items
+    where id = '52000000-0000-0000-0000-000000000009'
+  ),
+  'the final failure ends the pending classification in one version'
+);
+update public.item_classification
+set state = 'pending'
+where item_id = '52000000-0000-0000-0000-000000000009';
 
 update public.processing_jobs
 set state = 'retry',
@@ -1107,6 +1123,15 @@ select is(
   (select state from public.processing_jobs where id = '62000000-0000-0000-0000-000000000009'),
   'failed',
   'an exhausted eligible job is sealed as failed'
+);
+select is(
+  (
+    select state
+    from public.item_classification
+    where item_id = '52000000-0000-0000-0000-000000000009'
+  ),
+  'unclassified',
+  'sealing an exhausted job ends the pending classification'
 );
 
 select pg_temp.seed_classification_item(

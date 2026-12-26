@@ -185,7 +185,7 @@ with input_specs(
       '페이지 하나',
       '페이지 하나 메모',
       '페이지 하나 공유문',
-      '[]'::jsonb,
+      '["31000000-0000-0000-0000-000000000002","31000000-0000-0000-0000-000000000001"]'::jsonb,
       '',
       false
     ),
@@ -1351,6 +1351,33 @@ select is(
   ),
   0,
   'no idempotency response body copies raw user text'
+);
+
+reset role;
+
+select is(
+  (
+    select pg_catalog.count(*)::integer
+    from public.item_search as search_record
+    where search_record.normalized_fields ->> 'categories' <> coalesce(
+      (
+        select pg_catalog.string_agg(
+          category.normalized_name,
+          ' '
+          order by selected.created_at, selected.category_id
+        )
+        from public.item_categories as selected
+        join public.categories as category
+          on category.owner_id = selected.owner_id
+          and category.id = selected.category_id
+        where selected.owner_id = search_record.owner_id
+          and selected.item_id = search_record.item_id
+      ),
+      ''
+    )
+  ),
+  0,
+  'created items index category names in the order later reads rebuild them'
 );
 
 select * from finish();

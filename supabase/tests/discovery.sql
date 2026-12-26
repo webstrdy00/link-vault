@@ -1139,5 +1139,48 @@ select is(
   'mutation receipts contain only result IDs and status, never names or notes'
 );
 
+reset role;
+update public.items
+set deleted_at = now(),
+    original_url = null, normalized_url = null, url_hash = null,
+    source = null, display_fallback = null, metadata_state = null,
+    user_title = null, fetched_title = null, shared_text = null,
+    description = null, body_text = null, note = null, extraction_meta = '{}'::jsonb
+where owner_id = '16000000-0000-0000-0000-000000000001'
+  and id in (
+    '56000000-0000-0000-0000-000000000003',
+    '56000000-0000-0000-0000-000000000005'
+  );
+set local role service_role;
+
+select throws_ok(
+  $$
+    select public.library_cue_dismiss(
+      '16000000-0000-0000-0000-000000000001',
+      '56000000-0000-0000-0000-000000000003',
+      '66000000-0000-0000-0000-000000000010',
+      '{"expected_version":3,"text_revision":1}'::jsonb
+    )
+  $$,
+  'P0001',
+  'ITEM_DELETED',
+  'a cue dismissal replay reports that the item was deleted'
+);
+
+select throws_ok(
+  $$
+    select public.library_reclassify_item(
+      '16000000-0000-0000-0000-000000000001',
+      '56000000-0000-0000-0000-000000000005',
+      '66000000-0000-0000-0000-000000000013',
+      '{"expected_version":1}'::jsonb
+    )
+  $$,
+  'P0001',
+  'ITEM_DELETED',
+  'a reclassify replay reports that the item was deleted'
+);
+
+reset role;
 select * from finish();
 rollback;

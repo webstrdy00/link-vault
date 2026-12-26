@@ -413,7 +413,7 @@ select is(
     select pg_catalog.string_agg(
       category.normalized_name,
       ' '
-      order by category.ordinal
+      order by category.category_id
     )
     from normalized_bounds_categories as category
   ),

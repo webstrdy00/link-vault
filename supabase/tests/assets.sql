@@ -2530,5 +2530,84 @@ select throws_ok(
   'an old successful mutation replay returns ITEM_DELETED instead of reviving data'
 );
 
+reset role;
+update public.profiles
+set state = 'active', deletion_requested_at = null
+where id = 'a1000000-0000-0000-0000-000000000002';
+update public.beta_members
+set enabled = true
+where owner_id = 'a1000000-0000-0000-0000-000000000002';
+insert into public.categories (id, owner_id, name, normalized_name, kind, system_code)
+values (
+  'a3000000-0000-0000-0000-000000000009',
+  'a1000000-0000-0000-0000-000000000002',
+  '여행',
+  '여행',
+  'system',
+  'travel'
+);
+select pg_temp.seed_asset_item(
+  'a2000000-0000-0000-0000-000000000099',
+  'a1000000-0000-0000-0000-000000000002'
+);
+select pg_temp.seed_active_asset(
+  'a4000000-0000-0000-0000-000000000099',
+  'a2000000-0000-0000-0000-000000000099',
+  'a1000000-0000-0000-0000-000000000002',
+  1000,
+  '여행 사진'
+);
+update public.items
+set note = null
+where id = 'a2000000-0000-0000-0000-000000000099';
+update public.item_search
+set normalized_fields = normalized_fields || '{"note":"","categories":"여행"}'::jsonb
+where item_id = 'a2000000-0000-0000-0000-000000000099';
+update public.item_classification
+set state = 'automatic'
+where item_id = 'a2000000-0000-0000-0000-000000000099';
+insert into public.item_categories (owner_id, item_id, category_id, origin)
+values (
+  'a1000000-0000-0000-0000-000000000002',
+  'a2000000-0000-0000-0000-000000000099',
+  'a3000000-0000-0000-0000-000000000009',
+  'auto'
+);
+set local role service_role;
+
+select is(
+  public.library_delete_asset(
+    'a1000000-0000-0000-0000-000000000002',
+    'aa000000-0000-0000-0000-000000000099',
+    'a2000000-0000-0000-0000-000000000099',
+    'a4000000-0000-0000-0000-000000000099',
+    '{"expected_version":1}'::jsonb,
+    pg_temp.asset_prepared_index('a2000000-0000-0000-0000-000000000099', '')
+  ) ->> 'http_status',
+  '202',
+  'the image that supplied the only text can be deleted'
+);
+
+reset role;
+select is(
+  (
+    select pg_catalog.jsonb_build_object(
+      'state', classification.state,
+      'indexed_categories', search_record.normalized_fields ->> 'categories',
+      'links', (
+        select count(*)
+        from public.item_categories as selected
+        where selected.item_id = search_record.item_id
+      )
+    )
+    from public.item_search as search_record
+    join public.item_classification as classification
+      on classification.item_id = search_record.item_id
+    where search_record.item_id = 'a2000000-0000-0000-0000-000000000099'
+  ),
+  '{"state":"unclassified","indexed_categories":"","links":0}'::jsonb,
+  'removing the last classifiable text removes the automatic categories derived from it'
+);
+
 select * from finish();
 rollback;

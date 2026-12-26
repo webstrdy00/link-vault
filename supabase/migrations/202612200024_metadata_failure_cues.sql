@@ -618,24 +618,31 @@ begin
 end;
 $$;
 
--- Items that already failed terminally before this fix.
+-- Items whose metadata processing already ended before this fix.
 with repaired as (
   update public.item_search as search_record
   set cue_state = case
         when search_record.cue_state = 'pending' then 'missing'
         else search_record.cue_state
       end,
-      cue_flags = private.cue_flags_with(search_record.cue_flags, 'metadata_failed'),
+      cue_flags = case
+        when item.metadata_state = 'failed'
+          then private.cue_flags_with(search_record.cue_flags, 'metadata_failed')
+        else search_record.cue_flags
+      end,
       updated_at = pg_catalog.clock_timestamp()
   from public.items as item
   where item.owner_id = search_record.owner_id
     and item.id = search_record.item_id
     and item.deleted_at is null
-    and item.metadata_state = 'failed'
+    and item.metadata_state in ('partial', 'failed', 'unsupported')
     and search_record.text_revision = item.text_revision
     and (
       search_record.cue_state = 'pending'
-      or not search_record.cue_flags ? 'metadata_failed'
+      or (
+        item.metadata_state = 'failed'
+        and not search_record.cue_flags ? 'metadata_failed'
+      )
     )
   returning search_record.owner_id, search_record.item_id
 )

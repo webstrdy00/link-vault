@@ -864,6 +864,30 @@ select throws_ok(
   'prepared edit data rejects keys outside the exact M1 shape plus snapshot_version'
 );
 
+reset role;
+
+insert into public.categories (id, owner_id, name, normalized_name, kind, system_code)
+values (
+  '35000000-0000-0000-0000-000000000009',
+  '15000000-0000-0000-0000-000000000001',
+  '음식·맛집',
+  '음식·맛집',
+  'system',
+  'food'
+);
+insert into public.item_categories (owner_id, item_id, category_id, origin)
+values (
+  '15000000-0000-0000-0000-000000000001',
+  '55000000-0000-0000-0000-000000000002',
+  '35000000-0000-0000-0000-000000000009',
+  'auto'
+);
+update public.item_search
+set normalized_fields = normalized_fields || '{"categories":"음식·맛집"}'::jsonb
+where item_id = '55000000-0000-0000-0000-000000000002';
+
+set local role service_role;
+
 select is(
   public.library_update_item(
     '15000000-0000-0000-0000-000000000001',
@@ -880,6 +904,23 @@ select is(
   ) ->> 'http_status',
   '200',
   'nullable text fields can be explicitly cleared'
+);
+
+select is(
+  (
+    select pg_catalog.jsonb_build_object(
+      'links', (
+        select count(*)
+        from public.item_categories as selected
+        where selected.item_id = search_record.item_id
+      ),
+      'indexed_categories', search_record.normalized_fields ->> 'categories'
+    )
+    from public.item_search as search_record
+    where search_record.item_id = '55000000-0000-0000-0000-000000000002'
+  ),
+  '{"links":0,"indexed_categories":""}'::jsonb,
+  'clearing all text removes the automatic categories derived from it'
 );
 
 select is(
@@ -1089,29 +1130,8 @@ select is(
       and controls.item_id = item.id
     where item.id = '55000000-0000-0000-0000-000000000005'
   ),
-  '{"version":2,"text_revision":1,"indexed_categories":"음식 여행","selected":[{"category_id":"35000000-0000-0000-0000-000000000001","origin":"manual"},{"category_id":"35000000-0000-0000-0000-000000000002","origin":"manual"}],"manual_override":true}'::jsonb,
+  '{"version":2,"text_revision":1,"indexed_categories":"여행 음식","selected":[{"category_id":"35000000-0000-0000-0000-000000000001","origin":"manual"},{"category_id":"35000000-0000-0000-0000-000000000002","origin":"manual"}],"manual_override":true}'::jsonb,
   'category selection uses authoritative owned names in the search index and manual links'
-);
-
-select throws_ok(
-  $$
-    select public.library_update_item(
-      '15000000-0000-0000-0000-000000000001',
-      '55000000-0000-0000-0000-000000000005',
-      '65000000-0000-0000-0000-000000000021',
-      '{"expected_version":2,"category_ids":["35000000-0000-0000-0000-000000000002","35000000-0000-0000-0000-000000000001"]}'::jsonb,
-      pg_temp.edit_prepared(
-        '55000000-0000-0000-0000-000000000005',
-        2,
-        '분류 선택',
-        '선택 메모',
-        '클라이언트 위조 이름'
-      )
-    )
-  $$,
-  'P0001',
-  'INVALID_PREPARED',
-  'prepared category text cannot replace authoritative current category names'
 );
 
 select throws_ok(
@@ -1165,6 +1185,34 @@ select throws_ok(
   'P0001',
   'INVALID_BODY',
   'category_ids null is distinct from an explicit empty array and is rejected'
+);
+
+select is(
+  public.library_update_item(
+    '15000000-0000-0000-0000-000000000001',
+    '55000000-0000-0000-0000-000000000005',
+    '65000000-0000-0000-0000-000000000021',
+    '{"expected_version":2,"category_ids":["35000000-0000-0000-0000-000000000002","35000000-0000-0000-0000-000000000001"]}'::jsonb,
+    pg_temp.edit_prepared(
+      '55000000-0000-0000-0000-000000000005',
+      2,
+      '분류 선택',
+      '선택 메모',
+      '바뀌기 전 이름'
+    )
+  ) ->> 'http_status',
+  '200',
+  'a category renamed after the API lookup does not reject the edit'
+);
+
+select is(
+  (
+    select normalized_fields ->> 'categories'
+    from public.item_search
+    where item_id = '55000000-0000-0000-0000-000000000005'
+  ),
+  '여행 음식',
+  'the index keeps the authoritative current category names'
 );
 
 select is(

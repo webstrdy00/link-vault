@@ -579,7 +579,11 @@ select is(
   (
     select count(*)::integer
     from public.categories
-    where normalization_version = 0
+    where owner_id in (
+      '81000000-0000-0000-0000-000000000001',
+      '81000000-0000-0000-0000-000000000002'
+    )
+      and normalization_version = 0
   ),
   5,
   'rejected snapshots leave every legacy marker unchanged'
@@ -605,6 +609,10 @@ select is(
   (
     select pg_catalog.array_agg(category.id order by category.id)
     from public.categories as category
+    where category.owner_id in (
+      '81000000-0000-0000-0000-000000000001',
+      '81000000-0000-0000-0000-000000000002'
+    )
   ),
   array[
     '83000000-0000-0000-0000-000000000001'::uuid,
@@ -620,6 +628,10 @@ select is(
   (
     select pg_catalog.string_agg(category.name, '|' order by category.id)
     from public.categories as category
+    where category.owner_id in (
+      '81000000-0000-0000-0000-000000000001',
+      '81000000-0000-0000-0000-000000000002'
+    )
   ),
   'Ｆｏｏ|A  B|İTest|Ｆｏｏ|Foo',
   'collision failure preserves every category display name'
@@ -633,6 +645,10 @@ select is(
       order by category.id
     )
     from public.categories as category
+    where category.owner_id in (
+      '81000000-0000-0000-0000-000000000001',
+      '81000000-0000-0000-0000-000000000002'
+    )
   ),
   'ｆｏｏ|a  b|İtest|ｆｏｏ|foo',
   'collision failure preserves every stored legacy key'
@@ -645,6 +661,10 @@ select is(
       order by selected.item_id, selected.category_id
     )
     from public.item_categories as selected
+    where selected.owner_id in (
+      '81000000-0000-0000-0000-000000000001',
+      '81000000-0000-0000-0000-000000000002'
+    )
   ),
   array[
     '82000000-0000-0000-0000-000000000001:83000000-0000-0000-0000-000000000001',
@@ -682,6 +702,10 @@ select is(
       order by category.id
     )
     from public.categories as category
+    where category.owner_id in (
+      '81000000-0000-0000-0000-000000000001',
+      '81000000-0000-0000-0000-000000000002'
+    )
   ),
   'foo|a b|i̇test',
   'NFKC, repeated whitespace, and non-ASCII lowercase results come from the TypeScript snapshot'
@@ -691,6 +715,10 @@ select is(
   (
     select pg_catalog.string_agg(category.name, '|' order by category.id)
     from public.categories as category
+    where category.owner_id in (
+      '81000000-0000-0000-0000-000000000001',
+      '81000000-0000-0000-0000-000000000002'
+    )
   ),
   'Ｆｏｏ|A  B|İTest',
   'successful normalization preserves display names'

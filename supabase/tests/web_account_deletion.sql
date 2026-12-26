@@ -202,7 +202,9 @@ insert into private.web_account_challenges (request_id, purpose, nonce_hash, cre
 select gen_random_uuid(), 'status', repeat('f', 64), clock_timestamp(), clock_timestamp() + interval '5 minutes', clock_timestamp() + interval '24 hours'
 from generate_series(1, 5000);
 select is(public.library_web_account_challenge(gen_random_uuid(), 'status', repeat('a', 64)) ->> 'error_code', 'RATE_LIMITED', 'hard retained-row cap prevents challenge-table spam');
-delete from private.web_account_challenges where nonce_hash = repeat('f', 64);
+update private.web_account_challenges set created_at = clock_timestamp() - interval '10 minutes', expires_at = clock_timestamp() - interval '5 minutes' where nonce_hash = repeat('f', 64);
+select is(public.library_web_account_challenge(gen_random_uuid(), 'status', repeat('a', 64)) ->> 'http_status', '201', 'expired unused challenges stop counting toward the cap');
+select ok(not exists(select 1 from private.web_account_challenges where nonce_hash = repeat('f', 64)), 'expired unused challenges are removed before their replay window ends');
 
 -- Missing/corrupt deletion metadata is an error, not "not requested".
 insert into public.profiles (id, state, deletion_requested_at)

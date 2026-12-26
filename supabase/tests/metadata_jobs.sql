@@ -1312,6 +1312,20 @@ select is(
   'cancelled',
   'revoked owner work is terminally cancelled rather than leased'
 );
+update public.beta_members
+set enabled = true
+where owner_id = '14000000-0000-0000-0000-000000000002';
+select is(
+  (
+    select count(*)::integer
+    from public.processing_jobs
+    where item_id = '54000000-0000-0000-0000-000000000010'
+      and kind = 'metadata'
+      and state = 'queued'
+  ),
+  1,
+  'enabling the member again queues the cancelled metadata work'
+);
 
 update public.processing_jobs
 set next_run_at = pg_catalog.clock_timestamp() + interval '1 day'
@@ -1524,6 +1538,43 @@ select ok(
       and receipt.label = 'cue-empty-completion-version'
   ),
   'a completion without new text applies the finished cue without a new text revision'
+);
+
+select pg_temp.seed_cue_item(
+  '56000000-0000-0000-0000-000000000005',
+  '66000000-0000-0000-0000-000000000005',
+  'pending',
+  '[]'::jsonb
+);
+update public.processing_jobs
+set state = 'running',
+    attempts = 4,
+    lease_token = gen_random_uuid(),
+    lease_until = pg_catalog.clock_timestamp() - interval '1 second'
+where id = '66000000-0000-0000-0000-000000000005';
+insert into metadata_receipts (label, payload)
+select 'cue-abandoned-version', pg_catalog.jsonb_build_object('version', version)
+from public.items
+where id = '56000000-0000-0000-0000-000000000005';
+select is(
+  pg_catalog.jsonb_array_length(public.library_claim_metadata_jobs(1) -> 'jobs'),
+  0,
+  'a job abandoned on its fourth attempt is closed instead of claimed'
+);
+select ok(
+  (
+    select cue_state = 'missing' and cue_flags = '["metadata_failed"]'::jsonb
+    from public.item_search
+    where item_id = '56000000-0000-0000-0000-000000000005'
+  )
+  and (
+    select item.metadata_state = 'failed'
+      and item.version = (receipt.payload ->> 'version')::integer + 1
+    from public.items as item, metadata_receipts as receipt
+    where item.id = '56000000-0000-0000-0000-000000000005'
+      and receipt.label = 'cue-abandoned-version'
+  ),
+  'closing an abandoned job settles the pending cue in the same version'
 );
 
 select is(

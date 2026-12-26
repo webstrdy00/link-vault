@@ -1,17 +1,16 @@
 import { decodeJwt } from "jose";
 import {
   type AccountDeletionNonceDeriver,
-  type AccountDeletionRpcResult,
+  base64Url,
   createProductionGoogleIdTokenVerifier,
   GoogleIdTokenVerificationUnavailableError,
   type GoogleIdTokenVerifier,
   MAX_ACCOUNT_DELETE_BODY_BYTES,
   parseAccountDeletionBody,
 } from "./account-deletion.ts";
+import { isUuid, type RpcResult } from "./shared.ts";
 
 export const WEB_ACCOUNT_ORIGIN = "https://linkfilebox.com";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const NONCE = /^[A-Za-z0-9_-]{43}$/;
 const encoder = new TextEncoder();
 const ALLOWED_HEADERS = ["content-type", "x-request-id", "apikey"];
 export type WebAccountPurpose = "delete" | "status";
@@ -23,7 +22,7 @@ export interface WebAccountGateway {
   rpc(
     name: WebAccountRpcName,
     args: Record<string, unknown>,
-  ): Promise<AccountDeletionRpcResult>;
+  ): Promise<RpcResult>;
 }
 interface WebReply {
   http_status: number;
@@ -122,7 +121,7 @@ export class WebAccountDeletionService {
       result.http_status !== 201 ||
       !exactKeys(result, ["http_status", "challenge_id", "expires_at"]) ||
       typeof result.challenge_id !== "string" ||
-      !UUID.test(result.challenge_id) || !timestamp(result.expires_at)
+      !isUuid(result.challenge_id) || !timestamp(result.expires_at)
     ) {
       throw unavailable();
     }
@@ -177,15 +176,6 @@ export class WebAccountDeletionService {
       if (error instanceof GoogleIdTokenVerificationUnavailableError) {
         throw unavailable();
       }
-      throw new WebAccountError(
-        401,
-        "GOOGLE_PROOF_INVALID",
-        "The Google identity proof is invalid. Obtain a fresh proof.",
-      );
-    }
-    if (
-      !NONCE.test(proof.nonce) || !/^[\x21-\x7e]{1,255}$/.test(proof.subject)
-    ) {
       throw new WebAccountError(
         401,
         "GOOGLE_PROOF_INVALID",
@@ -277,8 +267,7 @@ export function createWebAccountNonceDerivers(
             encoder.encode(requestId),
           ),
         );
-        return btoa(String.fromCharCode(...signature)).replaceAll("+", "-")
-          .replaceAll("/", "_").replace(/=+$/, "");
+        return base64Url(signature);
       },
     };
   }
@@ -295,7 +284,7 @@ export function createWebAccountDeletionHandler(
   return async (request: Request): Promise<Response> => {
     const approved = request.headers.get("origin") === WEB_ACCOUNT_ORIGIN;
     const givenId = request.headers.get("x-request-id");
-    const requestId = givenId !== null && UUID.test(givenId)
+    const requestId = givenId !== null && isUuid(givenId)
       ? givenId.toLowerCase()
       : crypto.randomUUID();
     const headers = new Headers({
@@ -359,7 +348,7 @@ export function createWebAccountDeletionHandler(
           "Only POST is allowed.",
         );
       }
-      if (givenId === null || !UUID.test(givenId)) {
+      if (givenId === null || !isUuid(givenId)) {
         throw invalid("X-Request-Id must be a UUID.");
       }
       // Browser credentials never participate in authorization, including accidental cookies.

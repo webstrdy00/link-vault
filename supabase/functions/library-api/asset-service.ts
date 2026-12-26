@@ -7,12 +7,19 @@ import {
   type SearchField,
   type TopicField,
 } from "./item-preparation.ts";
+import {
+  isNullableString,
+  isObject,
+  isPositiveInteger,
+  isRpcGuard,
+  isUuid,
+  type RpcFailure,
+  type RpcResult,
+} from "./shared.ts";
 
 export const MAX_ASSET_BYTES = 2_000_000;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ASSET_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const COMPLETE_CONFLICTS = new Set([
+export const COMPLETE_ASSET_CONFLICTS = new Set([
   "VERSION_CONFLICT",
   "RESERVATION_EXPIRED",
   "ASSET_NOT_RESERVED",
@@ -26,23 +33,14 @@ const COMPLETE_CONFLICTS = new Set([
   "ASSET_DIMENSIONS_INVALID",
 ]);
 
-export interface AssetRpcFailure {
-  code?: string;
-  message?: string;
-}
-
-export interface AssetRpcResult {
-  data: unknown;
-  error: AssetRpcFailure | null;
-}
-
 export interface AssetIdentity {
   ownerId: string;
   itemId: string;
   assetId: string;
 }
 
-export interface ReplayAssetRequestCall extends AssetIdentity {
+export interface ReplayAssetRequestCall {
+  ownerId: string;
   requestId: string;
   method: "POST" | "PATCH" | "DELETE";
   path: string;
@@ -94,7 +92,6 @@ export type AssetObjectDownload =
   | { status: "found"; bytes: Uint8Array; mimeType: string | null };
 
 export interface RemoveAssetObjectCall {
-  bucketId: "library-images";
   objectPath: string;
 }
 
@@ -108,22 +105,22 @@ export interface FailAssetCleanupCall extends CleanupAssetCall {
 }
 
 export interface AssetGateway {
-  replayAssetRequest(call: ReplayAssetRequestCall): Promise<AssetRpcResult>;
-  reserveAsset(call: ReserveAssetCall): Promise<AssetRpcResult>;
-  lookupAsset(call: LookupAssetCall): Promise<AssetRpcResult>;
+  replayAssetRequest(call: ReplayAssetRequestCall): Promise<RpcResult>;
+  reserveAsset(call: ReserveAssetCall): Promise<RpcResult>;
+  lookupAsset(call: LookupAssetCall): Promise<RpcResult>;
   downloadAssetObject(
     call: DownloadAssetObjectCall,
   ): Promise<AssetObjectDownload>;
-  completeAsset(call: CompleteAssetCall): Promise<AssetRpcResult>;
-  rejectAssetUpload(call: RejectAssetUploadCall): Promise<AssetRpcResult>;
-  deleteAsset(call: ChangeAssetCall): Promise<AssetRpcResult>;
-  updateAssetOcr(call: ChangeAssetCall): Promise<AssetRpcResult>;
-  claimAssetCleanupJobs(limit: number): Promise<AssetRpcResult>;
+  completeAsset(call: CompleteAssetCall): Promise<RpcResult>;
+  rejectAssetUpload(call: RejectAssetUploadCall): Promise<RpcResult>;
+  deleteAsset(call: ChangeAssetCall): Promise<RpcResult>;
+  updateAssetOcr(call: ChangeAssetCall): Promise<RpcResult>;
+  claimAssetCleanupJobs(limit: number): Promise<RpcResult>;
   removeAssetObject(
     call: RemoveAssetObjectCall,
-  ): Promise<{ error: AssetRpcFailure | null }>;
-  finishAssetCleanup(call: CleanupAssetCall): Promise<AssetRpcResult>;
-  failAssetCleanup(call: FailAssetCleanupCall): Promise<AssetRpcResult>;
+  ): Promise<{ error: RpcFailure | null }>;
+  finishAssetCleanup(call: CleanupAssetCall): Promise<RpcResult>;
+  failAssetCleanup(call: FailAssetCleanupCall): Promise<RpcResult>;
 }
 
 export interface PreparedAssetIndex {
@@ -163,7 +160,7 @@ export interface CompleteAssetUploadInput extends AssetIdentity {
     ocr_text?: string | null;
     ocr_truncated?: boolean;
   };
-  loadSnapshot(): Promise<AssetRpcResult>;
+  loadSnapshot(): Promise<RpcResult>;
 }
 
 export interface AssetContent {
@@ -199,7 +196,7 @@ export class AssetServiceUnavailableError extends Error {
 export async function completeAssetUpload(
   gateway: AssetGateway,
   input: CompleteAssetUploadInput,
-): Promise<AssetRpcResult> {
+): Promise<RpcResult> {
   requireIdentity(input);
   if (!isUuid(input.requestId)) {
     throw new AssetServiceUnavailableError();
@@ -209,8 +206,6 @@ export async function completeAssetUpload(
   const replayResult = await safeRpc(() =>
     gateway.replayAssetRequest({
       ownerId: input.ownerId,
-      itemId: input.itemId,
-      assetId: input.assetId,
       requestId: input.requestId,
       method: "POST",
       path,
@@ -261,24 +256,16 @@ export async function completeAssetUpload(
     return await rejectUpload(gateway, input, "ASSET_MIME_MISMATCH");
   }
 
-  let downloaded: AssetObjectDownload;
-  try {
-    downloaded = await gateway.downloadAssetObject({
-      objectPath: asset.object_path,
-    });
-  } catch {
-    throw new AssetServiceUnavailableError();
-  }
+  const downloaded = await safeRpc(() =>
+    gateway.downloadAssetObject({ objectPath: asset.object_path })
+  );
   if (downloaded.status === "missing") {
     return await rejectUpload(gateway, input, "ASSET_OBJECT_MISSING");
   }
   if (downloaded.status === "too_large") {
     return await rejectUpload(gateway, input, "ASSET_TOO_LARGE");
   }
-  if (
-    downloaded.mimeType === null ||
-    normalizeMime(downloaded.mimeType) !== asset.reserved_mime_type
-  ) {
+  if (downloaded.mimeType !== asset.reserved_mime_type) {
     return await rejectUpload(gateway, input, "ASSET_MIME_MISMATCH");
   }
   if (downloaded.bytes.byteLength === 0) {
@@ -395,22 +382,16 @@ export async function readActiveAssetContent(
     throw new AssetServiceUnavailableError();
   }
 
-  let downloaded: AssetObjectDownload;
-  try {
-    downloaded = await gateway.downloadAssetObject({
-      objectPath: asset.object_path,
-    });
-  } catch {
-    throw new AssetServiceUnavailableError();
-  }
+  const downloaded = await safeRpc(() =>
+    gateway.downloadAssetObject({ objectPath: asset.object_path })
+  );
   if (downloaded.status === "missing") {
     return null;
   }
   if (
     downloaded.status === "too_large" ||
     downloaded.bytes.byteLength !== asset.actual_bytes ||
-    downloaded.mimeType === null ||
-    normalizeMime(downloaded.mimeType) !== asset.mime_type
+    downloaded.mimeType !== asset.mime_type
   ) {
     throw new AssetServiceUnavailableError();
   }
@@ -470,10 +451,7 @@ export async function readBoundedAssetResponse(
       }
       chunks.push(value);
     }
-  } catch (error) {
-    if (error instanceof AssetServiceUnavailableError) {
-      throw error;
-    }
+  } catch {
     throw new AssetServiceUnavailableError();
   } finally {
     reader.releaseLock();
@@ -488,7 +466,8 @@ export async function readBoundedAssetResponse(
   return {
     status: "found",
     bytes,
-    mimeType: normalizeOptionalMime(response.headers.get("content-type")),
+    mimeType: response.headers.get("content-type")?.split(";", 1)[0].trim()
+      .toLowerCase() ?? null,
   };
 }
 
@@ -548,10 +527,9 @@ export async function runAssetCleanupBatch(
       continue;
     }
 
-    let removeResult: { error: AssetRpcFailure | null };
+    let removeResult: { error: RpcFailure | null };
     try {
       removeResult = await gateway.removeAssetObject({
-        bucketId: value.bucket_id,
         objectPath: value.object_path,
       });
     } catch {
@@ -571,23 +549,14 @@ export async function runAssetCleanupBatch(
     }
     summary.deleted++;
 
-    let finishResult: AssetRpcResult;
+    let finishResult: RpcResult;
     try {
       finishResult = await gateway.finishAssetCleanup({
         assetId: value.asset_id,
         leaseToken: value.lease_token,
       });
     } catch {
-      errorCodes.add("FINISH_RPC_FAILED");
-      await reportCleanupFailure(
-        gateway,
-        value.asset_id,
-        value.lease_token,
-        "ASSET_CLEANUP_FINISH_FAILED",
-        summary,
-        errorCodes,
-      );
-      continue;
+      finishResult = { data: null, error: { message: "unavailable" } };
     }
     if (finishResult.error !== null) {
       errorCodes.add("FINISH_RPC_FAILED");
@@ -641,7 +610,7 @@ async function rejectUpload(
   gateway: AssetGateway,
   input: CompleteAssetUploadInput,
   failureCode: AssetUploadFailureCode,
-): Promise<AssetRpcResult> {
+): Promise<RpcResult> {
   const result = await safeRpc(() =>
     gateway.rejectAssetUpload({
       ownerId: input.ownerId,
@@ -663,7 +632,7 @@ async function reportCleanupFailure(
   summary: AssetCleanupBatchResult,
   errorCodes: Set<string>,
 ): Promise<void> {
-  let result: AssetRpcResult;
+  let result: RpcResult;
   try {
     result = await gateway.failAssetCleanup({
       assetId,
@@ -724,7 +693,7 @@ function parseCompleteReplay(value: unknown, itemId: string):
   if (
     Object.keys(value).length === 3 && value.http_status === 409 &&
     typeof value.error_code === "string" &&
-    COMPLETE_CONFLICTS.has(value.error_code)
+    COMPLETE_ASSET_CONFLICTS.has(value.error_code)
   ) {
     return {
       found: true,
@@ -735,9 +704,9 @@ function parseCompleteReplay(value: unknown, itemId: string):
 }
 
 function requireCompleteMutationResult(
-  result: AssetRpcResult,
+  result: RpcResult,
   itemId: string,
-): AssetRpcResult {
+): RpcResult {
   if (result.error !== null) {
     return result;
   }
@@ -753,7 +722,7 @@ function requireCompleteMutationResult(
   if (
     isObject(value) && Object.keys(value).length === 2 &&
     value.http_status === 409 && typeof value.error_code === "string" &&
-    COMPLETE_CONFLICTS.has(value.error_code)
+    COMPLETE_ASSET_CONFLICTS.has(value.error_code)
   ) {
     return result;
   }
@@ -922,41 +891,10 @@ function isCleanupConflict(
     value.http_status === 409 && value.error_code === errorCode;
 }
 
-async function safeRpc(
-  operation: () => Promise<AssetRpcResult>,
-): Promise<AssetRpcResult> {
+export async function safeRpc<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
   } catch {
     throw new AssetServiceUnavailableError();
   }
-}
-
-function normalizeOptionalMime(value: string | null): string | null {
-  return value === null ? null : normalizeMime(value);
-}
-
-function normalizeMime(value: string): string {
-  return value.split(";", 1)[0].trim().toLowerCase();
-}
-
-function isRpcGuard(error: AssetRpcFailure, message: string): boolean {
-  return error.code === "P0001" && error.message === message;
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) >= 1 &&
-    (value as number) <= 2_147_483_647;
-}
-
-function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === "string";
-}
-
-function isUuid(value: string): boolean {
-  return UUID_PATTERN.test(value);
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

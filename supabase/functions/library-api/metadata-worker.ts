@@ -1,3 +1,4 @@
+import type { PreparedAssetIndex } from "./asset-service.ts";
 import { createInternalBatchHandler } from "./classification-worker.ts";
 import {
   fetchMetadata,
@@ -9,40 +10,23 @@ import {
 import {
   type ItemUpdateSnapshot,
   prepareEnrichedSnapshot,
-  type SearchField,
-  type TopicField,
 } from "./item-preparation.ts";
+import {
+  isNullableString,
+  isObject,
+  isPositiveInteger,
+  isUuid,
+  type JobBatchResult,
+  type RpcFailure,
+  type RpcResult,
+} from "./shared.ts";
 
 const MAX_BATCH_LIMIT = 10;
 const MAX_COMMIT_RETRIES = 2;
-const MAX_POSTGRES_INTEGER = 2_147_483_647;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type MetadataFailureCode =
   | MetadataErrorCode
   | "RETRY_AFTER_EXCEEDED";
-const METADATA_ERROR_CODES = new Set<MetadataFailureCode>([
-  "METADATA_TIMEOUT",
-  "NETWORK_ERROR",
-  "RATE_LIMITED",
-  "RETRY_AFTER_EXCEEDED",
-  "ACCESS_DENIED",
-  "INVALID_CONTENT",
-  "RESPONSE_TOO_LARGE",
-  "INVALID_RESULT",
-  "INTERNAL_ERROR",
-]);
-
-export interface MetadataWorkerRpcFailure {
-  code?: string;
-  message?: string;
-}
-
-export interface MetadataWorkerRpcResult {
-  data: unknown;
-  error: MetadataWorkerRpcFailure | null;
-}
 
 export interface MetadataJobSnapshot extends ItemUpdateSnapshot {
   id: string;
@@ -68,20 +52,12 @@ export interface MetadataCompletionResult {
   extraction_meta: MetadataExtractionMeta;
 }
 
-export interface PreparedMetadataCompletion {
-  snapshot_version: number;
-  normalized_fields: Record<SearchField, string>;
-  alias_concepts: Record<TopicField, string[]>;
-  cue_state: "pending" | "missing" | "limited" | "available";
-  cue_flags: string[];
-}
-
 export interface CompleteMetadataCall {
   jobId: string;
   leaseToken: string;
   expectedVersion: number;
   result: MetadataCompletionResult;
-  prepared: PreparedMetadataCompletion;
+  prepared: PreparedAssetIndex;
 }
 
 export interface FailMetadataCall {
@@ -92,40 +68,26 @@ export interface FailMetadataCall {
 }
 
 export interface MetadataGateway {
-  claimMetadataJobs(limit: number): Promise<MetadataWorkerRpcResult>;
+  claimMetadataJobs(limit: number): Promise<RpcResult>;
   completeMetadataJob(
     call: CompleteMetadataCall,
-  ): Promise<MetadataWorkerRpcResult>;
-  failMetadataJob(call: FailMetadataCall): Promise<MetadataWorkerRpcResult>;
+  ): Promise<RpcResult>;
+  failMetadataJob(call: FailMetadataCall): Promise<RpcResult>;
 }
 
 export type MetadataFetcher = (url: string) => Promise<MetadataResult>;
-
-export interface MetadataBatchResult {
-  claimed: number;
-  succeeded: number;
-  discarded: number;
-  retry_scheduled: number;
-  failed: number;
-  version_conflicts: number;
-  error_codes: string[];
-}
 
 export async function runMetadataBatch(
   gateway: MetadataGateway,
   limit: number,
   fetcher: MetadataFetcher = fetchMetadata,
-): Promise<MetadataBatchResult> {
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_BATCH_LIMIT) {
-    throw new TypeError("limit must be an integer between 1 and 10");
-  }
-
+): Promise<JobBatchResult> {
   const claimResult = await gateway.claimMetadataJobs(limit);
   if (claimResult.error !== null || !isClaimResult(claimResult.data)) {
     throw new Error("METADATA_CLAIM_FAILED");
   }
 
-  const summary: MetadataBatchResult = {
+  const summary: JobBatchResult = {
     claimed: claimResult.data.jobs.length,
     succeeded: 0,
     discarded: 0,
@@ -150,7 +112,7 @@ async function processJob(
   gateway: MetadataGateway,
   job: ClaimedMetadataJob,
   fetcher: MetadataFetcher,
-  summary: MetadataBatchResult,
+  summary: JobBatchResult,
   errorCodes: Set<string>,
 ): Promise<void> {
   let fetched: MetadataResult;
@@ -162,7 +124,7 @@ async function processJob(
         gateway,
         job,
         error.code,
-        validRetryAfter(error.retryAfterSeconds),
+        error.retryAfterSeconds,
         summary,
         errorCodes,
       );
@@ -179,18 +141,6 @@ async function processJob(
     return;
   }
 
-  const failureCode = resultFailureCode(fetched);
-  if (failureCode !== null) {
-    await reportFailure(
-      gateway,
-      job,
-      failureCode,
-      null,
-      summary,
-      errorCodes,
-    );
-    return;
-  }
   if (
     fetched.metadata_state !== "ready" &&
     fetched.metadata_state !== "partial"
@@ -198,7 +148,7 @@ async function processJob(
     await reportFailure(
       gateway,
       job,
-      "INVALID_RESULT",
+      fetched.extraction_meta.error_code ?? "INVALID_RESULT",
       null,
       summary,
       errorCodes,
@@ -211,21 +161,13 @@ async function processJob(
     description: fetched.description,
     body_text: fetched.body_text,
     metadata_state: fetched.metadata_state,
-    extraction_meta: {
-      adapter_version: fetched.extraction_meta.adapter_version,
-      final_url: fetched.extraction_meta.final_url,
-      title_truncated: fetched.extraction_meta.title_truncated,
-      description_truncated: fetched.extraction_meta.description_truncated,
-      body_truncated: fetched.extraction_meta.body_truncated,
-      last_checked_at: fetched.extraction_meta.last_checked_at,
-      error_code: fetched.extraction_meta.error_code,
-    },
+    extraction_meta: fetched.extraction_meta,
   };
   let snapshot = job.item;
 
   for (let retry = 0; retry <= MAX_COMMIT_RETRIES; retry++) {
     let result: MetadataCompletionResult;
-    let prepared: PreparedMetadataCompletion;
+    let prepared: PreparedAssetIndex;
     try {
       const enriched = prepareEnrichedSnapshot(snapshot, {
         fetched_title: fetchedResult.fetched_title,
@@ -264,7 +206,7 @@ async function processJob(
       return;
     }
 
-    let completeResult: MetadataWorkerRpcResult;
+    let completeResult: RpcResult;
     try {
       completeResult = await gateway.completeMetadataJob({
         jobId: job.job_id,
@@ -340,11 +282,11 @@ async function reportFailure(
   job: ClaimedMetadataJob,
   errorCode: MetadataFailureCode,
   retryAfterSeconds: number | null,
-  summary: MetadataBatchResult,
+  summary: JobBatchResult,
   errorCodes: Set<string>,
 ): Promise<void> {
   errorCodes.add(errorCode);
-  let failResult: MetadataWorkerRpcResult;
+  let failResult: RpcResult;
   try {
     failResult = await gateway.failMetadataJob({
       jobId: job.job_id,
@@ -386,7 +328,7 @@ export function createMetadataHandler(
   gateway: MetadataGateway,
   serviceRoleKey: string,
   fetcher: MetadataFetcher = fetchMetadata,
-  onBatchCompleted: (summary: MetadataBatchResult) => void = () => {},
+  onBatchCompleted: (summary: JobBatchResult) => void = () => {},
 ): (request: Request) => Promise<Response> {
   return createInternalBatchHandler(
     serviceRoleKey,
@@ -409,10 +351,10 @@ function isClaimResult(
 
 function isClaimedJob(value: unknown): value is ClaimedMetadataJob {
   return isObject(value) && Object.keys(value).length === 7 &&
-    typeof value.job_id === "string" && UUID_PATTERN.test(value.job_id) &&
+    typeof value.job_id === "string" && isUuid(value.job_id) &&
     typeof value.lease_token === "string" &&
-    UUID_PATTERN.test(value.lease_token) &&
-    typeof value.owner_id === "string" && UUID_PATTERN.test(value.owner_id) &&
+    isUuid(value.lease_token) &&
+    typeof value.owner_id === "string" && isUuid(value.owner_id) &&
     isPositiveInteger(value.target_revision) &&
     isPositiveInteger(value.expected_version) &&
     value.budget_reserved === true && isJobSnapshot(value.item) &&
@@ -423,14 +365,14 @@ function isClaimedJob(value: unknown): value is ClaimedMetadataJob {
 function isJobSnapshot(value: unknown): value is MetadataJobSnapshot {
   if (
     !isObject(value) || typeof value.id !== "string" ||
-    !UUID_PATTERN.test(value.id) || !isPositiveInteger(value.version) ||
+    !isUuid(value.id) || !isPositiveInteger(value.version) ||
     !isPositiveInteger(value.text_revision) || typeof value.url !== "string" ||
     value.url.length === 0 || value.metadata_state !== "running" ||
     typeof value.ocr_state !== "string" || !isObject(value.extraction_meta) ||
     !Array.isArray(value.category_refs) ||
     !value.category_refs.every((category) =>
       isObject(category) && typeof category.id === "string" &&
-      UUID_PATTERN.test(category.id) && typeof category.name === "string"
+      isUuid(category.id) && typeof category.name === "string"
     ) || !isActiveAsset(value.active_asset)
   ) {
     return false;
@@ -451,47 +393,6 @@ function isActiveAsset(value: unknown): boolean {
       (!Object.hasOwn(value, "ocr_text") || isNullableString(value.ocr_text)) &&
       (!Object.hasOwn(value, "ocr_truncated") ||
         typeof value.ocr_truncated === "boolean"));
-}
-
-function resultFailureCode(value: unknown): MetadataErrorCode | null {
-  if (!isMetadataResult(value)) {
-    return "INVALID_RESULT";
-  }
-  if (value.metadata_state === "ready" || value.metadata_state === "partial") {
-    return null;
-  }
-  return value.extraction_meta.error_code ?? "INVALID_RESULT";
-}
-
-function isMetadataResult(value: unknown): value is MetadataResult {
-  if (
-    !isObject(value) || Object.keys(value).length !== 5 ||
-    !isNullableString(value.fetched_title) ||
-    !isNullableString(value.description) || value.body_text !== null ||
-    !["ready", "partial", "unsupported", "failed"].includes(
-      value.metadata_state as string,
-    ) || !isExtractionMeta(value.extraction_meta)
-  ) {
-    return false;
-  }
-  return true;
-}
-
-function isExtractionMeta(value: unknown): value is MetadataExtractionMeta {
-  if (
-    !isObject(value) || Object.keys(value).length !== 7 ||
-    typeof value.adapter_version !== "string" ||
-    !isNullableString(value.final_url) ||
-    typeof value.title_truncated !== "boolean" ||
-    typeof value.description_truncated !== "boolean" ||
-    typeof value.body_truncated !== "boolean" ||
-    typeof value.last_checked_at !== "string"
-  ) {
-    return false;
-  }
-  return value.error_code === null ||
-    (typeof value.error_code === "string" &&
-      METADATA_ERROR_CODES.has(value.error_code as MetadataErrorCode));
 }
 
 function isCompleteResult(value: unknown): value is
@@ -525,29 +426,9 @@ function isFailResult(value: unknown): value is
     Object.keys(value).length === 1;
 }
 
-function isInvalidCompletionFailure(error: MetadataWorkerRpcFailure): boolean {
+function isInvalidCompletionFailure(error: RpcFailure): boolean {
   return error.code === "P0001" &&
     ["INVALID_METADATA_RESULT", "INVALID_PREPARED"].includes(
       error.message ?? "",
     );
-}
-
-function validRetryAfter(value: number | null): number | null {
-  return Number.isInteger(value) && value !== null && value >= 0 &&
-      value <= MAX_POSTGRES_INTEGER
-    ? value
-    : null;
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) >= 1 &&
-    (value as number) <= MAX_POSTGRES_INTEGER;
-}
-
-function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === "string";
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

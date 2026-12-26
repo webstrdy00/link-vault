@@ -5,6 +5,7 @@ import {
   type AssetImageErrorCode,
   verifyAssetImage,
 } from "./asset-image.ts";
+import { fromBase64 } from "./test-support.ts";
 
 const JPEG = encodeJpeg({
   width: 1,
@@ -171,10 +172,6 @@ function staticExtendedWebpFixture(): Uint8Array {
   writeU32Le(bytes, 16, 10);
   bytes.set(imageChunk, 30);
   return bytes;
-}
-
-function fromBase64(value: string): Uint8Array {
-  return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
 }
 
 function writeAscii(bytes: Uint8Array, offset: number, value: string): void {

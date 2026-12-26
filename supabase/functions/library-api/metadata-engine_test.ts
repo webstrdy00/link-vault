@@ -1,4 +1,4 @@
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import { Readable } from "node:stream";
 import {
   fetchMetadataWithAdapters,
@@ -10,7 +10,6 @@ import {
   type MetadataTransportResponse,
   ownUndiciMetadataResponse,
   parseRetryAfter,
-  productionMetadataDnsResolver,
   productionMetadataTransport,
   type ResolvedAddress,
 } from "./metadata-engine.ts";
@@ -84,8 +83,6 @@ function fakeAdapters(
   dns: MetadataDnsResolver = new FakeDns(),
   timeoutMs = 10_000,
 ): MetadataAdapters {
-  assert(typeof productionMetadataDnsResolver.resolve === "function");
-  assert(typeof productionMetadataTransport.request === "function");
   return { dns, transport, now: () => CHECKED_AT, timeoutMs };
 }
 
@@ -114,18 +111,6 @@ async function* byteStream(chunks: Uint8Array[]): AsyncIterable<Uint8Array> {
   }
 }
 
-async function metadataFailure(
-  operation: Promise<unknown>,
-): Promise<MetadataFetchFailure> {
-  try {
-    await operation;
-  } catch (error) {
-    assert(error instanceof MetadataFetchFailure);
-    return error;
-  }
-  throw new Error("Expected metadata fetch to fail.");
-}
-
 Deno.test("production pinned transport validates addresses and owns body lifetime", async () => {
   for (const protocol of ["http:", "https:"]) {
     for (
@@ -136,17 +121,15 @@ Deno.test("production pinned transport validates addresses and owns body lifetim
         [PUBLIC_V4, { address: "10.0.0.1", family: 4 as const }],
       ]
     ) {
-      let rejected = false;
-      try {
-        await productionMetadataTransport.request({
-          url: new URL(`${protocol}//example.com/post`),
-          addresses,
-          signal: new AbortController().signal,
-        });
-      } catch (error) {
-        rejected = error instanceof TypeError;
-      }
-      assertEquals(rejected, true);
+      await assertRejects(
+        () =>
+          productionMetadataTransport.request({
+            url: new URL(`${protocol}//example.com/post`),
+            addresses,
+            signal: new AbortController().signal,
+          }),
+        TypeError,
+      );
     }
   }
 
@@ -1365,33 +1348,34 @@ Deno.test("the total deadline throws one typed retryable timeout without refetch
   const transport = new FakeTransport([
     () => new Promise<MetadataTransportResponse>(() => {}),
   ]);
-  const error = await metadataFailure(fetchMetadataWithAdapters(
-    "https://blog.naver.com/slow",
-    fakeAdapters(transport, new FakeDns(), 1),
-  ));
+  const error = await assertRejects(() =>
+    fetchMetadataWithAdapters(
+      "https://blog.naver.com/slow",
+      fakeAdapters(transport, new FakeDns(), 1),
+    ), MetadataFetchFailure);
 
   assertEquals(error.code, "METADATA_TIMEOUT");
-  assertEquals(error.retryable, true);
   assertEquals(error.retryAfterSeconds, null);
   assertEquals(transport.calls.length, 1);
 });
 
 Deno.test("DNS and upstream failures use the typed retryable network code", async () => {
-  const dnsFailure = await metadataFailure(fetchMetadataWithAdapters(
-    "https://blog.naver.com/dns-failure",
-    fakeAdapters(
-      new FakeTransport([]),
-      new FakeDns({ "blog.naver.com": new Error("resolver unavailable") }),
-    ),
-  ));
+  const dnsFailure = await assertRejects(() =>
+    fetchMetadataWithAdapters(
+      "https://blog.naver.com/dns-failure",
+      fakeAdapters(
+        new FakeTransport([]),
+        new FakeDns({ "blog.naver.com": new Error("resolver unavailable") }),
+      ),
+    ), MetadataFetchFailure);
   assertEquals(dnsFailure.code, "NETWORK_ERROR");
-  assertEquals(dnsFailure.retryable, true);
 
   const transport = new FakeTransport([response(503)]);
-  const upstreamFailure = await metadataFailure(fetchMetadataWithAdapters(
-    "https://blog.naver.com/upstream-failure",
-    fakeAdapters(transport),
-  ));
+  const upstreamFailure = await assertRejects(() =>
+    fetchMetadataWithAdapters(
+      "https://blog.naver.com/upstream-failure",
+      fakeAdapters(transport),
+    ), MetadataFetchFailure);
   assertEquals(upstreamFailure.code, "NETWORK_ERROR");
   assertEquals(transport.calls.length, 1);
 });
@@ -1414,12 +1398,12 @@ Deno.test("generic transport and interrupted-body failures do not return partial
     }]),
   ];
   for (const transport of transports) {
-    const error = await metadataFailure(fetchMetadataWithAdapters(
-      "http://example.com/article",
-      fakeAdapters(transport),
-    ));
+    const error = await assertRejects(() =>
+      fetchMetadataWithAdapters(
+        "http://example.com/article",
+        fakeAdapters(transport),
+      ), MetadataFetchFailure);
     assertEquals(error.code, "NETWORK_ERROR");
-    assertEquals(error.retryable, true);
     assertEquals(transport.calls.length, 1);
   }
   assertEquals(cancellations, 1);
@@ -1429,13 +1413,13 @@ Deno.test("429 excessive Retry-After stops rather than retrying earlier than req
   const transport = new FakeTransport([
     response(429, [], { "retry-after": "9999999999" }),
   ]);
-  const error = await metadataFailure(fetchMetadataWithAdapters(
-    "https://blog.naver.com/rate-limited",
-    fakeAdapters(transport),
-  ));
+  const error = await assertRejects(() =>
+    fetchMetadataWithAdapters(
+      "https://blog.naver.com/rate-limited",
+      fakeAdapters(transport),
+    ), MetadataFetchFailure);
 
   assertEquals(error.code, "RETRY_AFTER_EXCEEDED");
-  assertEquals(error.retryable, false);
   assertEquals(error.retryAfterSeconds, null);
   assertEquals(transport.calls.length, 1);
   assertEquals(
@@ -1451,12 +1435,12 @@ Deno.test("429 preserves a supported delay without another request", async () =>
   const transport = new FakeTransport([
     response(429, [], { "retry-after": "3600" }),
   ]);
-  const error = await metadataFailure(fetchMetadataWithAdapters(
-    "https://blog.naver.com/rate-limited",
-    fakeAdapters(transport),
-  ));
+  const error = await assertRejects(() =>
+    fetchMetadataWithAdapters(
+      "https://blog.naver.com/rate-limited",
+      fakeAdapters(transport),
+    ), MetadataFetchFailure);
   assertEquals(error.code, "RATE_LIMITED");
-  assertEquals(error.retryable, true);
   assertEquals(error.retryAfterSeconds, 3600);
   assertEquals(transport.calls.length, 1);
 });

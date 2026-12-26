@@ -483,10 +483,7 @@ function fullyDecodePng(bytes: Uint8Array, inspected: InspectedImage): void {
     ) {
       throw new Error("Decoded PNG metadata differs from its IHDR");
     }
-  } catch (error) {
-    if (error instanceof AssetImageError) {
-      throw error;
-    }
+  } catch {
     throw new AssetImageError("INVALID_IMAGE");
   }
 }

@@ -14,7 +14,6 @@ import { createHandler, type MemberGateway, type RpcCall } from "./handler.ts";
 import {
   createMetadataHandler,
   isInternalMetadataPath,
-  type MetadataBatchResult,
   type MetadataGateway,
   runMetadataBatch,
 } from "./metadata-worker.ts";
@@ -37,6 +36,7 @@ import {
   type WebAccountDeletionService,
   type WebAccountGateway,
 } from "./web-account-deletion.ts";
+import type { JobBatchResult, RpcResult } from "./shared.ts";
 
 const supabaseUrl = requiredEnv("SUPABASE_URL");
 const supabaseAnonKey = requiredEnv("SUPABASE_ANON_KEY");
@@ -62,9 +62,7 @@ const gateway: MemberGateway = {
     const { data, error } = await client.auth.getUser(accessToken);
 
     if (error !== null) {
-      const status = typeof error.status === "number"
-        ? error.status
-        : undefined;
+      const status = error.status;
       if (
         status === 400 || status === 401 || status === 403 || status === 422
       ) {
@@ -245,9 +243,6 @@ const gateway: MemberGateway = {
   },
 
   async removeAssetObject(call) {
-    if (call.bucketId !== libraryImageBucket) {
-      return { error: { message: "INVALID_BUCKET" } };
-    }
     const { error } = await serviceClient.storage
       .from(libraryImageBucket)
       .remove([call.objectPath]);
@@ -290,7 +285,7 @@ const accountDeletionGateway: AccountDeletionGateway = {
         p_nonce_hash: call.nonceHash,
       },
     );
-    return accountDeletionRpcResult(data, error);
+    return rpcResult(data, error);
   },
 
   async replayAccountDeletion(call) {
@@ -302,7 +297,7 @@ const accountDeletionGateway: AccountDeletionGateway = {
         p_request_hash: call.requestHash,
       },
     );
-    return accountDeletionRpcResult(data, error);
+    return rpcResult(data, error);
   },
 
   async checkDeleteChallengeBinding(call) {
@@ -314,7 +309,7 @@ const accountDeletionGateway: AccountDeletionGateway = {
         p_nonce_hash: call.nonceHash,
       },
     );
-    return accountDeletionRpcResult(data, error);
+    return rpcResult(data, error);
   },
 
   async acceptAccountDeletion(call) {
@@ -327,7 +322,7 @@ const accountDeletionGateway: AccountDeletionGateway = {
         p_request_hash: call.requestHash,
       },
     );
-    return accountDeletionRpcResult(data, error);
+    return rpcResult(data, error);
   },
 };
 
@@ -337,7 +332,7 @@ const webAccountGateway: WebAccountGateway = {
   async rpc(name, args) {
     const { data, error } = await serviceClient.rpc(name, args)
       .abortSignal(AbortSignal.timeout(10000));
-    return accountDeletionRpcResult(data, error);
+    return rpcResult(data, error);
   },
 };
 
@@ -567,7 +562,7 @@ function waitUntil(promise: Promise<unknown>): void {
 
 // Completed metadata queues a classification job for the new text. Run it now
 // instead of leaving it for the next once-a-minute scheduler pass.
-function classifyAfterMetadata(summary: MetadataBatchResult): Promise<unknown> {
+function classifyAfterMetadata(summary: JobBatchResult): Promise<unknown> {
   if (summary.succeeded === 0) return Promise.resolve();
   return runClassificationBatch(classificationGateway, 5).catch(() =>
     undefined
@@ -654,23 +649,11 @@ function callerClientFor(authorization: string) {
 
 function rpcResult(
   data: unknown,
-  error: { code?: string; message?: string } | null,
-) {
+  error: RpcResult["error"],
+): RpcResult {
   return {
     data,
     error: error === null ? null : { code: error.code, message: error.message },
-  };
-}
-
-function accountDeletionRpcResult(
-  data: unknown,
-  error: { code?: string; message?: string } | null,
-) {
-  return {
-    data,
-    error: error === null
-      ? null
-      : { code: error.code, message: error.message ?? "RPC_FAILED" },
   };
 }
 

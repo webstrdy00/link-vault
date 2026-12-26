@@ -2,9 +2,7 @@ import { assertEquals, assertRejects } from "@std/assert";
 import {
   type AssetGateway,
   type AssetObjectDownload,
-  type AssetRpcResult,
   AssetServiceUnavailableError,
-  type ChangeAssetCall,
   type CleanupAssetCall,
   type CompleteAssetCall,
   completeAssetUpload,
@@ -19,10 +17,11 @@ import {
   type RejectAssetUploadCall,
   type RemoveAssetObjectCall,
   type ReplayAssetRequestCall,
-  type ReserveAssetCall,
   runAssetCleanupBatch,
 } from "./asset-service.ts";
 import type { ItemUpdateSnapshot } from "./item-preparation.ts";
+import type { RpcResult } from "./shared.ts";
+import { byteStream, fromBase64 } from "./test-support.ts";
 
 const OWNER_ID = "0a6c0d3a-0f92-4608-9a32-dad06348d885";
 const ITEM_ID = "3d8752d2-47bb-4f4c-b2c7-7a3590eb02a9";
@@ -36,18 +35,8 @@ const PNG = fromBase64(
 );
 
 class FakeAssetGateway implements AssetGateway {
-  replayResult: AssetRpcResult = { data: { found: false }, error: null };
-  reserveResult: AssetRpcResult = {
-    data: {
-      http_status: 201,
-      asset_id: ASSET_ID,
-      object_path: assetPath(ASSET_ID),
-      expires_at: "2026-09-15T12:00:00Z",
-      max_bytes: 2_000_000,
-    },
-    error: null,
-  };
-  lookupResult: AssetRpcResult = {
+  replayResult: RpcResult = { data: { found: false }, error: null };
+  lookupResult: RpcResult = {
     data: assetRecord(ASSET_ID, "reserved", "image/png", null),
     error: null,
   };
@@ -56,54 +45,42 @@ class FakeAssetGateway implements AssetGateway {
     bytes: PNG,
     mimeType: "image/png",
   };
-  completeResult: AssetRpcResult = {
+  completeResult: RpcResult = {
     data: { http_status: 200, item: { id: ITEM_ID, version: 5 } },
     error: null,
   };
-  rejectResult: AssetRpcResult = {
+  rejectResult: RpcResult = {
     data: { http_status: 409, error_code: "ASSET_DECODE_FAILED" },
     error: null,
   };
-  deleteResult: AssetRpcResult = {
-    data: { http_status: 202, asset_id: ASSET_ID, state: "deleting" },
-    error: null,
-  };
-  ocrResult: AssetRpcResult = {
-    data: { http_status: 200, item: { id: ITEM_ID, version: 5 } },
-    error: null,
-  };
-  claimResult: AssetRpcResult = {
+  claimResult: RpcResult = {
     data: { http_status: 200, jobs: [] },
     error: null,
   };
-  finishResult: AssetRpcResult = finishResult(ASSET_ID);
-  failResult: AssetRpcResult = retryResult(ASSET_ID);
+  finishResult: RpcResult = finishResult(ASSET_ID);
+  failResult: RpcResult = retryResult(ASSET_ID);
   removeErrorFor = new Set<string>();
 
   replayCalls: ReplayAssetRequestCall[] = [];
-  reserveCalls: ReserveAssetCall[] = [];
   lookupCalls: LookupAssetCall[] = [];
   downloadCalls: DownloadAssetObjectCall[] = [];
   completeCalls: CompleteAssetCall[] = [];
   rejectCalls: RejectAssetUploadCall[] = [];
-  deleteCalls: ChangeAssetCall[] = [];
-  ocrCalls: ChangeAssetCall[] = [];
   claimedLimits: number[] = [];
   removeCalls: RemoveAssetObjectCall[] = [];
   finishCalls: CleanupAssetCall[] = [];
   failCalls: FailAssetCleanupCall[] = [];
 
-  replayAssetRequest(call: ReplayAssetRequestCall): Promise<AssetRpcResult> {
+  replayAssetRequest(call: ReplayAssetRequestCall): Promise<RpcResult> {
     this.replayCalls.push(call);
     return Promise.resolve(this.replayResult);
   }
 
-  reserveAsset(call: ReserveAssetCall): Promise<AssetRpcResult> {
-    this.reserveCalls.push(call);
-    return Promise.resolve(this.reserveResult);
+  reserveAsset(): Promise<RpcResult> {
+    return Promise.reject(new Error("unused"));
   }
 
-  lookupAsset(call: LookupAssetCall): Promise<AssetRpcResult> {
+  lookupAsset(call: LookupAssetCall): Promise<RpcResult> {
     this.lookupCalls.push(call);
     return Promise.resolve(this.lookupResult);
   }
@@ -115,27 +92,25 @@ class FakeAssetGateway implements AssetGateway {
     return Promise.resolve(this.downloadResult);
   }
 
-  completeAsset(call: CompleteAssetCall): Promise<AssetRpcResult> {
+  completeAsset(call: CompleteAssetCall): Promise<RpcResult> {
     this.completeCalls.push(call);
     return Promise.resolve(this.completeResult);
   }
 
-  rejectAssetUpload(call: RejectAssetUploadCall): Promise<AssetRpcResult> {
+  rejectAssetUpload(call: RejectAssetUploadCall): Promise<RpcResult> {
     this.rejectCalls.push(call);
     return Promise.resolve(this.rejectResult);
   }
 
-  deleteAsset(call: ChangeAssetCall): Promise<AssetRpcResult> {
-    this.deleteCalls.push(call);
-    return Promise.resolve(this.deleteResult);
+  deleteAsset(): Promise<RpcResult> {
+    return Promise.reject(new Error("unused"));
   }
 
-  updateAssetOcr(call: ChangeAssetCall): Promise<AssetRpcResult> {
-    this.ocrCalls.push(call);
-    return Promise.resolve(this.ocrResult);
+  updateAssetOcr(): Promise<RpcResult> {
+    return Promise.reject(new Error("unused"));
   }
 
-  claimAssetCleanupJobs(limit: number): Promise<AssetRpcResult> {
+  claimAssetCleanupJobs(limit: number): Promise<RpcResult> {
     this.claimedLimits.push(limit);
     return Promise.resolve(this.claimResult);
   }
@@ -151,7 +126,7 @@ class FakeAssetGateway implements AssetGateway {
     });
   }
 
-  finishAssetCleanup(call: CleanupAssetCall): Promise<AssetRpcResult> {
+  finishAssetCleanup(call: CleanupAssetCall): Promise<RpcResult> {
     this.finishCalls.push(call);
     return Promise.resolve(
       call.assetId === ASSET_ID
@@ -160,7 +135,7 @@ class FakeAssetGateway implements AssetGateway {
     );
   }
 
-  failAssetCleanup(call: FailAssetCleanupCall): Promise<AssetRpcResult> {
+  failAssetCleanup(call: FailAssetCleanupCall): Promise<RpcResult> {
     this.failCalls.push(call);
     return Promise.resolve(
       call.assetId === ASSET_ID ? this.failResult : retryResult(call.assetId),
@@ -201,8 +176,6 @@ Deno.test("complete asset checks replay with server-derived identity before any 
   });
   assertEquals(gateway.replayCalls, [{
     ownerId: OWNER_ID,
-    itemId: ITEM_ID,
-    assetId: ASSET_ID,
     requestId: REQUEST_ID,
     method: "POST",
     path: `/items/${ITEM_ID}/assets/${ASSET_ID}/complete`,
@@ -545,7 +518,7 @@ function cleanupJob(assetId: string, leaseToken: string) {
   };
 }
 
-function finishResult(assetId: string): AssetRpcResult {
+function finishResult(assetId: string): RpcResult {
   return {
     data: {
       http_status: 200,
@@ -558,7 +531,7 @@ function finishResult(assetId: string): AssetRpcResult {
   };
 }
 
-function retryResult(assetId: string): AssetRpcResult {
+function retryResult(assetId: string): RpcResult {
   return {
     data: {
       http_status: 202,
@@ -568,19 +541,4 @@ function retryResult(assetId: string): AssetRpcResult {
     },
     error: null,
   };
-}
-
-function byteStream(...sizes: number[]): ReadableStream<Uint8Array> {
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const size of sizes) {
-        controller.enqueue(new Uint8Array(size));
-      }
-      controller.close();
-    },
-  });
-}
-
-function fromBase64(value: string): Uint8Array {
-  return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
 }

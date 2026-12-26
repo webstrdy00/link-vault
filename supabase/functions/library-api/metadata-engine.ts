@@ -1,7 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { Parser } from "htmlparser2";
-import { genericTitle, norm } from "./item-preparation.ts";
+import { genericTitle, norm, truncateRawField } from "./item-preparation.ts";
 import {
   hasInvalidMetadataUrlCharacters,
   isMetadataParsedUrlEligible,
@@ -82,10 +82,6 @@ export interface MetadataAdapters {
 }
 
 export class MetadataFetchFailure extends Error {
-  get retryable(): boolean {
-    return this.code !== "RETRY_AFTER_EXCEEDED";
-  }
-
   constructor(
     readonly code:
       | "METADATA_TIMEOUT"
@@ -192,12 +188,10 @@ export async function fetchMetadataWithAdapters(
   adapters: MetadataAdapters,
 ): Promise<MetadataResult> {
   const now = adapters.now ?? (() => new Date());
-  let current: URL;
-  try {
-    current = validateFetchUrl(originalUrl);
-  } catch {
+  if (!isMetadataUrlEligible(originalUrl)) {
     return emptyResult("unsupported", "INVALID_CONTENT", null, now());
   }
+  let current = new URL(originalUrl);
 
   const controller = new AbortController();
   const timeoutFailure = new MetadataFetchFailure("METADATA_TIMEOUT");
@@ -230,7 +224,7 @@ export async function fetchMetadataWithAdapters(
         { url: current, addresses, signal: controller.signal },
       );
       if (REDIRECT_STATUSES.has(response.status)) {
-        const location = headerValue(response.headers, "location");
+        const location = response.headers["location"] ?? null;
         response.cancel?.();
         if (location === null || redirects >= MAX_REDIRECTS) {
           return emptyResult(
@@ -273,7 +267,7 @@ export async function fetchMetadataWithAdapters(
       if (response.status === 429) {
         response.cancel?.();
         const retryAfter = parseRetryAfter(
-          headerValue(response.headers, "retry-after"),
+          response.headers["retry-after"] ?? null,
           now(),
         ) ?? DEFAULT_RETRY_AFTER_SECONDS;
         if (retryAfter > MAX_RETRY_AFTER_SECONDS) {
@@ -315,8 +309,8 @@ export async function fetchMetadataWithAdapters(
         );
       }
 
-      const contentType = headerValue(response.headers, "content-type");
-      const contentEncoding = headerValue(response.headers, "content-encoding");
+      const contentType = response.headers["content-type"] ?? null;
+      const contentEncoding = response.headers["content-encoding"] ?? null;
       if (
         !isHtmlContentType(contentType) ||
         (contentEncoding !== null && norm(contentEncoding) !== "identity")
@@ -414,13 +408,6 @@ export function parseRetryAfter(
     seconds = Math.ceil((timestamp - now.getTime()) / 1000);
   }
   return Math.max(DEFAULT_RETRY_AFTER_SECONDS, seconds);
-}
-
-function validateFetchUrl(rawUrl: string): URL {
-  if (!isMetadataUrlEligible(rawUrl)) {
-    throw new Error("Unsupported metadata URL.");
-  }
-  return new URL(rawUrl);
 }
 
 async function resolvePublicAddresses(
@@ -610,12 +597,12 @@ function extractPageMetadata(
   ) ?? null;
   const descriptionTitle = rawDescription?.split("\n")[0];
   const title = rawTitle !== null
-    ? truncateMetadataField(cleanText(rawTitle), 300)
-    : truncateMetadataField(
+    ? truncateRawField(cleanText(rawTitle), 300)
+    : truncateRawField(
       isMeaningfulTitle(descriptionTitle) ? cleanText(descriptionTitle) : null,
       120,
     );
-  const description = truncateMetadataField(cleanText(rawDescription), 4000);
+  const description = truncateRawField(cleanText(rawDescription), 4000);
   const metadataState: MetadataState = title.value === null ||
       description.value === null
     ? "partial"
@@ -865,19 +852,6 @@ function isMeaningfulDescription(value: string | null | undefined): boolean {
       .test(norm(value));
 }
 
-function truncateMetadataField(
-  value: string | null,
-  maximum: number,
-): { value: string | null; truncated: boolean } {
-  if (value === null) {
-    return { value: null, truncated: false };
-  }
-  const characters = [...value];
-  return characters.length > maximum
-    ? { value: characters.slice(0, maximum).join(""), truncated: true }
-    : { value, truncated: false };
-}
-
 function cleanMetadataText(value: string | undefined): string | null {
   if (value === undefined) {
     return null;
@@ -955,22 +929,14 @@ function metaCharset(bytes: Uint8Array): string | null {
 
 function decoderLabel(rawCharset: string): string {
   const charset = norm(rawCharset);
-  if (charset === "utf-8" || charset === "utf8") {
-    return "utf-8";
-  }
-  if (
-    charset === "euc-kr" || charset === "cp949" ||
-    charset === "windows-949" || charset === "ks_c_5601-1987"
-  ) {
-    return "euc-kr";
-  }
-  return charset;
+  // TextDecoder knows every other name of this encoding.
+  return charset === "cp949" ? "euc-kr" : charset;
 }
 
 function contentLength(
   headers: Readonly<Record<string, string | undefined>>,
 ): number | null | "invalid" {
-  const value = headerValue(headers, "content-length");
+  const value = headers["content-length"] ?? null;
   if (value === null) {
     return null;
   }
@@ -979,18 +945,6 @@ function contentLength(
   }
   const length = Number(value);
   return Number.isSafeInteger(length) ? length : "invalid";
-}
-
-function headerValue(
-  headers: Readonly<Record<string, string | undefined>>,
-  name: string,
-): string | null {
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === name && value !== undefined) {
-      return value;
-    }
-  }
-  return null;
 }
 
 interface UndiciResponseOwner {
@@ -1026,7 +980,7 @@ export function ownUndiciMetadataResponse(
         new Error("Metadata response intentionally cancelled.");
       intentionallyCancelled = true;
       response.body.destroy(error);
-      observeClientDestroy(owner, error);
+      void destroyClient(owner, error);
     },
   };
 }
@@ -1055,19 +1009,6 @@ async function destroyClient(
 ): Promise<void> {
   try {
     await owner.destroy(error ?? null);
-  } catch (destroyError) {
-    reportNetworkFailure("HTTP", destroyError);
-  }
-}
-
-function observeClientDestroy(
-  owner: UndiciResponseOwner,
-  error: Error,
-): void {
-  try {
-    owner.destroy(error).catch((destroyError) => {
-      reportNetworkFailure("HTTP", destroyError);
-    });
   } catch (destroyError) {
     reportNetworkFailure("HTTP", destroyError);
   }

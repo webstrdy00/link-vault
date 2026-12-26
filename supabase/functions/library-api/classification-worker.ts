@@ -2,22 +2,18 @@ import {
   classifySnapshot,
   type ItemDetailSnapshot,
 } from "./discovery-engine.ts";
+import {
+  isObject,
+  isPositiveInteger,
+  isUuid,
+  type JobBatchResult,
+  type RpcFailure,
+  type RpcResult,
+} from "./shared.ts";
 
 const MAX_BATCH_LIMIT = 20;
 const MAX_INTERNAL_BODY_BYTES = 1024;
 const MAX_COMMIT_RETRIES = 2;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export interface WorkerRpcFailure {
-  code?: string;
-  message?: string;
-}
-
-export interface WorkerRpcResult {
-  data: unknown;
-  error: WorkerRpcFailure | null;
-}
 
 export interface ClaimedClassificationJob {
   job_id: string;
@@ -50,33 +46,23 @@ export interface FailClassificationCall {
 }
 
 export interface ClassificationGateway {
-  claimClassificationJobs(limit: number): Promise<WorkerRpcResult>;
+  claimClassificationJobs(limit: number): Promise<RpcResult>;
   completeClassificationJob(
     call: CompleteClassificationCall,
-  ): Promise<WorkerRpcResult>;
-  failClassificationJob(call: FailClassificationCall): Promise<WorkerRpcResult>;
-}
-
-export interface ClassificationBatchResult {
-  claimed: number;
-  succeeded: number;
-  discarded: number;
-  retry_scheduled: number;
-  failed: number;
-  version_conflicts: number;
-  error_codes: string[];
+  ): Promise<RpcResult>;
+  failClassificationJob(call: FailClassificationCall): Promise<RpcResult>;
 }
 
 export async function runClassificationBatch(
   gateway: ClassificationGateway,
   limit: number,
-): Promise<ClassificationBatchResult> {
+): Promise<JobBatchResult> {
   const claimResult = await gateway.claimClassificationJobs(limit);
   if (claimResult.error !== null || !isClaimResult(claimResult.data)) {
     throw new Error("CLASSIFICATION_CLAIM_FAILED");
   }
 
-  const summary: ClassificationBatchResult = {
+  const summary: JobBatchResult = {
     claimed: claimResult.data.jobs.length,
     succeeded: 0,
     discarded: 0,
@@ -100,7 +86,7 @@ export async function runClassificationBatch(
 async function processJob(
   gateway: ClassificationGateway,
   job: ClaimedClassificationJob,
-  summary: ClassificationBatchResult,
+  summary: JobBatchResult,
   errorCodes: Set<string>,
 ): Promise<void> {
   let snapshot = job.item;
@@ -124,7 +110,7 @@ async function processJob(
       return;
     }
 
-    let completeResult: WorkerRpcResult;
+    let completeResult: RpcResult;
     try {
       completeResult = await gateway.completeClassificationJob({
         jobId: job.job_id,
@@ -133,15 +119,7 @@ async function processJob(
         result,
       });
     } catch {
-      await reportFailure(
-        gateway,
-        job,
-        true,
-        "INTERNAL_ERROR",
-        summary,
-        errorCodes,
-      );
-      return;
+      completeResult = { data: null, error: { message: "unavailable" } };
     }
 
     if (completeResult.error !== null) {
@@ -198,11 +176,11 @@ async function reportFailure(
   job: ClaimedClassificationJob,
   retryable: boolean,
   errorCode: string,
-  summary: ClassificationBatchResult,
+  summary: JobBatchResult,
   errorCodes: Set<string>,
 ): Promise<void> {
   errorCodes.add(errorCode);
-  let failResult: WorkerRpcResult;
+  let failResult: RpcResult;
   try {
     failResult = await gateway.failClassificationJob({
       jobId: job.job_id,
@@ -346,10 +324,10 @@ function isClaimResult(
 
 function isClaimedJob(value: unknown): value is ClaimedClassificationJob {
   return isObject(value) && typeof value.job_id === "string" &&
-    UUID_PATTERN.test(value.job_id) && typeof value.lease_token === "string" &&
-    UUID_PATTERN.test(value.lease_token) &&
+    isUuid(value.job_id) && typeof value.lease_token === "string" &&
+    isUuid(value.lease_token) &&
     typeof value.owner_id === "string" &&
-    UUID_PATTERN.test(value.owner_id) &&
+    isUuid(value.owner_id) &&
     isPositiveInteger(value.target_revision) && isJobSnapshot(value.item) &&
     value.item.text_revision === value.target_revision;
 }
@@ -405,22 +383,13 @@ function isFailResult(
     ["discarded", "retry", "failed"].includes(value.state as string);
 }
 
-function isInvalidCompletionFailure(error: WorkerRpcFailure): boolean {
+function isInvalidCompletionFailure(error: RpcFailure): boolean {
   return error.code === "P0001" &&
     [
       "INVALID_CLASSIFICATION_RESULT",
       "CLASSIFICATION_CATEGORIES_UNAVAILABLE",
       "INVALID_EXPECTED_VERSION",
     ].includes(error.message ?? "");
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) >= 1 &&
-    (value as number) <= 2_147_483_647;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function internalResponse(

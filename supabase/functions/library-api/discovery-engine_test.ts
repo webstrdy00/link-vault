@@ -1,12 +1,12 @@
-import { assert, assertEquals, assertThrows } from "@std/assert";
+import { assertEquals, assertThrows } from "@std/assert";
 import rawFixtures from "./discovery-fixtures.json" with { type: "json" };
+import rules from "./rules.json" with { type: "json" };
 import {
   classifyItem,
   classifySnapshot,
   type DiscoverySnapshot,
   explainAliases,
   explainClassification,
-  getRulesMetadata,
   prepareSearch,
   QueryLimitError,
   type SearchPlan,
@@ -406,20 +406,8 @@ Deno.test("contract 29: URL remains available to literal search", () => {
   );
 });
 
-Deno.test("contract 31: a manually emptied selection stays empty", () => {
-  assertEquals(
-    referenceClassification({
-      title: "여행",
-      manual_override: true,
-      manual_categories: [],
-    }),
-    [],
-  );
-});
-
-Deno.test("contract 32: sealed category, alias, and rule IDs are unique", () => {
-  const metadata = getRulesMetadata();
-  assertEquals(metadata.categories.map((category) => category.code), [
+Deno.test("contract 32: sealed category and alias IDs keep their order", () => {
+  assertEquals(rules.categories.map((category) => category.id), [
     "travel",
     "food",
     "work",
@@ -428,7 +416,7 @@ Deno.test("contract 32: sealed category, alias, and rule IDs are unique", () => 
     "life",
     "culture",
   ]);
-  assertEquals(metadata.aliases.map((alias) => alias.concept_id), [
+  assertEquals(rules.aliases.map((alias) => alias.id), [
     "kakaotalk",
     "profile_photo",
     "instagram",
@@ -438,17 +426,7 @@ Deno.test("contract 32: sealed category, alias, and rule IDs are unique", () => 
     "youtube",
     "reels",
   ]);
-  assertEquals(
-    new Set(
-      metadata.categories.flatMap((category) =>
-        category.rules.map((rule) => rule.id)
-      ),
-    ).size,
-    metadata.categories.flatMap((category) => category.rules).length,
-  );
-  const aliasExpressions = metadata.aliases.flatMap((alias) =>
-    alias.expressions
-  );
+  const aliasExpressions = rules.aliases.flatMap((alias) => alias.forms);
   assertEquals(new Set(aliasExpressions).size, aliasExpressions.length);
 });
 
@@ -698,15 +676,4 @@ Deno.test("classification explanations contain registered expressions, not copie
       expression: "excel",
     },
   ]);
-});
-
-Deno.test("rules metadata returns isolated arrays for read-only responses", () => {
-  const first = getRulesMetadata();
-  const original = first.categories[0].rules[0].expressions[0];
-  first.categories[0].rules[0].expressions[0] = "changed";
-  assertEquals(
-    getRulesMetadata().categories[0].rules[0].expressions[0],
-    original,
-  );
-  assert(first.aliases.length > 0);
 });

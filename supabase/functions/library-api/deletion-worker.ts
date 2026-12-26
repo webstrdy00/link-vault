@@ -4,20 +4,9 @@ import {
   runAssetCleanupBatch,
 } from "./asset-service.ts";
 import { createInternalBatchHandler } from "./classification-worker.ts";
+import { isObject, isUuid, type RpcResult } from "./shared.ts";
 
 const MAX_BATCH_LIMIT = 10;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export interface DeletionRpcFailure {
-  code?: string;
-  message?: string;
-}
-
-export interface DeletionRpcResult {
-  data: unknown;
-  error: DeletionRpcFailure | null;
-}
 
 export interface AccountDeletionJobCall {
   ownerId: string;
@@ -35,30 +24,30 @@ export interface AccountStorageObject {
 }
 
 export interface DeletionGateway {
-  claimAccountDeletionJobs(limit: number): Promise<DeletionRpcResult>;
+  claimAccountDeletionJobs(limit: number): Promise<RpcResult>;
   prepareAccountDeletion(
     call: AccountDeletionJobCall,
-  ): Promise<DeletionRpcResult>;
+  ): Promise<RpcResult>;
   removeAccountStorageObject(
     object: AccountStorageObject,
   ): Promise<{ status: "deleted" | "already_absent" | "failed" }>;
   purgeAccountDeletion(
     call: AccountDeletionJobCall,
-  ): Promise<DeletionRpcResult>;
+  ): Promise<RpcResult>;
   deleteAuthUser(
     ownerId: string,
   ): Promise<{ status: "deleted" | "already_absent" | "failed" }>;
   finalizeAccountDeletion(
     call: AccountDeletionJobCall,
-  ): Promise<DeletionRpcResult>;
+  ): Promise<RpcResult>;
   failAccountDeletion(
     call: FailAccountDeletionCall,
-  ): Promise<DeletionRpcResult>;
+  ): Promise<RpcResult>;
 }
 
 export interface MaintenanceGateway extends DeletionGateway, AssetGateway {
-  purgeDeletedItems(limit: number): Promise<DeletionRpcResult>;
-  runRetention(): Promise<DeletionRpcResult>;
+  purgeDeletedItems(limit: number): Promise<RpcResult>;
+  runRetention(): Promise<RpcResult>;
 }
 
 interface ClaimedAccountDeletionJob {
@@ -449,8 +438,8 @@ function requireLimit(limit: number): void {
 }
 
 async function safeRpc(
-  operation: () => Promise<DeletionRpcResult>,
-): Promise<DeletionRpcResult> {
+  operation: () => Promise<RpcResult>,
+): Promise<RpcResult> {
   try {
     return await operation();
   } catch {
@@ -469,7 +458,7 @@ function isClaimedJob(value: unknown): value is ClaimedAccountDeletionJob {
   return isObject(value) && Object.keys(value).length === 6 &&
     typeof value.owner_id === "string" && isUuid(value.owner_id) &&
     typeof value.request_id === "string" && isUuid(value.request_id) &&
-    Number.isInteger(value.attempts) && (value.attempts as number) >= 0 &&
+    isNonnegativeInteger(value.attempts) &&
     typeof value.lease_token === "string" && isUuid(value.lease_token) &&
     typeof value.lease_until === "string" &&
     !Number.isNaN(Date.parse(value.lease_until)) &&
@@ -489,9 +478,8 @@ function isPrepareResult(value: unknown): value is PreparedAccountDeletion {
     value.http_status === 200 && value.state === "storage_cleanup" &&
     Array.isArray(value.objects) && value.objects.every(isPreparedObject) &&
     value.object_count === value.objects.length &&
-    Number.isInteger(value.ownership_conflict_count) &&
-    (value.ownership_conflict_count as number) >= 0 &&
-    Number.isInteger(value.asset_count) && (value.asset_count as number) >= 0;
+    isNonnegativeInteger(value.ownership_conflict_count) &&
+    isNonnegativeInteger(value.asset_count);
 }
 
 function isPreparedObject(value: unknown): value is PreparedStorageObject {
@@ -522,7 +510,7 @@ function isRetryResult(value: unknown, errorCode: string): boolean {
     value.error_code === errorCode;
 }
 
-function rpcSentinel(result: DeletionRpcResult): string | null {
+function rpcSentinel(result: RpcResult): string | null {
   return isObject(result.data) && result.data.http_status === 409 &&
       typeof result.data.error_code === "string"
     ? result.data.error_code
@@ -573,12 +561,4 @@ function isRetentionResult(value: unknown): value is {
 
 function isNonnegativeInteger(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= 0;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function isUuid(value: string): boolean {
-  return UUID_PATTERN.test(value);
 }

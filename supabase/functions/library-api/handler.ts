@@ -22,10 +22,12 @@ import {
 import {
   type AssetGateway,
   AssetServiceUnavailableError,
+  COMPLETE_ASSET_CONFLICTS,
   completeAssetUpload,
   prepareAssetIndex,
   type PreparedAssetIndex,
   readActiveAssetContent,
+  safeRpc,
 } from "./asset-service.ts";
 import {
   AccountDeletionError,
@@ -34,6 +36,16 @@ import {
   parseDeleteChallengeBody,
   type VerifiedAccountDeletionUser,
 } from "./account-deletion.ts";
+import {
+  isNullableString,
+  isObject,
+  isPositiveInteger,
+  isRpcGuard,
+  isUuid,
+  MAX_POSTGRES_INTEGER,
+  type RpcFailure,
+  type RpcResult,
+} from "./shared.ts";
 
 const MAX_BOOTSTRAP_BODY_BYTES = 8 * 1024;
 const MAX_ITEM_BODY_BYTES = 64 * 1024;
@@ -45,7 +57,6 @@ const MAX_TEXT_CHARACTERS = 4000;
 const MAX_CATEGORY_NAME_CHARACTERS = 30;
 const MAX_CATEGORY_IDS = 5;
 const MAX_LIST_LIMIT = 50;
-const MAX_POSTGRES_INTEGER = 2_147_483_647;
 const RULES_VERSION = "rules-v2.0.0";
 const SOURCES = new Set(["instagram", "threads", "naver_blog", "other"]);
 const CREATE_ITEM_COMMITTED_CONFLICTS = new Set([
@@ -65,25 +76,10 @@ const RESERVE_ASSET_COMMITTED_CONFLICTS = new Set([
   "ASSET_RESERVATION_EXISTS",
   "STORAGE_LIMIT_REACHED",
 ]);
-const COMPLETE_ASSET_COMMITTED_CONFLICTS = new Set([
-  "VERSION_CONFLICT",
-  "RESERVATION_EXPIRED",
-  "ASSET_NOT_RESERVED",
-  "ASSET_OBJECT_MISSING",
-  "ASSET_PATH_MISMATCH",
-  "ASSET_TOO_LARGE",
-  "ASSET_SIZE_INVALID",
-  "ASSET_MIME_MISMATCH",
-  "ASSET_DECODE_FAILED",
-  "ASSET_PIXEL_LIMIT_EXCEEDED",
-  "ASSET_DIMENSIONS_INVALID",
-]);
 const DELETE_ASSET_COMMITTED_CONFLICTS = new Set([
   "VERSION_CONFLICT",
   "ASSET_NOT_ACTIVE",
 ]);
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOST_FUNCTIONS_PREFIX = "/functions/v1";
 const API_PREFIX = "/library-api/v1";
 
@@ -143,16 +139,6 @@ export interface ServiceRpcCall {
   ownerId: string;
   requestId: string;
   args: Record<string, unknown>;
-}
-
-export interface RpcFailure {
-  code?: string;
-  message?: string;
-}
-
-export interface RpcResult {
-  data: unknown;
-  error: RpcFailure | null;
 }
 
 export interface MemberGateway extends AssetGateway {
@@ -353,17 +339,14 @@ export function createHandler(
           throw error;
         }
 
-        let rpcResult: RpcResult;
-        try {
-          rpcResult = await gateway.createItem({
+        const rpcResult = await safeRpc(() =>
+          gateway.createItem({
             ownerId: verification.userId,
             requestId: incomingRequestId!,
             body,
             prepared,
-          });
-        } catch {
-          throw dependencyUnavailableError();
-        }
+          })
+        );
         if (rpcResult.error !== null) {
           throw mapRpcFailure(rpcResult.error);
         }
@@ -463,7 +446,7 @@ export function createHandler(
         if (!isDeleteCategoryResult(rpcResult.data)) {
           throw dependencyUnavailableError();
         }
-        return emptyResponse(204, requestId);
+        return emptyResponse(requestId);
       }
 
       if (
@@ -508,7 +491,7 @@ export function createHandler(
             p_body: body,
           },
         });
-        return itemMutationResponse(rpcResult, 200, requestId);
+        return itemMutationResponse(rpcResult, requestId);
       }
 
       if (route.kind === "itemReclassify") {
@@ -592,7 +575,7 @@ export function createHandler(
         const body = validateAssetReserveBody(
           await readJson(request, MAX_DISCOVERY_BODY_BYTES),
         );
-        const rpcResult = await callAssetRpc(() =>
+        const rpcResult = await safeRpc(() =>
           gateway.reserveAsset({
             ownerId: verification.userId,
             itemId: route.itemId,
@@ -644,7 +627,7 @@ export function createHandler(
         }
         return assetItemMutationResponse(
           rpcResult,
-          COMPLETE_ASSET_COMMITTED_CONFLICTS,
+          COMPLETE_ASSET_CONFLICTS,
           route.itemId,
           requestId,
         );
@@ -674,7 +657,7 @@ export function createHandler(
             throw dependencyUnavailableError();
           }
         }
-        const rpcResult = await callAssetRpc(() =>
+        const rpcResult = await safeRpc(() =>
           gateway.updateAssetOcr({
             ownerId: verification.userId,
             itemId: route.itemId,
@@ -719,7 +702,7 @@ export function createHandler(
             throw dependencyUnavailableError();
           }
         }
-        const rpcResult = await callAssetRpc(() =>
+        const rpcResult = await safeRpc(() =>
           gateway.deleteAsset({
             ownerId: verification.userId,
             itemId: route.itemId,
@@ -875,18 +858,15 @@ export function createHandler(
         }
       }
 
-      let updateResult: RpcResult;
-      try {
-        updateResult = await gateway.updateItem({
+      const updateResult = await safeRpc(() =>
+        gateway.updateItem({
           ownerId: verification.userId,
           itemId: route.itemId,
           requestId: incomingRequestId!,
           body,
           prepared,
-        });
-      } catch {
-        throw dependencyUnavailableError();
-      }
+        })
+      );
       if (updateResult.error !== null) {
         throw mapRpcFailure(updateResult.error);
       }
@@ -941,13 +921,9 @@ function matchRoute(pathname: string): Route | null {
       return { kind: "categories" };
   }
 
-  const cueDismissSuffix = "/cue-dismiss";
-  const reclassifySuffix = "/reclassify";
-  const retryMetadataSuffix = "/retry-metadata";
   const detailPrefix = `${API_PREFIX}/items/`;
   if (applicationPath.startsWith(detailPrefix)) {
-    const detailPath = applicationPath.slice(detailPrefix.length);
-    const segments = detailPath.split("/");
+    const segments = applicationPath.slice(detailPrefix.length).split("/");
     if (
       segments.length === 3 && segments[0].length > 0 &&
       segments[1] === "assets" && segments[2] === "reserve"
@@ -989,30 +965,19 @@ function matchRoute(pathname: string): Route | null {
         assetId: segments[2],
       };
     }
-    if (
-      detailPath.endsWith(cueDismissSuffix) &&
-      !detailPath.slice(0, -cueDismissSuffix.length).includes("/")
-    ) {
-      const itemId = detailPath.slice(0, -cueDismissSuffix.length);
-      return itemId.length > 0 ? { kind: "itemCueDismiss", itemId } : null;
+    if (segments.length === 2 && segments[0].length > 0) {
+      const itemId = segments[0];
+      switch (segments[1]) {
+        case "cue-dismiss":
+          return { kind: "itemCueDismiss", itemId };
+        case "reclassify":
+          return { kind: "itemReclassify", itemId };
+        case "retry-metadata":
+          return { kind: "itemRetryMetadata", itemId };
+      }
     }
-    if (
-      detailPath.endsWith(reclassifySuffix) &&
-      !detailPath.slice(0, -reclassifySuffix.length).includes("/")
-    ) {
-      const itemId = detailPath.slice(0, -reclassifySuffix.length);
-      return itemId.length > 0 ? { kind: "itemReclassify", itemId } : null;
-    }
-    if (
-      detailPath.endsWith(retryMetadataSuffix) &&
-      !detailPath.slice(0, -retryMetadataSuffix.length).includes("/")
-    ) {
-      const itemId = detailPath.slice(0, -retryMetadataSuffix.length);
-      return itemId.length > 0 ? { kind: "itemRetryMetadata", itemId } : null;
-    }
-    const itemId = detailPath;
-    if (itemId.length > 0 && !itemId.includes("/")) {
-      return { kind: "itemDetail", itemId };
+    if (segments.length === 1 && segments[0].length > 0) {
+      return { kind: "itemDetail", itemId: segments[0] };
     }
   }
 
@@ -1193,11 +1158,7 @@ function validateItemUpdateBody(value: unknown): ItemUpdateInput {
   if (Object.keys(value).some((key) => !allowedKeys.has(key))) {
     throw invalidItemBodyError("Request body contains an unknown field.");
   }
-  if (
-    !Number.isInteger(value.expected_version) ||
-    (value.expected_version as number) < 1 ||
-    (value.expected_version as number) > MAX_POSTGRES_INTEGER
-  ) {
+  if (!isPositiveInteger(value.expected_version)) {
     throw invalidItemBodyError("expected_version must be a positive integer.");
   }
   if (
@@ -1210,8 +1171,8 @@ function validateItemUpdateBody(value: unknown): ItemUpdateInput {
     );
   }
 
-  validateOptionalNullableString(value, "title", MAX_TITLE_CHARACTERS);
-  validateOptionalNullableString(value, "note", MAX_TEXT_CHARACTERS);
+  validateOptionalString(value, "title", MAX_TITLE_CHARACTERS, true);
+  validateOptionalString(value, "note", MAX_TEXT_CHARACTERS, true);
   validateCategoryIds(value);
   return value as unknown as ItemUpdateInput;
 }
@@ -1251,8 +1212,8 @@ function validateVersionBody(
     !isObject(value) ||
     Object.keys(value).length !== allowedKeys.size ||
     Object.keys(value).some((key) => !allowedKeys.has(key)) ||
-    !isPositivePostgresInteger(value.expected_version) ||
-    (includeTextRevision && !isPositivePostgresInteger(value.text_revision))
+    !isPositiveInteger(value.expected_version) ||
+    (includeTextRevision && !isPositiveInteger(value.text_revision))
   ) {
     throw invalidItemBodyError(
       includeTextRevision
@@ -1273,7 +1234,7 @@ function validateAssetReserveBody(
 ): { expected_version: number; mime_type: string } {
   if (
     !isObject(value) || Object.keys(value).length !== 2 ||
-    !isPositivePostgresInteger(value.expected_version) ||
+    !isPositiveInteger(value.expected_version) ||
     typeof value.mime_type !== "string" ||
     !["image/jpeg", "image/png", "image/webp"].includes(value.mime_type)
   ) {
@@ -1307,7 +1268,7 @@ function validateAssetOcrBody(
   ]);
   if (
     Object.keys(value).some((key) => !allowedKeys.has(key)) ||
-    !isPositivePostgresInteger(value.expected_version) ||
+    !isPositiveInteger(value.expected_version) ||
     typeof value.ocr_state !== "string" ||
     !["ready", "failed", ...(allowNotRequested ? ["not_requested"] : [])]
       .includes(value.ocr_state)
@@ -1348,38 +1309,21 @@ function validateAssetOcrBody(
   };
 }
 
-function isPositivePostgresInteger(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) >= 1 &&
-    (value as number) <= MAX_POSTGRES_INTEGER;
-}
-
 function validateOptionalString(
   value: Record<string, unknown>,
   field: "title" | "shared_text" | "note",
   maxCharacters: number,
+  nullable = false,
 ): void {
-  if (!Object.hasOwn(value, field)) {
+  if (!Object.hasOwn(value, field) || (nullable && value[field] === null)) {
     return;
   }
   value[field] = validText(
     value[field],
     maxCharacters,
-    `${field} must be a string of at most ${maxCharacters} characters without NUL.`,
-  );
-}
-
-function validateOptionalNullableString(
-  value: Record<string, unknown>,
-  field: "title" | "note",
-  maxCharacters: number,
-): void {
-  if (!Object.hasOwn(value, field) || value[field] === null) {
-    return;
-  }
-  value[field] = validText(
-    value[field],
-    maxCharacters,
-    `${field} must be null or a string of at most ${maxCharacters} characters without NUL.`,
+    `${field} must be ${
+      nullable ? "null or " : ""
+    }a string of at most ${maxCharacters} characters without NUL.`,
   );
 }
 
@@ -1441,15 +1385,9 @@ async function categoriesForUpdate(
     return [];
   }
 
-  let result: RpcResult;
-  try {
-    result = await gateway.lookupCategories({
-      ownerId,
-      categoryIds: body.category_ids!,
-    });
-  } catch {
-    throw dependencyUnavailableError();
-  }
+  const result = await safeRpc(() =>
+    gateway.lookupCategories({ ownerId, categoryIds: body.category_ids! })
+  );
   if (result.error !== null || !Array.isArray(result.data)) {
     throw dependencyUnavailableError();
   }
@@ -1495,37 +1433,9 @@ function readSearch(url: URL): {
     "limit",
     "offset",
   ]);
-  for (const key of url.searchParams.keys()) {
-    if (!allowedKeys.has(key)) {
-      throw new ApiError(
-        400,
-        "INVALID_QUERY",
-        `Unknown query parameter: ${key}.`,
-      );
-    }
-    if (url.searchParams.getAll(key).length !== 1) {
-      throw new ApiError(
-        400,
-        "INVALID_QUERY",
-        `Query parameter ${key} must be supplied once.`,
-      );
-    }
-  }
+  requireQueryKeys(url, allowedKeys);
 
-  const query = url.searchParams.get("q") ?? "";
-  let plan: ReturnType<typeof prepareSearch>;
-  try {
-    plan = prepareSearch(query);
-  } catch (error) {
-    if (error instanceof QueryLimitError) {
-      throw new ApiError(
-        400,
-        "QUERY_LIMIT",
-        "The search query exceeds the supported limits.",
-      );
-    }
-    throw error;
-  }
+  const plan = searchPlan(url.searchParams.get("q") ?? "");
 
   const categoryId = url.searchParams.get("category_id");
   if (categoryId !== null && !isUuid(categoryId)) {
@@ -1668,20 +1578,8 @@ function readDateParameter(
   const hour = Number(hourText);
   const minute = Number(minuteText);
   const second = Number(secondText);
-  const daysInMonth = [
-    31,
-    isLeapYear(year) ? 29 : 28,
-    31,
-    30,
-    31,
-    30,
-    31,
-    31,
-    30,
-    31,
-    30,
-    31,
-  ][month - 1] ?? 0;
+  // Date.parse would roll February 30 over to March.
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   if (
     month < 1 || month > 12 || day < 1 || day > daysInMonth ||
     hour > 23 || minute > 59 || second > 59 ||
@@ -1697,10 +1595,6 @@ function readDateParameter(
   return new Date(timestamp).toISOString();
 }
 
-function isLeapYear(year: number): boolean {
-  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-}
-
 function invalidDateQueryError(name: "date_from" | "date_to"): ApiError {
   return new ApiError(
     400,
@@ -1710,8 +1604,14 @@ function invalidDateQueryError(name: "date_from" | "date_to"): ApiError {
 }
 
 function readDetailQuery(url: URL): ReturnType<typeof prepareSearch> | null {
+  requireQueryKeys(url, new Set(["q"]));
+  const query = url.searchParams.get("q");
+  return query === null ? null : searchPlan(query);
+}
+
+function requireQueryKeys(url: URL, allowedKeys: ReadonlySet<string>): void {
   for (const key of url.searchParams.keys()) {
-    if (key !== "q") {
+    if (!allowedKeys.has(key)) {
       throw new ApiError(
         400,
         "INVALID_QUERY",
@@ -1722,15 +1622,15 @@ function readDetailQuery(url: URL): ReturnType<typeof prepareSearch> | null {
       throw new ApiError(
         400,
         "INVALID_QUERY",
-        "Query parameter q must be supplied once.",
+        `Query parameter ${key} must be supplied once.`,
       );
     }
   }
-  if (!url.searchParams.has("q")) {
-    return null;
-  }
+}
+
+function searchPlan(query: string): ReturnType<typeof prepareSearch> {
   try {
-    return prepareSearch(url.searchParams.get("q")!);
+    return prepareSearch(query);
   } catch (error) {
     if (error instanceof QueryLimitError) {
       throw new ApiError(
@@ -1796,16 +1696,6 @@ async function callServiceRpc(
 ): Promise<RpcResult> {
   try {
     return await gateway.serviceRpc(call);
-  } catch {
-    throw dependencyUnavailableError();
-  }
-}
-
-async function callAssetRpc(
-  operation: () => Promise<RpcResult>,
-): Promise<RpcResult> {
-  try {
-    return await operation();
   } catch {
     throw dependencyUnavailableError();
   }
@@ -1954,7 +1844,6 @@ function categoryMutationResponse(
 
 function itemMutationResponse(
   rpcResult: RpcResult,
-  expectedStatus: 200,
   requestId: string,
 ): Response {
   if (rpcResult.error !== null) {
@@ -1969,7 +1858,7 @@ function itemMutationResponse(
   if (!isUpdateResult(rpcResult.data)) {
     throw dependencyUnavailableError();
   }
-  return jsonResponse(rpcResult.data.item, expectedStatus, requestId);
+  return jsonResponse(rpcResult.data.item, 200, requestId);
 }
 
 function enhanceItemDetail(
@@ -1984,7 +1873,7 @@ function enhanceItemDetail(
 
   if (
     detail.rules_version === RULES_VERSION &&
-    isPositivePostgresInteger(detail.text_revision) &&
+    isPositiveInteger(detail.text_revision) &&
     isClassificationCategories(detail.classification_reasons)
   ) {
     const result: ClassificationResult = {
@@ -2233,10 +2122,6 @@ function mapRpcFailure(error: RpcFailure): ApiError {
   return dependencyUnavailableError();
 }
 
-function isRpcGuard(error: RpcFailure, message: string): boolean {
-  return error.code === "P0001" && error.message === message;
-}
-
 function isCreateResult(
   value: unknown,
 ): value is { http_status: 200 | 201; duplicate: boolean; item: object } {
@@ -2381,9 +2266,7 @@ function isItemUpdateSnapshotFor(
 
 function isItemUpdateSnapshot(value: unknown): value is ItemUpdateSnapshot {
   if (
-    !isObject(value) || !Number.isInteger(value.version) ||
-    (value.version as number) < 1 ||
-    (value.version as number) > MAX_POSTGRES_INTEGER ||
+    !isObject(value) || !isPositiveInteger(value.version) ||
     typeof value.url !== "string" ||
     !isNullableString(value.user_title) ||
     !isNullableString(value.fetched_title) ||
@@ -2432,20 +2315,8 @@ function isActiveAsset(
     );
 }
 
-function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === "string";
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function codePointLength(value: string): number {
   return [...value].length;
-}
-
-function isUuid(value: string): boolean {
-  return UUID_PATTERN.test(value);
 }
 
 function invalidIdentifierError(kind: "Item" | "Category" | "Asset"): ApiError {
@@ -2561,9 +2432,9 @@ function assetContentResponse(
   });
 }
 
-function emptyResponse(status: 204, requestId: string): Response {
+function emptyResponse(requestId: string): Response {
   return new Response(null, {
-    status,
+    status: 204,
     headers: {
       "cache-control": "no-store",
       "x-request-id": requestId,

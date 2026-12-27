@@ -1,8 +1,6 @@
 import {
-  createLocalJWKSet,
   createRemoteJWKSet,
   errors,
-  type JSONWebKeySet,
   jwtVerify,
   type JWTVerifyGetKey,
 } from "jose";
@@ -303,22 +301,6 @@ export function createProductionGoogleIdTokenVerifier(): GoogleIdTokenVerifier {
   return createJoseGoogleIdTokenVerifier(audience, jwks, () => new Date());
 }
 
-export function createGoogleIdTokenVerifierForUnitTests(input: {
-  audience: string;
-  jwks: JSONWebKeySet;
-  now: () => Date;
-}): GoogleIdTokenVerifier {
-  const audience = requireConfigurationValue(
-    input.audience,
-    "Google test audience",
-  );
-  return createJoseGoogleIdTokenVerifier(
-    audience,
-    createLocalJWKSet(input.jwks),
-    input.now,
-  );
-}
-
 export function createServiceCredentialNonceDeriver(
   serviceRoleCredential: string,
 ): AccountDeletionNonceDeriver {
@@ -408,7 +390,7 @@ export async function hashAccountDeletionBody(
   }));
 }
 
-function createJoseGoogleIdTokenVerifier(
+export function createJoseGoogleIdTokenVerifier(
   audience: string,
   jwks: JWTVerifyGetKey,
   now: () => Date,
@@ -423,7 +405,7 @@ function createJoseGoogleIdTokenVerifier(
           throw new Error("Invalid token size.");
         }
         const currentDate = now();
-        const { payload, protectedHeader } = await jwtVerify(idToken, jwks, {
+        const { payload } = await jwtVerify(idToken, jwks, {
           algorithms: ["RS256"],
           audience,
           issuer: [...GOOGLE_ISSUERS],
@@ -433,7 +415,6 @@ function createJoseGoogleIdTokenVerifier(
         });
         const nowSeconds = Math.floor(currentDate.getTime() / 1000);
         if (
-          protectedHeader.alg !== "RS256" ||
           typeof payload.aud !== "string" || payload.aud !== audience ||
           typeof payload.iat !== "number" || !Number.isInteger(payload.iat) ||
           typeof payload.exp !== "number" || !Number.isInteger(payload.exp) ||

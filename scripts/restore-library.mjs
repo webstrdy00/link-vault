@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as pause } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import {
   backupCredentialFromEnv,
@@ -16,6 +15,7 @@ import {
   isUuid,
   LOCAL_PROJECT_ID,
   parseUtc,
+  runAsScript,
   validateDatabaseExtensions,
   validateRestorePair,
 } from "./backup-format.mjs";
@@ -911,7 +911,6 @@ function extensionInitializationSql(extensions) {
 }
 
 async function initializeRestoreDatabase(containerName, token, extensions) {
-  validateDatabaseExtensions(extensions);
   // Never replace the bootstrap DB while its extension workers are connected.
   // Only this run's verified isolated container may receive the fresh database.
   await verifyOwnedRestoreContainer(containerName, token);
@@ -1049,10 +1048,8 @@ export async function restoreLibrary({
     });
     const restoreDirectory = join(temporaryDirectory, "restore-input");
     const dataDirectory = join(temporaryDirectory, "postgres-data");
-    const storageDirectory = join(temporaryDirectory, "storage");
     await mkdir(restoreDirectory, { recursive: true });
     await mkdir(dataDirectory, { recursive: true });
-    await mkdir(storageDirectory, { recursive: true });
     await extractValidatedEntry({
       packagePath: snapshot.packagePath,
       entry: snapshot.entries.get("database.dump"),
@@ -1080,13 +1077,6 @@ export async function restoreLibrary({
     const retainedAssets = snapshot.manifest.assets.filter((asset) =>
       !isSuppressed(asset, ledger.manifest.events)
     );
-    for (const asset of retainedAssets) {
-      await extractValidatedEntry({
-        packagePath: snapshot.packagePath,
-        entry: snapshot.entries.get(asset.path),
-        destinationRoot: storageDirectory,
-      });
-    }
     const auditText = await queryContainer(
       containerName,
       auditSql(snapshot.manifest, ledger.manifest, retainedAssets),
@@ -1167,15 +1157,4 @@ async function main() {
   process.stdout.write(`${JSON.stringify(receipt)}\n`);
 }
 
-if (
-  resolve(process.argv[1] ?? "") === resolve(fileURLToPath(import.meta.url))
-) {
-  main().catch((error) => {
-    const code =
-      typeof error?.code === "string" && /^[A-Z0-9_]+$/.test(error.code)
-        ? error.code
-        : "RESTORE_FAILED";
-    process.stderr.write(`${code}\n`);
-    process.exitCode = 1;
-  });
-}
+runAsScript(import.meta.url, main, "RESTORE_FAILED");

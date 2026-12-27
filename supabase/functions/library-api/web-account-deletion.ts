@@ -8,6 +8,7 @@ import {
   MAX_ACCOUNT_DELETE_BODY_BYTES,
   parseAccountDeletionBody,
 } from "./account-deletion.ts";
+import { ApiError } from "./http.ts";
 import { isUuid, type RpcResult, sha256Hex } from "./shared.ts";
 
 export const WEB_ACCOUNT_ORIGIN = "https://linkfilebox.com";
@@ -27,17 +28,6 @@ export interface WebAccountGateway {
 interface WebReply {
   http_status: number;
   [key: string]: unknown;
-}
-
-class WebAccountError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly retryable = false,
-  ) {
-    super(message);
-  }
 }
 
 const RPC_ERRORS: Record<string, [number, string, boolean]> = {
@@ -176,7 +166,7 @@ export class WebAccountDeletionService {
       if (error instanceof GoogleIdTokenVerificationUnavailableError) {
         throw unavailable();
       }
-      throw new WebAccountError(
+      throw new ApiError(
         401,
         "GOOGLE_PROOF_INVALID",
         "The Google identity proof is invalid. Obtain a fresh proof.",
@@ -212,7 +202,7 @@ export class WebAccountDeletionService {
       if (error === undefined || data.http_status !== error[0]) {
         throw unavailable();
       }
-      throw new WebAccountError(error[0], data.error_code, error[1], error[2]);
+      throw new ApiError(error[0], data.error_code, error[1], error[2]);
     }
     return data;
   }
@@ -305,7 +295,7 @@ export function createWebAccountDeletionHandler(
     }
     try {
       if (!approved) {
-        throw new WebAccountError(
+        throw new ApiError(
           403,
           "ORIGIN_NOT_ALLOWED",
           "This browser origin is not allowed.",
@@ -320,7 +310,7 @@ export function createWebAccountDeletionHandler(
       if (
         !["challenge", "delete", "status"].includes(action)
       ) {
-        throw new WebAccountError(404, "NOT_FOUND", "Route not found.");
+        throw new ApiError(404, "NOT_FOUND", "Route not found.");
       }
       if (request.method === "OPTIONS") {
         const requested =
@@ -331,7 +321,7 @@ export function createWebAccountDeletionHandler(
           request.headers.get("access-control-request-method") !== "POST" ||
           requested.some((v) => !ALLOWED_HEADERS.includes(v))
         ) {
-          throw new WebAccountError(
+          throw new ApiError(
             403,
             "PREFLIGHT_NOT_ALLOWED",
             "This browser preflight is not allowed.",
@@ -342,7 +332,7 @@ export function createWebAccountDeletionHandler(
         return new Response(null, { status: 204, headers });
       }
       if (request.method !== "POST") {
-        throw new WebAccountError(
+        throw new ApiError(
           405,
           "METHOD_NOT_ALLOWED",
           "Only POST is allowed.",
@@ -358,7 +348,7 @@ export function createWebAccountDeletionHandler(
       const mediaType = request.headers.get("content-type")?.split(";")[0]
         .trim().toLowerCase();
       if (mediaType !== "application/json") {
-        throw new WebAccountError(
+        throw new ApiError(
           415,
           "UNSUPPORTED_MEDIA_TYPE",
           "Content-Type must be application/json.",
@@ -398,7 +388,7 @@ export function createWebAccountDeletionHandler(
       }
       return response(body, http_status);
     } catch (error) {
-      const failure = error instanceof WebAccountError ? error : unavailable();
+      const failure = error instanceof ApiError ? error : unavailable();
       if (failure.status === 429) headers.set("retry-after", "60");
       return response({
         error: {
@@ -462,7 +452,7 @@ async function boundedBody(request: Request): Promise<string> {
     (!/^\d+$/.test(contentLength) ||
       Number(contentLength) > MAX_ACCOUNT_DELETE_BODY_BYTES)
   ) {
-    throw new WebAccountError(
+    throw new ApiError(
       413,
       "PAYLOAD_TOO_LARGE",
       "The request body is too large.",
@@ -490,7 +480,7 @@ async function boundedBody(request: Request): Promise<string> {
         ++reads > MAX_ACCOUNT_DELETE_BODY_BYTES + 1
       ) {
         void reader.cancel().catch(() => undefined);
-        throw new WebAccountError(
+        throw new ApiError(
           413,
           "PAYLOAD_TOO_LARGE",
           "The request body is too large.",
@@ -506,7 +496,7 @@ async function boundedBody(request: Request): Promise<string> {
     }
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch (error) {
-    if (error instanceof WebAccountError) throw error;
+    if (error instanceof ApiError) throw error;
     throw invalid("The request body could not be read.");
   } finally {
     clearTimeout(timer);
@@ -527,11 +517,11 @@ function timestamp(value: unknown): value is string {
       .test(value) &&
     Number.isFinite(Date.parse(value));
 }
-function invalid(message: string): WebAccountError {
-  return new WebAccountError(400, "INVALID_REQUEST", message);
+function invalid(message: string): ApiError {
+  return new ApiError(400, "INVALID_REQUEST", message);
 }
-function unavailable(): WebAccountError {
-  return new WebAccountError(
+function unavailable(): ApiError {
+  return new ApiError(
     503,
     "DEPENDENCY_UNAVAILABLE",
     RPC_ERRORS.DEPENDENCY_UNAVAILABLE[1],

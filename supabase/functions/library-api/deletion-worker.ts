@@ -90,16 +90,20 @@ export interface MaintenanceBatchResult {
   account_deletion: DeletionBatchResult;
   asset_cleanup: AssetCleanupBatchResult;
   item_purge: { purged_items: number };
-  retention: {
-    deleted_api_requests: number;
-    deleted_rate_buckets: number;
-    deleted_challenges: number;
-    deleted_item_tombstones: number;
-    deleted_cancelled_jobs: number;
-    deleted_account_jobs: number;
-    deleted_ledger_events: number;
-  };
+  retention: RetentionCounts;
 }
+
+const RETENTION_COUNTERS = [
+  "deleted_api_requests",
+  "deleted_rate_buckets",
+  "deleted_challenges",
+  "deleted_item_tombstones",
+  "deleted_cancelled_jobs",
+  "deleted_account_jobs",
+  "deleted_ledger_events",
+] as const;
+
+type RetentionCounts = Record<typeof RETENTION_COUNTERS[number], number>;
 
 export async function runDeletionBatch(
   gateway: DeletionGateway,
@@ -387,19 +391,12 @@ export async function runMaintenanceBatch(
     throw new Error("RETENTION_FAILED");
   }
 
+  const { http_status: _httpStatus, ...retention } = retentionResult.data;
   return {
     account_deletion: accountDeletion,
     asset_cleanup: assetCleanup,
     item_purge: itemPurgeResult.data,
-    retention: {
-      deleted_api_requests: retentionResult.data.deleted_api_requests,
-      deleted_rate_buckets: retentionResult.data.deleted_rate_buckets,
-      deleted_challenges: retentionResult.data.deleted_challenges,
-      deleted_item_tombstones: retentionResult.data.deleted_item_tombstones,
-      deleted_cancelled_jobs: retentionResult.data.deleted_cancelled_jobs,
-      deleted_account_jobs: retentionResult.data.deleted_account_jobs,
-      deleted_ledger_events: retentionResult.data.deleted_ledger_events,
-    },
+    retention,
   };
 }
 
@@ -516,31 +513,13 @@ function isItemPurgeResult(
     isNonnegativeInteger(value.purged_items);
 }
 
-function isRetentionResult(value: unknown): value is {
-  http_status: 200;
-  deleted_api_requests: number;
-  deleted_rate_buckets: number;
-  deleted_challenges: number;
-  deleted_item_tombstones: number;
-  deleted_cancelled_jobs: number;
-  deleted_account_jobs: number;
-  deleted_ledger_events: number;
-} {
-  if (
-    !isObject(value) || Object.keys(value).length !== 8 ||
-    value.http_status !== 200
-  ) {
-    return false;
-  }
-  return [
-    value.deleted_api_requests,
-    value.deleted_rate_buckets,
-    value.deleted_challenges,
-    value.deleted_item_tombstones,
-    value.deleted_cancelled_jobs,
-    value.deleted_account_jobs,
-    value.deleted_ledger_events,
-  ].every(isNonnegativeInteger);
+function isRetentionResult(
+  value: unknown,
+): value is RetentionCounts & { http_status: 200 } {
+  return isObject(value) &&
+    Object.keys(value).length === RETENTION_COUNTERS.length + 1 &&
+    value.http_status === 200 &&
+    RETENTION_COUNTERS.every((name) => isNonnegativeInteger(value[name]));
 }
 
 function isNonnegativeInteger(value: unknown): value is number {

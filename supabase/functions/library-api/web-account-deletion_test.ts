@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import {
-  createGoogleIdTokenVerifierForUnitTests,
+  createJoseGoogleIdTokenVerifier,
   createServiceCredentialNonceDeriver,
   GoogleIdTokenVerificationUnavailableError,
   type GoogleIdTokenVerifier,
@@ -96,18 +96,18 @@ function status(state: "not_requested" | "deleting" | "deleted") {
 async function fixture(verifier?: GoogleIdTokenVerifier) {
   const gateway = new Gateway();
   const keys = await signingKeys;
-  const trusted = verifier ?? createGoogleIdTokenVerifierForUnitTests({
-    audience: AUDIENCE,
-    jwks: {
+  const trusted = verifier ?? createJoseGoogleIdTokenVerifier(
+    AUDIENCE,
+    createLocalJWKSet({
       keys: [{
         ...await exportJWK(keys.publicKey),
         kid: "browser-key",
         alg: "RS256",
         use: "sig",
       }],
-    },
-    now: () => NOW,
-  });
+    }),
+    () => NOW,
+  );
   const service = new WebAccountDeletionService(gateway, trusted, {
     delete: { derive: () => Promise.resolve(NONCE) },
     status: { derive: () => Promise.resolve("s".repeat(43)) },

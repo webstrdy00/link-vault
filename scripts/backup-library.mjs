@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
 import { createWriteStream, rmSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { constants, tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
-import { fileURLToPath } from "node:url";
 import {
   assertOutsideWorktree,
   backupCredentialFromEnv,
@@ -16,11 +15,9 @@ import {
   fail,
   isUuid,
   LOCAL_PROJECT_ID,
+  runAsScript,
   snapshotSchemas,
   validateDatabaseExtensions,
-  validateLedgerManifest,
-  validatePackageFile,
-  validateSnapshotManifest,
 } from "./backup-format.mjs";
 import {
   encodedObjectPath,
@@ -619,18 +616,6 @@ export async function createLibraryBackup(
       schemaFunctionCounts: databaseMetadata.functionCounts,
       rlsTables: databaseMetadata.rlsTables,
     };
-    validateSnapshotManifest(
-      manifest,
-      new Map([
-        [database.path, database],
-        ...manifestAssets.map((asset) => [asset.path, asset]),
-        ["manifest.json", {
-          path: "manifest.json",
-          size: 0,
-          sha256: "0".repeat(64),
-        }],
-      ]),
-    );
     await writer.finish(manifest);
     writer = null;
     const verified = await writeVerifiedArtifact({
@@ -678,9 +663,10 @@ async function readLedgerExport(config, value) {
     !isUuid(value.export_id) || !isUuid(value.database_id) ||
     !Number.isSafeInteger(value.through_sequence) || value.through_sequence < 0
   ) fail("LEDGER_EXPORT_INVALID");
+  // Event order and field values are checked by validateLedgerManifest when the
+  // written artifact is verified, before the export is acknowledged.
   const events = [];
   let afterSequence = 0;
-  let priorSequence = 0;
   while (true) {
     const page = await requestJson(
       config,
@@ -710,14 +696,7 @@ async function readLedgerExport(config, value) {
           "item_id",
           "request_id",
           "requested_at",
-        ])
-      ) fail("LEDGER_EXPORT_INVALID");
-      if (
-        !Number.isSafeInteger(event.sequence) ||
-        event.sequence <= priorSequence ||
-        event.sequence > page.next_sequence || !isUuid(event.event_id) ||
-        !isUuid(event.owner_id) ||
-        (event.request_id !== null && !isUuid(event.request_id))
+        ]) || event.sequence > page.next_sequence
       ) fail("LEDGER_EXPORT_INVALID");
       events.push({
         sequence: event.sequence,
@@ -727,7 +706,6 @@ async function readLedgerExport(config, value) {
         kind: event.kind,
         requestedAt: isoUtc(event.requested_at, "LEDGER_EXPORT_INVALID"),
       });
-      priorSequence = event.sequence;
     }
     if (page.has_more) {
       if (page.next_sequence <= afterSequence) fail("LEDGER_EXPORT_INVALID");
@@ -772,8 +750,6 @@ export async function exportDeletionLedger(
     writer = await BackupPackageWriter.create(packagePath);
     await writer.finish(manifest);
     writer = null;
-    const validatedPackage = await validatePackageFile(packagePath);
-    validateLedgerManifest(validatedPackage.manifest, validatedPackage.entries);
     const verified = await writeVerifiedArtifact({
       packagePath,
       outputPath: destination,
@@ -829,15 +805,4 @@ async function main() {
   process.stdout.write(`${JSON.stringify(receipt)}\n`);
 }
 
-if (
-  resolve(process.argv[1] ?? "") === resolve(fileURLToPath(import.meta.url))
-) {
-  main().catch((error) => {
-    const code =
-      typeof error?.code === "string" && /^[A-Z0-9_]+$/.test(error.code)
-        ? error.code
-        : "BACKUP_FAILED";
-    process.stderr.write(`${code}\n`);
-    process.exitCode = 1;
-  });
-}
+runAsScript(import.meta.url, main, "BACKUP_FAILED");

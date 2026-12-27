@@ -1,4 +1,5 @@
 import {
+  type EnrichedSnapshotPatch,
   InvalidItemUrlError,
   type ItemCategoryReference,
   type ItemPreparationInput,
@@ -36,6 +37,7 @@ import {
   parseDeleteChallengeBody,
   type VerifiedAccountDeletionUser,
 } from "./account-deletion.ts";
+import { ApiError, readJson, readJsonText } from "./http.ts";
 import {
   isNullableString,
   isObject,
@@ -172,17 +174,6 @@ type Route =
   | { kind: "itemRetryMetadata"; itemId: string }
   | { kind: "categories" }
   | { kind: "categoryDetail"; categoryId: string };
-
-class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly retryable = false,
-  ) {
-    super(message);
-  }
-}
 
 export function createHandler(
   gateway: MemberGateway,
@@ -478,7 +469,8 @@ export function createHandler(
             p_body: body,
           },
         });
-        return itemMutationResponse(rpcResult, requestId);
+        const { item } = requireVersionedResult(rpcResult, isUpdateResult);
+        return jsonResponse(item, 200, requestId);
       }
 
       if (route.kind === "itemReclassify") {
@@ -497,19 +489,12 @@ export function createHandler(
             p_body: body,
           },
         });
-        requireCommitted(rpcResult, VERSION_COMMITTED_CONFLICTS);
-        if (!isReclassifyResult(rpcResult.data)) {
-          throw dependencyUnavailableError();
-        }
-        scheduleAfterCommit(scheduleClassification);
-        return jsonResponse(
-          {
-            job_id: rpcResult.data.job_id,
-            item_id: rpcResult.data.item_id,
-          },
-          202,
-          requestId,
+        const { job_id, item_id } = requireVersionedResult(
+          rpcResult,
+          isReclassifyResult,
         );
+        scheduleAfterCommit(scheduleClassification);
+        return jsonResponse({ job_id, item_id }, 202, requestId);
       }
 
       if (route.kind === "itemRetryMetadata") {
@@ -528,16 +513,12 @@ export function createHandler(
             p_body: body,
           },
         });
-        requireCommitted(rpcResult, VERSION_COMMITTED_CONFLICTS);
-        if (!isRetryMetadataResult(rpcResult.data)) {
-          throw dependencyUnavailableError();
-        }
-        scheduleAfterCommit(scheduleClassification);
-        return jsonResponse(
-          { job_id: rpcResult.data.job_id },
-          202,
-          requestId,
+        const { job_id } = requireVersionedResult(
+          rpcResult,
+          isRetryMetadataResult,
         );
+        scheduleAfterCommit(scheduleClassification);
+        return jsonResponse({ job_id }, 202, requestId);
       }
 
       if (route.kind === "itemAssetReserve") {
@@ -611,23 +592,16 @@ export function createHandler(
           await readJson(request, MAX_ASSET_OCR_BODY_BYTES),
           false,
         );
-        const snapshot = await loadItemUpdateSnapshot(
+        const preparedIndex = await prepareCurrentAssetIndex(
           gateway,
           authorization,
           route.itemId,
+          {
+            ocr_state: body.ocr_state,
+            ocr_text: body.ocr_state === "ready" ? body.ocr_text : null,
+            ocr_truncated: body.ocr_truncated === true,
+          },
         );
-        let preparedIndex: PreparedAssetIndex | null = null;
-        if (snapshot !== null) {
-          try {
-            preparedIndex = prepareAssetIndex(snapshot, {
-              ocr_state: body.ocr_state,
-              ocr_text: body.ocr_state === "ready" ? body.ocr_text : null,
-              ocr_truncated: body.ocr_truncated === true,
-            });
-          } catch {
-            throw dependencyUnavailableError();
-          }
-        }
         const rpcResult = await safeRpc(() =>
           gateway.updateAssetOcr({
             ownerId: verification.userId,
@@ -656,23 +630,12 @@ export function createHandler(
           await readJson(request, MAX_DISCOVERY_BODY_BYTES),
           false,
         );
-        const snapshot = await loadItemUpdateSnapshot(
+        const preparedIndex = await prepareCurrentAssetIndex(
           gateway,
           authorization,
           route.itemId,
+          { ocr_state: "not_requested", ocr_text: null, ocr_truncated: false },
         );
-        let preparedIndex: PreparedAssetIndex | null = null;
-        if (snapshot !== null) {
-          try {
-            preparedIndex = prepareAssetIndex(snapshot, {
-              ocr_state: "not_requested",
-              ocr_text: null,
-              ocr_truncated: false,
-            });
-          } catch {
-            throw dependencyUnavailableError();
-          }
-        }
         const rpcResult = await safeRpc(() =>
           gateway.deleteAsset({
             ownerId: verification.userId,
@@ -751,16 +714,12 @@ export function createHandler(
             p_body: body,
           },
         });
-        requireCommitted(deleteResult, VERSION_COMMITTED_CONFLICTS);
-        if (!isDeleteItemResult(deleteResult.data, route.itemId)) {
-          throw dependencyUnavailableError();
-        }
-        scheduleAfterCommit(scheduleClassification);
-        return jsonResponse(
-          { item_id: deleteResult.data.item_id, state: "deleting" },
-          202,
-          requestId,
+        const { item_id, state } = requireVersionedResult(
+          deleteResult,
+          (value) => isDeleteItemResult(value, route.itemId),
         );
+        scheduleAfterCommit(scheduleClassification);
+        return jsonResponse({ item_id, state }, 202, requestId);
       }
       if (method === "GET") {
         const detailPlan = readDetailQuery(requestUrl);
@@ -823,12 +782,9 @@ export function createHandler(
           prepared,
         })
       );
-      requireCommitted(updateResult, VERSION_COMMITTED_CONFLICTS);
-      if (!isUpdateResult(updateResult.data)) {
-        throw dependencyUnavailableError();
-      }
+      const { item } = requireVersionedResult(updateResult, isUpdateResult);
       scheduleAfterCommit(scheduleClassification);
-      return jsonResponse(updateResult.data.item, 200, requestId);
+      return jsonResponse(item, 200, requestId);
     } catch (error) {
       const apiError = error instanceof ApiError
         ? error
@@ -982,83 +938,6 @@ async function readStrictEmptyJsonObject(request: Request): Promise<void> {
   if (!isObject(parsed) || Object.keys(parsed).length !== 0) {
     throw invalidItemBodyError("Request body must be an empty JSON object.");
   }
-}
-
-async function readJson(request: Request, maxBytes: number): Promise<unknown> {
-  const bodyText = await readJsonText(request, maxBytes);
-  try {
-    return JSON.parse(bodyText);
-  } catch {
-    throw invalidJsonError();
-  }
-}
-
-async function readJsonText(
-  request: Request,
-  maxBytes: number,
-): Promise<string> {
-  const contentType = request.headers.get("content-type");
-  const mediaType = contentType?.split(";", 1)[0].trim().toLowerCase();
-  if (mediaType !== "application/json") {
-    throw new ApiError(
-      415,
-      "UNSUPPORTED_MEDIA_TYPE",
-      "Content-Type must be application/json.",
-    );
-  }
-
-  const contentLength = request.headers.get("content-length");
-  if (contentLength !== null) {
-    if (!/^\d+$/.test(contentLength.trim())) {
-      throw new ApiError(
-        400,
-        "INVALID_CONTENT_LENGTH",
-        "Content-Length is invalid.",
-      );
-    }
-    if (Number(contentLength) > maxBytes) {
-      throw payloadTooLargeError(maxBytes);
-    }
-  }
-
-  const body = request.body;
-  if (body === null) {
-    throw invalidJsonError();
-  }
-
-  const reader = body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let byteCount = 0;
-  let bodyText = "";
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      byteCount += value.byteLength;
-      if (byteCount > maxBytes) {
-        try {
-          await reader.cancel();
-        } catch {
-          // The size violation takes precedence over transport cleanup errors.
-        }
-        throw payloadTooLargeError(maxBytes);
-      }
-      bodyText += decoder.decode(value, { stream: true });
-    }
-    bodyText += decoder.decode();
-  } catch (error) {
-    if (error instanceof ApiError) {
-      throw error;
-    }
-    throw invalidJsonError();
-  } finally {
-    reader.releaseLock();
-  }
-
-  return bodyText;
 }
 
 function validateItemBody(value: unknown): ItemPreparationInput {
@@ -1671,6 +1550,23 @@ async function loadItemUpdateSnapshot(
   return result.data;
 }
 
+async function prepareCurrentAssetIndex(
+  gateway: MemberGateway,
+  authorization: string,
+  itemId: string,
+  patch: EnrichedSnapshotPatch,
+): Promise<PreparedAssetIndex | null> {
+  const snapshot = await loadItemUpdateSnapshot(gateway, authorization, itemId);
+  if (snapshot === null) {
+    return null;
+  }
+  try {
+    return prepareAssetIndex(snapshot, patch);
+  } catch {
+    throw dependencyUnavailableError();
+  }
+}
+
 /** Throws for a failed RPC and for a conflict the database stored for replay. */
 function requireCommitted(
   rpcResult: RpcResult,
@@ -1685,6 +1581,17 @@ function requireCommitted(
       message: rpcResult.data.error_code,
     });
   }
+}
+
+function requireVersionedResult<T>(
+  rpcResult: RpcResult,
+  isResult: (value: unknown) => value is T,
+): T {
+  requireCommitted(rpcResult, VERSION_COMMITTED_CONFLICTS);
+  if (!isResult(rpcResult.data)) {
+    throw dependencyUnavailableError();
+  }
+  return rpcResult.data;
 }
 
 function reserveAssetResponse(
@@ -1762,17 +1669,6 @@ function categoryMutationResponse(
     throw dependencyUnavailableError();
   }
   return jsonResponse(rpcResult.data.category, expectedStatus, requestId);
-}
-
-function itemMutationResponse(
-  rpcResult: RpcResult,
-  requestId: string,
-): Response {
-  requireCommitted(rpcResult, VERSION_COMMITTED_CONFLICTS);
-  if (!isUpdateResult(rpcResult.data)) {
-    throw dependencyUnavailableError();
-  }
-  return jsonResponse(rpcResult.data.item, 200, requestId);
 }
 
 function enhanceItemDetail(
@@ -2267,20 +2163,8 @@ function dependencyUnavailableError(): ApiError {
   );
 }
 
-function invalidJsonError(): ApiError {
-  return new ApiError(400, "INVALID_JSON", "Request body must be valid JSON.");
-}
-
 function invalidItemBodyError(message: string): ApiError {
   return new ApiError(400, "INVALID_BODY", message);
-}
-
-function payloadTooLargeError(maxBytes: number): ApiError {
-  return new ApiError(
-    413,
-    "PAYLOAD_TOO_LARGE",
-    `Request body must not exceed ${maxBytes} bytes.`,
-  );
 }
 
 function errorResponse(

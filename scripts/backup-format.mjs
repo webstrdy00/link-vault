@@ -51,6 +51,21 @@ export function exactKeys(value, expected) {
     actual.every((key, index) => key === wanted[index]);
 }
 
+/** Runs main when the module is the entry script; prints only fixed error codes. */
+export function runAsScript(moduleUrl, main, failureCode) {
+  if (resolve(process.argv[1] ?? "") !== resolve(fileURLToPath(moduleUrl))) {
+    return;
+  }
+  main().catch((error) => {
+    const code =
+      typeof error?.code === "string" && /^[A-Z0-9_]+$/.test(error.code)
+        ? error.code
+        : failureCode;
+    process.stderr.write(`${code}\n`);
+    process.exitCode = 1;
+  });
+}
+
 export function isUuid(value) {
   return typeof value === "string" && UUID_PATTERN.test(value);
 }

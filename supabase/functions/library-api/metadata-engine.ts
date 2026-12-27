@@ -117,13 +117,7 @@ export const productionMetadataTransport: MetadataTransport = {
     const validatedUrl = input.url;
     const selected = input.addresses.find((entry) => entry.family === 4) ??
       input.addresses[0];
-    if (
-      selected === undefined ||
-      input.addresses.some((entry) =>
-        (entry.family !== 4 && entry.family !== 6) ||
-        isIP(entry.address) !== entry.family || !isPublicAddress(entry.address)
-      )
-    ) {
+    if (selected === undefined || !input.addresses.every(isUsableAddress)) {
       throw new TypeError("Metadata transport requires validated addresses.");
     }
 
@@ -428,12 +422,7 @@ async function resolvePublicAddresses(
   if (addresses.length === 0) {
     throw new MetadataFetchFailure("NETWORK_ERROR");
   }
-  if (
-    addresses.some((entry) =>
-      (entry.family !== 4 && entry.family !== 6) ||
-      isIP(entry.address) !== entry.family || !isPublicAddress(entry.address)
-    )
-  ) {
+  if (!addresses.every(isUsableAddress)) {
     return null;
   }
   return addresses;
@@ -498,19 +487,7 @@ function reportNetworkFailure(phase: "DNS" | "HTTP", error: unknown): void {
     : error instanceof TypeError
     ? "TYPE_ERROR"
     : "UNCLASSIFIED";
-  const feature = reason === "ERR_NOT_IMPLEMENTED"
-    ? [
-      "lookup",
-      "maxHeaderSize",
-      "agent",
-      "signal",
-      "createConnection",
-      "socket",
-    ]
-      .filter((name) => message.toLowerCase().includes(name.toLowerCase()))
-      .map((name) => name.toUpperCase()).join("_")
-    : "";
-  console.error(`METADATA_${phase}_${reason}${feature ? `_${feature}` : ""}`);
+  console.error(`METADATA_${phase}_${reason}`);
 }
 
 async function readBoundedBody(
@@ -1055,6 +1032,10 @@ function emptyResult(
 
 function boundedFinalUrl(finalUrl: string | null): string | null {
   return finalUrl !== null && [...finalUrl].length <= 4096 ? finalUrl : null;
+}
+
+function isUsableAddress({ address, family }: ResolvedAddress): boolean {
+  return isIP(address) === family && isPublicAddress(address);
 }
 
 function isPublicAddress(address: string): boolean {

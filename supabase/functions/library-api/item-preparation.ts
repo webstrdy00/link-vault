@@ -83,7 +83,6 @@ export interface PreparedItemUpdate extends PreparedItem {
 export interface EnrichedSnapshotPatch {
   fetched_title?: string | null;
   description?: string | null;
-  body_text?: string | null;
   metadata_state?: string;
   extraction_meta?: ItemExtractionMeta;
   ocr_text?: string | null;
@@ -92,12 +91,11 @@ export interface EnrichedSnapshotPatch {
 }
 
 export interface PreparedEnrichedSnapshot {
-  raw_fetched_title: string | null;
-  raw_description: string | null;
-  raw_body_text: string | null;
-  raw_ocr_text: string | null;
-  extraction_meta: ItemExtractionMeta;
-  ocr_truncated: boolean;
+  truncation: {
+    title_truncated: boolean;
+    description_truncated: boolean;
+    body_truncated: boolean;
+  };
   normalized_fields: Record<SearchField, string>;
   concept_index: Record<TopicField, string[]>;
   cue_state: PreparedItem["cue_state"];
@@ -218,9 +216,8 @@ export function prepareEnrichedSnapshot(
   snapshot: ItemUpdateSnapshot,
   patch: EnrichedSnapshotPatch,
 ): PreparedEnrichedSnapshot {
-  const fetchedTitle = truncateRawField(patch.fetched_title, 300);
-  const description = truncateRawField(patch.description, 4000);
-  const bodyText = truncateRawField(patch.body_text, 20000);
+  const fetchedTitle = patch.fetched_title ?? null;
+  const description = patch.description ?? null;
   const changesOcr = Object.hasOwn(patch, "ocr_text") ||
     Object.hasOwn(patch, "ocr_state");
   const ocrText = truncateRawField(
@@ -233,35 +230,28 @@ export function prepareEnrichedSnapshot(
   const effectiveOcrTruncated = changesOcr
     ? patch.ocr_truncated === true || ocrText.truncated
     : snapshot.active_asset?.ocr_truncated === true;
-  const sourceExtractionMeta = patch.extraction_meta ??
-    snapshot.extraction_meta;
-  const extractionMeta: ItemExtractionMeta = {
-    adapter_version: sourceExtractionMeta.adapter_version,
-    final_url: sourceExtractionMeta.final_url,
-    title_truncated: fetchedTitle.value === null
-      ? snapshot.extraction_meta.title_truncated === true
-      : patch.extraction_meta?.title_truncated === true ||
-        fetchedTitle.truncated,
-    description_truncated: description.value === null
-      ? snapshot.extraction_meta.description_truncated === true
-      : patch.extraction_meta?.description_truncated === true ||
-        description.truncated,
-    body_truncated: bodyText.value === null
-      ? snapshot.extraction_meta.body_truncated === true
-      : patch.extraction_meta?.body_truncated === true || bodyText.truncated,
-    last_checked_at: sourceExtractionMeta.last_checked_at,
-    error_code: sourceExtractionMeta.error_code,
+  // A field the patch leaves empty keeps its stored text and truncation flag.
+  const titleMeta = fetchedTitle === null
+    ? snapshot.extraction_meta
+    : patch.extraction_meta;
+  const descriptionMeta = description === null
+    ? snapshot.extraction_meta
+    : patch.extraction_meta;
+  const truncation = {
+    title_truncated: titleMeta?.title_truncated === true,
+    description_truncated: descriptionMeta?.description_truncated === true,
+    body_truncated: snapshot.extraction_meta.body_truncated === true,
   };
   const metadataState = patch.metadata_state ?? snapshot.metadata_state;
   const ocrState = patch.ocr_state ?? snapshot.ocr_state;
   const indexItem: IndexItem = {
     user_title: snapshot.user_title,
-    fetched_title: fetchedTitle.value ?? snapshot.fetched_title,
+    fetched_title: fetchedTitle ?? snapshot.fetched_title,
     note: snapshot.note,
     ocr: effectiveOcrText,
     shared: snapshot.shared_text,
-    description: description.value ?? snapshot.description,
-    body: bodyText.value ?? snapshot.body_text,
+    description: description ?? snapshot.description,
+    body: snapshot.body_text,
     categories: snapshot.category_refs.map((category) => category.name).join(
       " ",
     ),
@@ -269,21 +259,14 @@ export function prepareEnrichedSnapshot(
     processing: metadataState === "queued" || metadataState === "running",
     metadata_failed: metadataState === "failed",
     ocr_failed: ocrState === "failed",
-    truncated: effectiveOcrTruncated ||
-      extractionMeta.title_truncated === true ||
-      extractionMeta.description_truncated === true ||
-      extractionMeta.body_truncated === true,
+    truncated: effectiveOcrTruncated || truncation.title_truncated ||
+      truncation.description_truncated || truncation.body_truncated,
   };
   const index = buildIndex(indexItem);
   const cue = cues(indexItem);
 
   return {
-    raw_fetched_title: fetchedTitle.value,
-    raw_description: description.value,
-    raw_body_text: bodyText.value,
-    raw_ocr_text: ocrText.value,
-    extraction_meta: extractionMeta,
-    ocr_truncated: effectiveOcrTruncated,
+    truncation,
     normalized_fields: index.fields,
     concept_index: index.concepts,
     cue_state: cue.state,

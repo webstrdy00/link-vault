@@ -4,13 +4,19 @@ import {
   assertNotEquals,
   assertRejects,
 } from "@std/assert";
-import { exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
+import {
+  createLocalJWKSet,
+  exportJWK,
+  generateKeyPair,
+  type JWK,
+  SignJWT,
+} from "jose";
 import {
   AccountDeletionError,
   type AccountDeletionGateway,
   type AccountDeletionNonceDeriver,
   AccountDeletionService,
-  createGoogleIdTokenVerifierForUnitTests,
+  createJoseGoogleIdTokenVerifier,
   createServiceCredentialNonceDeriver,
   GoogleIdTokenVerificationError,
   GoogleIdTokenVerificationUnavailableError,
@@ -70,11 +76,11 @@ async function verifierFor(
   fixture: Promise<SigningFixture> = rsaFixture,
 ): Promise<GoogleIdTokenVerifier> {
   const resolved = await fixture;
-  return createGoogleIdTokenVerifierForUnitTests({
-    audience: AUDIENCE,
-    jwks: { keys: [resolved.jwk] },
-    now: () => NOW,
-  });
+  return createJoseGoogleIdTokenVerifier(
+    AUDIENCE,
+    createLocalJWKSet({ keys: [resolved.jwk] }),
+    () => NOW,
+  );
 }
 
 async function signedToken(

@@ -94,13 +94,12 @@ const gateway: MemberGateway = {
   },
 
   async createItem(call) {
-    const { data, error } = await serviceClient.rpc("library_create_item", {
+    return await callService("library_create_item", {
       p_owner_id: call.ownerId,
       p_request_id: call.requestId,
       p_body: call.body,
       p_prepared: call.prepared,
     });
-    return rpcResult(data, error);
   },
 
   async lookupCategories(call) {
@@ -113,27 +112,25 @@ const gateway: MemberGateway = {
   },
 
   async updateItem(call) {
-    const { data, error } = await serviceClient.rpc("library_update_item", {
+    return await callService("library_update_item", {
       p_owner_id: call.ownerId,
       p_item_id: call.itemId,
       p_request_id: call.requestId,
       p_body: call.body,
       p_prepared: call.prepared,
     });
-    return rpcResult(data, error);
   },
 
   async serviceRpc(call) {
-    const { data, error } = await serviceClient.rpc(call.functionName, {
+    return await callService(call.functionName, {
       ...call.args,
       p_owner_id: call.ownerId,
       p_request_id: call.requestId,
     });
-    return rpcResult(data, error);
   },
 
   async replayAssetRequest(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_replay_asset_request",
       {
         p_owner_id: call.ownerId,
@@ -143,17 +140,15 @@ const gateway: MemberGateway = {
         p_body: call.body,
       },
     );
-    return rpcResult(data, error);
   },
 
   async reserveAsset(call) {
-    const { data, error } = await serviceClient.rpc("library_reserve_asset", {
+    return await callService("library_reserve_asset", {
       p_owner_id: call.ownerId,
       p_request_id: call.requestId,
       p_item_id: call.itemId,
       p_body: call.body,
     });
-    return rpcResult(data, error);
   },
 
   async lookupAsset(call) {
@@ -177,7 +172,7 @@ const gateway: MemberGateway = {
   },
 
   async completeAsset(call) {
-    const { data, error } = await serviceClient.rpc("library_complete_asset", {
+    return await callService("library_complete_asset", {
       p_owner_id: call.ownerId,
       p_request_id: call.requestId,
       p_item_id: call.itemId,
@@ -186,11 +181,10 @@ const gateway: MemberGateway = {
       p_verified_object: call.verifiedObject,
       p_prepared_index: call.preparedIndex,
     });
-    return rpcResult(data, error);
   },
 
   async rejectAssetUpload(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_reject_asset_upload",
       {
         p_owner_id: call.ownerId,
@@ -201,11 +195,10 @@ const gateway: MemberGateway = {
         p_failure_code: call.failureCode,
       },
     );
-    return rpcResult(data, error);
   },
 
   async deleteAsset(call) {
-    const { data, error } = await serviceClient.rpc("library_delete_asset", {
+    return await callService("library_delete_asset", {
       p_owner_id: call.ownerId,
       p_request_id: call.requestId,
       p_item_id: call.itemId,
@@ -213,11 +206,10 @@ const gateway: MemberGateway = {
       p_body: call.body,
       p_prepared_index: call.preparedIndex,
     });
-    return rpcResult(data, error);
   },
 
   async updateAssetOcr(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_update_asset_ocr",
       {
         p_owner_id: call.ownerId,
@@ -228,15 +220,13 @@ const gateway: MemberGateway = {
         p_prepared_index: call.preparedIndex,
       },
     );
-    return rpcResult(data, error);
   },
 
   async claimAssetCleanupJobs(limit) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_claim_asset_cleanup_jobs",
       { p_limit: limit },
     );
-    return rpcResult(data, error);
   },
 
   async removeAssetObject(call) {
@@ -249,18 +239,17 @@ const gateway: MemberGateway = {
   },
 
   async finishAssetCleanup(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_finish_asset_cleanup",
       {
         p_asset_id: call.assetId,
         p_lease_token: call.leaseToken,
       },
     );
-    return rpcResult(data, error);
   },
 
   async failAssetCleanup(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_fail_asset_cleanup",
       {
         p_asset_id: call.assetId,
@@ -268,13 +257,12 @@ const gateway: MemberGateway = {
         p_error_code: call.errorCode,
       },
     );
-    return rpcResult(data, error);
   },
 };
 
 const accountDeletionGateway: AccountDeletionGateway = {
   async createDeleteChallenge(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_create_delete_challenge",
       {
         p_owner_id: call.ownerId,
@@ -282,11 +270,10 @@ const accountDeletionGateway: AccountDeletionGateway = {
         p_nonce_hash: call.nonceHash,
       },
     );
-    return rpcResult(data, error);
   },
 
   async replayAccountDeletion(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_replay_account_deletion",
       {
         p_owner_id: call.ownerId,
@@ -294,11 +281,10 @@ const accountDeletionGateway: AccountDeletionGateway = {
         p_request_hash: call.requestHash,
       },
     );
-    return rpcResult(data, error);
   },
 
   async checkDeleteChallengeBinding(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_check_delete_challenge_binding",
       {
         p_owner_id: call.ownerId,
@@ -306,11 +292,10 @@ const accountDeletionGateway: AccountDeletionGateway = {
         p_nonce_hash: call.nonceHash,
       },
     );
-    return rpcResult(data, error);
   },
 
   async acceptAccountDeletion(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_accept_account_deletion",
       {
         p_owner_id: call.ownerId,
@@ -319,7 +304,6 @@ const accountDeletionGateway: AccountDeletionGateway = {
         p_request_hash: call.requestHash,
       },
     );
-    return rpcResult(data, error);
   },
 };
 
@@ -337,22 +321,20 @@ const maintenanceGateway: MaintenanceGateway = {
   ...gateway,
 
   async claimAccountDeletionJobs(limit) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_claim_account_deletion_jobs",
       { p_limit: limit },
     );
-    return rpcResult(data, error);
   },
 
   async prepareAccountDeletion(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_prepare_account_deletion",
       {
         p_owner_id: call.ownerId,
         p_lease_token: call.leaseToken,
       },
     );
-    return rpcResult(data, error);
   },
 
   async removeAccountStorageObject(call) {
@@ -369,14 +351,13 @@ const maintenanceGateway: MaintenanceGateway = {
   },
 
   async purgeAccountDeletion(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_purge_account_deletion",
       {
         p_owner_id: call.ownerId,
         p_lease_token: call.leaseToken,
       },
     );
-    return rpcResult(data, error);
   },
 
   async deleteAuthUser(ownerId) {
@@ -388,18 +369,17 @@ const maintenanceGateway: MaintenanceGateway = {
   },
 
   async finalizeAccountDeletion(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_finalize_account_deletion",
       {
         p_owner_id: call.ownerId,
         p_lease_token: call.leaseToken,
       },
     );
-    return rpcResult(data, error);
   },
 
   async failAccountDeletion(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_fail_account_deletion",
       {
         p_owner_id: call.ownerId,
@@ -407,37 +387,33 @@ const maintenanceGateway: MaintenanceGateway = {
         p_error_code: call.errorCode,
       },
     );
-    return rpcResult(data, error);
   },
 
   async purgeDeletedItems(limit) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_purge_deleted_items",
       { p_limit: limit },
     );
-    return rpcResult(data, error);
   },
 
   async runRetention() {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_run_retention",
       {},
     );
-    return rpcResult(data, error);
   },
 };
 
 const classificationGateway: ClassificationGateway = {
   async claimClassificationJobs(limit) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_claim_classification_jobs",
       { p_limit: limit },
     );
-    return rpcResult(data, error);
   },
 
   async completeClassificationJob(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_complete_classification_job",
       {
         p_job_id: call.jobId,
@@ -446,11 +422,10 @@ const classificationGateway: ClassificationGateway = {
         p_result: call.result,
       },
     );
-    return rpcResult(data, error);
   },
 
   async failClassificationJob(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_fail_classification_job",
       {
         p_job_id: call.jobId,
@@ -459,21 +434,19 @@ const classificationGateway: ClassificationGateway = {
         p_error_code: call.errorCode,
       },
     );
-    return rpcResult(data, error);
   },
 };
 
 const metadataGateway: MetadataGateway = {
   async claimMetadataJobs(limit) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_claim_metadata_jobs",
       { p_limit: limit },
     );
-    return rpcResult(data, error);
   },
 
   async completeMetadataJob(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_complete_metadata_job",
       {
         p_job_id: call.jobId,
@@ -483,11 +456,10 @@ const metadataGateway: MetadataGateway = {
         p_prepared: call.prepared,
       },
     );
-    return rpcResult(data, error);
   },
 
   async failMetadataJob(call) {
-    const { data, error } = await serviceClient.rpc(
+    return await callService(
       "library_fail_metadata_job",
       {
         p_job_id: call.jobId,
@@ -496,7 +468,6 @@ const metadataGateway: MetadataGateway = {
         p_retry_after_seconds: call.retryAfterSeconds,
       },
     );
-    return rpcResult(data, error);
   },
 };
 
@@ -606,9 +577,6 @@ function createWebAccountDeletionService():
 }
 
 async function downloadLibraryImage(objectPath: string) {
-  if (!isLibraryImagePath(objectPath)) {
-    throw new Error("INVALID_ASSET_PATH");
-  }
   const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
   const objectUrl = new URL(
     `/storage/v1/object/authenticated/${libraryImageBucket}/${encodedPath}`,
@@ -626,11 +594,6 @@ async function downloadLibraryImage(objectPath: string) {
   return await readBoundedAssetResponse(response);
 }
 
-function isLibraryImagePath(value: string): boolean {
-  const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-  return new RegExp(`^${uuid}/${uuid}/${uuid}$`, "i").test(value);
-}
-
 function callerClientFor(authorization: string) {
   return createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
@@ -642,6 +605,14 @@ function callerClientFor(authorization: string) {
       headers: { Authorization: authorization },
     },
   });
+}
+
+async function callService(
+  name: string,
+  args: Record<string, unknown>,
+): Promise<RpcResult> {
+  const { data, error } = await serviceClient.rpc(name, args);
+  return rpcResult(data, error);
 }
 
 function rpcResult(

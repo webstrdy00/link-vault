@@ -172,19 +172,14 @@ async function processJob(
       const enriched = prepareEnrichedSnapshot(snapshot, {
         fetched_title: fetchedResult.fetched_title,
         description: fetchedResult.description,
-        body_text: fetchedResult.body_text,
         metadata_state: fetchedResult.metadata_state,
-        extraction_meta: { ...fetchedResult.extraction_meta },
+        extraction_meta: fetchedResult.extraction_meta,
       });
-      // A field this fetch left empty keeps its stored text and truncation flag.
       result = {
         ...fetchedResult,
         extraction_meta: {
           ...fetchedResult.extraction_meta,
-          title_truncated: enriched.extraction_meta.title_truncated === true,
-          description_truncated:
-            enriched.extraction_meta.description_truncated === true,
-          body_truncated: enriched.extraction_meta.body_truncated === true,
+          ...enriched.truncation,
         },
       };
       prepared = {

@@ -1450,7 +1450,6 @@ Deno.test("enriched preparation preserves user fields, active OCR, and owner cat
   const prepared = prepareEnrichedSnapshot(snapshot, {
     fetched_title: "새 여행 제목",
     description: "제주 숙소와 카페를 정리한 공개 글",
-    body_text: null,
     metadata_state: "ready",
     extraction_meta: {
       adapter_version: "public-page-metadata-v1",
@@ -1463,8 +1462,7 @@ Deno.test("enriched preparation preserves user fields, active OCR, and owner cat
     },
   });
 
-  assertEquals(prepared.raw_fetched_title, "새 여행 제목");
-  assertEquals(prepared.raw_body_text, null);
+  assertEquals(prepared.normalized_fields.fetched_title, "새 여행 제목");
   assertEquals(prepared.normalized_fields.user_title, "사용자 카톡 제목");
   assertEquals(prepared.normalized_fields.note, "기존 안드로이드 메모");
   assertEquals(
@@ -1478,27 +1476,20 @@ Deno.test("enriched preparation preserves user fields, active OCR, and owner cat
   assertEquals(prepared.cue_state, "available");
 });
 
-Deno.test("enriched preparation truncates only raw metadata and OCR patch fields", () => {
-  const prepared = prepareEnrichedSnapshot(itemSnapshot(), {
-    fetched_title: "ﬃ".repeat(301),
-    description: "가".repeat(4001),
-    body_text: "나".repeat(20001),
-    metadata_state: "ready",
-    extraction_meta: {},
+Deno.test("enriched preparation truncates patched OCR text and flags the cue", () => {
+  const complete = prepareEnrichedSnapshot(itemSnapshot(), {
+    ocr_text: "다".repeat(20000),
+    ocr_state: "ready",
+  });
+  assertEquals([...complete.normalized_fields.ocr].length, 20000);
+  assertEquals(complete.cue_flags.includes("truncated"), false);
+
+  const truncated = prepareEnrichedSnapshot(itemSnapshot(), {
     ocr_text: "다".repeat(20001),
     ocr_state: "ready",
   });
-
-  assertEquals([...prepared.raw_fetched_title!].length, 300);
-  assertEquals([...prepared.raw_description!].length, 4000);
-  assertEquals([...prepared.raw_body_text!].length, 20000);
-  assertEquals([...prepared.raw_ocr_text!].length, 20000);
-  assertEquals(prepared.raw_fetched_title!.endsWith("ﬃ"), true);
-  assertEquals(prepared.extraction_meta.title_truncated, true);
-  assertEquals(prepared.extraction_meta.description_truncated, true);
-  assertEquals(prepared.extraction_meta.body_truncated, true);
-  assertEquals(prepared.ocr_truncated, true);
-  assertEquals([...prepared.normalized_fields.fetched_title].length, 900);
+  assertEquals([...truncated.normalized_fields.ocr].length, 20000);
+  assertEquals(truncated.cue_flags.includes("truncated"), true);
 });
 
 Deno.test("automatic metadata eligibility supports public HTTP/HTTPS without restricting ordinary URL saves", async () => {

@@ -471,25 +471,9 @@ def remove_tree(path):
 def stage_release(releases, commit, files, directories):
     release = releases / commit
     if release.exists() or release.is_symlink():
-        require_trusted(release, directory=True)
-        actual_files, actual_directories = {}, set()
-        for current, dirs, names in os.walk(str(release), followlinks=False):
-            base = Path(current)
-            for name in dirs:
-                path = base / name
-                require_trusted(path, directory=True)
-                actual_directories.add(path.relative_to(release).as_posix())
-            for name in names:
-                path = base / name
-                require_trusted(path)
-                relative = path.relative_to(release).as_posix()
-                if relative not in files or path.stat().st_size != len(files[relative]):
-                    fail("IMMUTABLE_RELEASE_CONTENT_MISMATCH")
-                actual_files[relative] = (
-                    hashlib.sha256(path.read_bytes()).hexdigest())
         expected = {name: hashlib.sha256(content).hexdigest()
                     for name, content in files.items()}
-        if actual_files != expected or actual_directories != directories:
+        if application_files(release) != (expected, directories):
             fail("IMMUTABLE_RELEASE_CONTENT_MISMATCH")
         return release
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=str(releases)))

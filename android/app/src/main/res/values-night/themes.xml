@@ -4,6 +4,5 @@
         <!-- Android 12+ splash screens fall back to windowBackground; keep it dark in night mode. -->
         <item name="android:windowBackground">@color/window_background</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowActionModeOverlay">true</item>
     </style>
 </resources>

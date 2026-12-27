@@ -2,6 +2,7 @@ import {
   classifySnapshot,
   type ItemDetailSnapshot,
 } from "./discovery-engine.ts";
+import { readJson } from "./http.ts";
 import {
   isObject,
   isPositiveInteger,
@@ -245,7 +246,7 @@ export function createInternalBatchHandler<T>(
 
     let body: unknown;
     try {
-      body = await readInternalJson(request);
+      body = await readJson(request, MAX_INTERNAL_BODY_BYTES);
     } catch {
       return internalResponse(400, { error_code: "INVALID_BODY" });
     }
@@ -268,45 +269,6 @@ export function createInternalBatchHandler<T>(
       });
     }
   };
-}
-
-async function readInternalJson(request: Request): Promise<unknown> {
-  const mediaType = request.headers.get("content-type")?.split(";", 1)[0]
-    .trim().toLowerCase();
-  if (mediaType !== "application/json" || request.body === null) {
-    throw new Error("INVALID_BODY");
-  }
-  const contentLength = request.headers.get("content-length");
-  if (
-    contentLength !== null &&
-    (!/^\d+$/.test(contentLength.trim()) ||
-      Number(contentLength) > MAX_INTERNAL_BODY_BYTES)
-  ) {
-    throw new Error("INVALID_BODY");
-  }
-
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let bytes = 0;
-  let text = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      bytes += value.byteLength;
-      if (bytes > MAX_INTERNAL_BODY_BYTES) {
-        await reader.cancel();
-        throw new Error("INVALID_BODY");
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-    text += decoder.decode();
-    return JSON.parse(text);
-  } finally {
-    reader.releaseLock();
-  }
 }
 
 function isClaimResult(

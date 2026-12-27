@@ -456,8 +456,6 @@ export function createAccountDeletionController({
       nonce: challenge.nonce,
       auto_select: false,
       ux_mode: "popup",
-      context: "use",
-      use_fedcm_for_prompt: false,
       use_fedcm_for_button: false,
       button_auto_select: false,
       callback: (response) => {
@@ -641,13 +639,11 @@ function mountAccountDeletion() {
   cancel.addEventListener("click", () => {
     controller.cancel();
     startStatus.focus();
-    globalThis.google?.accounts?.id?.cancel();
   });
   const expiryTimer = setInterval(() => controller.expire(), 1000);
   globalThis.addEventListener("pagehide", () => {
     clearInterval(expiryTimer);
     controller.cancel();
-    globalThis.google?.accounts?.id?.cancel();
   });
   globalThis.addEventListener("pageshow", (event) => {
     if (event.persisted) globalThis.location.reload();

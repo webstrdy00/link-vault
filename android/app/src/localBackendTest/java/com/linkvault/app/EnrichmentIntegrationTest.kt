@@ -1,5 +1,6 @@
 package com.linkvault.app
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -138,6 +139,31 @@ class EnrichmentIntegrationTest {
         val connectivity = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         compose.waitUntil(NETWORK_TIMEOUT_MILLIS) {
             (connectivity.activeNetwork != null) == enabled
+        }
+    }
+
+    /**
+     * Attaching a share replaces the activity's intent, and ActivityScenario stops following
+     * an activity whose intent changed, so these activities are driven directly.
+     */
+    private fun startShare(uri: Uri): Activity =
+        InstrumentationRegistry.getInstrumentation().startActivitySync(
+            shareIntent(uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+
+    private fun finish(activity: Activity) {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { activity.finish() }
+    }
+
+    private fun recreate(activity: Activity): Activity {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+        try {
+            instrumentation.runOnMainSync { activity.recreate() }
+            val recreated = instrumentation.waitForMonitorWithTimeout(monitor, UI_TIMEOUT_MILLIS)
+            return checkNotNull(recreated) { "The activity was not recreated" }
+        } finally {
+            instrumentation.removeMonitor(monitor)
         }
     }
 
@@ -330,7 +356,8 @@ class EnrichmentIntegrationTest {
             val originalBytes = original.readBytes()
             val sharedUri = FixtureImageProvider.uriForFile(original)
             val generation = app.incomingImageStore.generation()
-            ActivityScenario.launch<MainActivity>(shareIntent(sharedUri)).use { scenario ->
+            var activity = startShare(sharedUri)
+            try {
                 awaitText("공유 이미지를 임시로 가져왔습니다.")
                 val captured = checkNotNull(app.incomingImageStore.draft.value)
                 assertEquals(generation, app.incomingImageStore.generation())
@@ -362,7 +389,7 @@ class EnrichmentIntegrationTest {
                 awaitDraftConsumed()
                 awaitText("기기에 보관됨 · 전송 대기 중")
 
-                scenario.recreate()
+                activity = recreate(activity)
                 awaitTag("attachment-queue-status")
                 val restored = awaitPending(ownerId, itemId) {
                     it.operationId == pending.operationId
@@ -379,6 +406,8 @@ class EnrichmentIntegrationTest {
                     put("initialOcrText", pending.ocrText)
                     put("initialPreparedBytes", queuedFile(pending).length())
                 }
+            } finally {
+                finish(activity)
             }
         } finally {
             // The host deliberately force-stops this still-offline process before phase two.
@@ -462,7 +491,8 @@ class EnrichmentIntegrationTest {
 
         val replacement = createFixture("jeju", "제주 여행")
         val replacementUri = FixtureImageProvider.uriForFile(replacement)
-        ActivityScenario.launch<MainActivity>(shareIntent(replacementUri)).use {
+        val activity = startShare(replacementUri)
+        try {
             awaitText("공유 이미지를 임시로 가져왔습니다.")
             compose.onNodeWithText("공유 이미지를 첨부할 항목 선택")
                 .performScrollTo()
@@ -508,6 +538,8 @@ class EnrichmentIntegrationTest {
                 put("replacementAssetId", replacementAssetId)
                 put("replacementTextRevision", replacementTextRevision)
             }
+        } finally {
+            finish(activity)
         }
     }
 

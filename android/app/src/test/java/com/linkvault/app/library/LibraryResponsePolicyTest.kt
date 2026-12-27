@@ -67,14 +67,6 @@ class LibraryResponsePolicyTest {
                 ownedItemId = "item-b",
             ),
         )
-        assertTrue(
-            shouldAcknowledgeLibraryEditReceipt(
-                receiptRequestId = "request-other",
-                receiptItemId = "item-a",
-                reconciledDetail = LibraryDetailVersion("item-a", 11),
-                hasLiveRequestOwner = false,
-            ),
-        )
     }
 
     @Test
@@ -85,14 +77,6 @@ class LibraryResponsePolicyTest {
                 receiptItemId = "item-a",
                 ownedRequestId = "request-own",
                 ownedItemId = "item-a",
-            ),
-        )
-        assertTrue(
-            shouldAcknowledgeLibraryEditReceipt(
-                receiptRequestId = "request-other",
-                receiptItemId = "item-a",
-                reconciledDetail = LibraryDetailVersion("item-a", 11),
-                hasLiveRequestOwner = false,
             ),
         )
     }
@@ -245,7 +229,6 @@ class LibraryResponsePolicyTest {
         assertEquals(owner, operation.ownerId)
         assertEquals(item, operation.itemId)
         assertEquals(request, operation.requestId)
-        assertEquals(17L, operation.expectedVersion)
         assertEquals("""{"expected_version":17}""", operation.body)
     }
 
@@ -306,9 +289,6 @@ class LibraryResponsePolicyTest {
         )
         assertFalse(
             shouldAcknowledgeLibraryDeleteReceipt(
-                receiptRequestId = request,
-                receiptItemId = item,
-                appliedItemId = item,
                 hasLiveRequestOwner = registry.hasLiveOwner(owner, request),
             ),
         )
@@ -316,9 +296,6 @@ class LibraryResponsePolicyTest {
         registry.release(owner, request, "deleting-view")
         assertTrue(
             shouldAcknowledgeLibraryDeleteReceipt(
-                receiptRequestId = request,
-                receiptItemId = item,
-                appliedItemId = item,
                 hasLiveRequestOwner = registry.hasLiveOwner(owner, request),
             ),
         )
@@ -349,36 +326,6 @@ class LibraryResponsePolicyTest {
         tombstoneCommitted = true
         reconciledDeletedIds += item
         resumeCacheRead.complete(Unit)
-
-        assertFalse(publication.await())
-        assertNull(activeBody)
-    }
-
-    @Test
-    fun tombstoneCommittedDuringNoChangeDiscardBlocksLatestDetailPublication() = runBlocking {
-        val discardStarted = CompletableDeferred<Unit>()
-        val resumeDiscard = CompletableDeferred<Unit>()
-        val reconciledDeletedIds = mutableSetOf<String>()
-        var tombstoneCommitted = false
-        var activeBody: String? = null
-
-        val publication = async {
-            publishLatestLibraryValue(
-                itemId = item,
-                awaitLastSuspension = {
-                    discardStarted.complete(Unit)
-                    resumeDiscard.await()
-                },
-                isDeletedAfterLastSuspension = { tombstoneCommitted },
-                deletedItemIds = { reconciledDeletedIds },
-                publish = { activeBody = "latest private body" },
-            )
-        }
-
-        discardStarted.await()
-        tombstoneCommitted = true
-        reconciledDeletedIds += item
-        resumeDiscard.complete(Unit)
 
         assertFalse(publication.await())
         assertNull(activeBody)

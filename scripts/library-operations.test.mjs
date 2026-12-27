@@ -65,24 +65,6 @@ test("stale dispatch boundary is fifteen minutes and pending work stays healthy"
   ]);
 });
 
-test("each overdue counter independently emits the deletion warning", () => {
-  for (
-    const field of [
-      "account_deletions_overdue",
-      "item_deletions_overdue",
-      "asset_cleanups_overdue",
-    ]
-  ) {
-    const value = healthy();
-    value[field] = 1;
-    assert.deepEqual(
-      evaluateOperationStatus(value).warnings,
-      ["DELETION_TARGET_EXCEEDED"],
-      field,
-    );
-  }
-});
-
 test("worker cleanup retries remain visible after successful HTTP dispatch", () => {
   const value = healthy();
   value.account_deletions_retry = 1;

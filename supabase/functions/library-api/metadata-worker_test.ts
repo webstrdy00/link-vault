@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertRejects } from "@std/assert";
+import { assertEquals, assertRejects } from "@std/assert";
 import { prepareEnrichedSnapshot } from "./item-preparation.ts";
 import {
   type MetadataErrorCode,
@@ -10,14 +10,13 @@ import {
   type CompleteMetadataCall,
   createMetadataHandler,
   type FailMetadataCall,
-  isInternalMetadataPath,
-  type MetadataBatchResult,
   type MetadataCompletionResult,
   type MetadataFetcher,
   type MetadataGateway,
-  type MetadataWorkerRpcResult,
   runMetadataBatch,
 } from "./metadata-worker.ts";
+import type { JobBatchResult, RpcResult } from "./shared.ts";
+import { isInternalPath } from "./shared.ts";
 
 const JOB_ID = "3d8752d2-47bb-4f4c-b2c7-7a3590eb02a9";
 const LEASE_TOKEN = "5e51d680-b8d8-4f7a-a29f-d764f2965aa2";
@@ -25,15 +24,15 @@ const OWNER_ID = "0a6c0d3a-0f92-4608-9a32-dad06348d885";
 const CATEGORY_ID = "264c6a49-04a0-45c4-954f-773f97c0c4bb";
 
 class FakeMetadataGateway implements MetadataGateway {
-  claimResult: MetadataWorkerRpcResult = {
+  claimResult: RpcResult = {
     data: { jobs: [metadataJob()] },
     error: null,
   };
-  completeResults: MetadataWorkerRpcResult[] = [{
+  completeResults: RpcResult[] = [{
     data: { state: "succeeded", item: { id: JOB_ID } },
     error: null,
   }];
-  failResult: MetadataWorkerRpcResult = {
+  failResult: RpcResult = {
     data: { state: "retry", next_run_at: "2026-09-15T13:00:00Z" },
     error: null,
   };
@@ -41,14 +40,14 @@ class FakeMetadataGateway implements MetadataGateway {
   completeCalls: CompleteMetadataCall[] = [];
   failCalls: FailMetadataCall[] = [];
 
-  claimMetadataJobs(limit: number): Promise<MetadataWorkerRpcResult> {
+  claimMetadataJobs(limit: number): Promise<RpcResult> {
     this.claimedLimits.push(limit);
     return Promise.resolve(this.claimResult);
   }
 
   completeMetadataJob(
     call: CompleteMetadataCall,
-  ): Promise<MetadataWorkerRpcResult> {
+  ): Promise<RpcResult> {
     this.completeCalls.push(call);
     return Promise.resolve(
       this.completeResults.shift() ?? {
@@ -58,7 +57,7 @@ class FakeMetadataGateway implements MetadataGateway {
     );
   }
 
-  failMetadataJob(call: FailMetadataCall): Promise<MetadataWorkerRpcResult> {
+  failMetadataJob(call: FailMetadataCall): Promise<RpcResult> {
     this.failCalls.push(call);
     return Promise.resolve(this.failResult);
   }
@@ -121,16 +120,6 @@ Deno.test("metadata worker fetches once and recomputes exact prepared payloads a
     },
   });
   assertEquals(
-    Object.keys(gateway.completeCalls[0].prepared).sort(),
-    [
-      "alias_concepts",
-      "cue_flags",
-      "cue_state",
-      "normalized_fields",
-      "snapshot_version",
-    ],
-  );
-  assertEquals(
     gateway.completeCalls.map((call) => call.prepared.normalized_fields.note),
     ["기존 메모", "두 번째 최신 메모", "세 번째 최신 메모"],
   );
@@ -144,6 +133,39 @@ Deno.test("metadata worker fetches once and recomputes exact prepared payloads a
     version_conflicts: 2,
     error_codes: [],
   });
+});
+
+Deno.test("metadata worker keeps the truncation flag of stored text a new fetch left empty", async () => {
+  const gateway = new FakeMetadataGateway();
+  const job = metadataJob();
+  gateway.claimResult = {
+    data: {
+      jobs: [{
+        ...job,
+        item: {
+          ...job.item,
+          description: "저장된 설명",
+          extraction_meta: {
+            title_truncated: true,
+            description_truncated: true,
+          },
+        },
+      }],
+    },
+    error: null,
+  };
+  const fetched = {
+    ...metadataResult("ACCESS_DENIED"),
+    description: null,
+    metadata_state: "partial" as const,
+  };
+
+  await runMetadataBatch(gateway, 1, () => Promise.resolve(fetched));
+
+  const { result, prepared } = gateway.completeCalls[0];
+  assertEquals(result.extraction_meta.description_truncated, true);
+  assertEquals(result.extraction_meta.title_truncated, false);
+  assertEquals(prepared.cue_flags.includes("truncated"), true);
 });
 
 Deno.test("metadata worker stops stale or revoked work without refetching or applying", async () => {
@@ -370,7 +392,7 @@ Deno.test("internal metadata endpoint uses exact service auth and a strict bound
       "/functions/v1/library-api/v1/internal/metadata",
     ]
   ) {
-    assertEquals(isInternalMetadataPath(path), true);
+    assertEquals(isInternalPath(path, "metadata"), true);
   }
   for (
     const path of [
@@ -380,12 +402,12 @@ Deno.test("internal metadata endpoint uses exact service auth and a strict bound
       "/v1/items",
     ]
   ) {
-    assertEquals(isInternalMetadataPath(path), false);
+    assertEquals(isInternalPath(path, "metadata"), false);
   }
 
   const gateway = new FakeMetadataGateway();
   gateway.claimResult = { data: { jobs: [] }, error: null };
-  const completedBatches: MetadataBatchResult[] = [];
+  const completedBatches: JobBatchResult[] = [];
   const handler = createMetadataHandler(
     gateway,
     "service-secret",
@@ -421,7 +443,7 @@ Deno.test("internal metadata endpoint uses exact service auth and a strict bound
   ));
   assertEquals(accepted.status, 200);
   assertEquals(gateway.claimedLimits, [10]);
-  const acceptedSummary = await accepted.json() as MetadataBatchResult;
+  const acceptedSummary = await accepted.json() as JobBatchResult;
   assertEquals(acceptedSummary.claimed, 0);
   // The follow-up hook sees exactly the batch the worker reported.
   assertEquals(completedBatches, [acceptedSummary]);
@@ -572,21 +594,3 @@ function internalRequest(headers: Headers, body: unknown): Request {
     body: JSON.stringify(body),
   });
 }
-
-Deno.test("metadata worker batch bound rejects before claiming", async () => {
-  const gateway = new FakeMetadataGateway();
-  for (const limit of [0, 11, 1.5]) {
-    await assertRejects(
-      () =>
-        runMetadataBatch(
-          gateway,
-          limit,
-          () => Promise.resolve(metadataResult()),
-        ),
-      TypeError,
-      "limit must be an integer between 1 and 10",
-    );
-  }
-  assertEquals(gateway.claimedLimits, []);
-  assert(gateway.completeCalls.length === 0);
-});

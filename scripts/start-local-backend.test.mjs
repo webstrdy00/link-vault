@@ -40,26 +40,6 @@ test("CLI failure does not probe or expose credentials", async () => {
   assert.deepEqual(result, { ok: false, code: "LOCAL_BACKEND_START_FAILED" });
 });
 
-test("execution and health exceptions are fixed-code failures", async () => {
-  assert.deepEqual(
-    await startLocalBackend({
-      execute: () => {
-        throw Error("secret");
-      },
-    }),
-    { ok: false, code: "LOCAL_BACKEND_START_FAILED" },
-  );
-  assert.deepEqual(
-    await startLocalBackend({
-      execute: () => ({ status: 0 }),
-      health: () => {
-        throw Error("secret");
-      },
-    }),
-    { ok: false, code: "LOCAL_BACKEND_HEALTH_UNAVAILABLE" },
-  );
-});
-
 test("health retries transient failures and requires the expected JSON status", async () => {
   const replies = [
     () => {

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join, parse } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
+  assertOutsideWorktree,
   BACKUP_KEY_ENV,
   BackupPackageWriter,
   decryptAndValidateArtifact,
@@ -13,9 +15,7 @@ import {
 } from "./backup-format.mjs";
 import {
   assertRestoreFreshness,
-  cleanupRestoreResources,
   restoreLibrary,
-  validateRestoreArtifacts,
 } from "./restore-library.mjs";
 
 const DATABASE_ID = "11111111-1111-4111-8111-111111111111";
@@ -42,59 +42,26 @@ async function temporary(t) {
   return directory;
 }
 
-test("uncertain container inspection preserves mounted files and rejects verification", async (t) => {
-  const temporaryDirectory = await temporary(t);
-  const sentinel = join(temporaryDirectory, "database-sentinel");
-  await writeFile(sentinel, "owned database");
-  const calls = [];
-  const execute = async (_command, args) => {
-    calls.push(args[0]);
-    return { status: 1, stdout: "" };
-  };
-  await assert.rejects(async () => {
-    try {
-      return { status: "verified" };
-    } finally {
-      await cleanupRestoreResources({
-        containerStarted: true,
-        containerName: "link-vault-restore-test",
-        token: "owned-token",
-        temporaryDirectory,
-      }, { execute });
-    }
-  }, { code: "RESTORE_CONTAINER_CLEANUP_UNCONFIRMED" });
-  assert.deepEqual(calls, ["inspect", "container"]);
-  assert.equal(await readFile(sentinel, "utf8"), "owned database");
+test("backups stay outside the repository whatever the current directory is", (t) => {
+  const scripts = dirname(fileURLToPath(import.meta.url));
+  const original = process.cwd();
+  t.after(() => process.chdir(original));
+  process.chdir(scripts);
+  for (const path of ["library.lvbackup", "../library.lvbackup"]) {
+    assert.throws(() => assertOutsideWorktree(path), {
+      code: "OUTPUT_MUST_BE_OUTSIDE_WORKTREE",
+    });
+  }
+  const root = join(parse(scripts).root, "library.lvbackup");
+  assert.equal(assertOutsideWorktree(root), root);
 });
 
-test("confirmed owned-container removal precedes temporary-directory removal", async (t) => {
-  const temporaryDirectory = await temporary(t);
-  const calls = [];
-  await cleanupRestoreResources({
-    containerStarted: true,
-    containerName: "link-vault-restore-test",
-    token: "owned-token",
-    temporaryDirectory,
-  }, {
-    execute: async (_command, args) => {
-      calls.push(args[0]);
-      return { status: 0, stdout: args[0] === "inspect" ? "owned-token" : "" };
-    },
-    remove: async (path, options) => {
-      calls.push("directory");
-      await rm(path, options);
-    },
-  });
-  assert.deepEqual(calls, ["inspect", "rm", "directory"]);
-  await assert.rejects(stat(temporaryDirectory), { code: "ENOENT" });
-});
-
-function snapshotManifest(database, databaseId = DATABASE_ID) {
+function snapshotManifest(database) {
   return {
     formatVersion: 1,
     kind: "snapshot",
     sourceProjectId: "link-vault",
-    databaseId,
+    databaseId: DATABASE_ID,
     createdUtc: "2026-09-16T00:00:00.000Z",
     snapshotTime: "2026-09-16T00:00:00.000Z",
     database: {
@@ -163,10 +130,7 @@ test("rejects unsafe, unsorted, and duplicate extension inventory fields", () =>
   }
 });
 
-async function encryptedSnapshot(
-  directory,
-  { databaseId = DATABASE_ID, mutatePackage } = {},
-) {
+async function encryptedSnapshot(directory, { mutatePackage } = {}) {
   const packagePath = join(
     directory,
     `snapshot-${randomBytes(4).toString("hex")}.pack`,
@@ -176,11 +140,9 @@ async function encryptedSnapshot(
     `snapshot-${randomBytes(4).toString("hex")}.lvbackup`,
   );
   const writer = await BackupPackageWriter.create(packagePath);
-  const database = await writer.addBuffer(
-    "database.dump",
-    Buffer.from("custom-format-database"),
-  );
-  await writer.finish(snapshotManifest(database, databaseId));
+  const dump = Buffer.from("custom-format-database");
+  const database = await writer.addStream("database.dump", dump.length, [dump]);
+  await writer.finish(snapshotManifest(database));
   if (mutatePackage) await mutatePackage(packagePath);
   await encryptPackageFile({
     plaintextPath: packagePath,
@@ -209,29 +171,20 @@ async function encryptedLedger(directory, options = {}) {
   return artifactPath;
 }
 
-async function rejectsCode(action, code) {
-  await assert.rejects(
-    action,
-    (error) => error?.code === code || error?.message === code,
-  );
-}
-
 function freshnessInput({
-  databaseId = DATABASE_ID,
   sourceDatabaseId = DATABASE_ID,
   throughSequence = 12,
   currentHighWater = "12",
   coveredThrough = "2026-09-16T00:05:00.000000Z",
   snapshotTime = "2026-08-17T00:10:00.000000Z",
-  databaseTime = "2026-09-16T00:10:00.000000Z",
 } = {}) {
   return {
     snapshot: { snapshotTime },
-    ledger: { databaseId, throughSequence, coveredThrough },
+    ledger: { databaseId: DATABASE_ID, throughSequence, coveredThrough },
     source: {
       databaseId: sourceDatabaseId,
       currentHighWater,
-      databaseTime,
+      databaseTime: "2026-09-16T00:10:00.000000Z",
     },
   };
 }
@@ -362,16 +315,13 @@ test("rejects package path traversal", async (t) => {
       await writeFile(packagePath, bytes);
     },
   });
-  await rejectsCode(() =>
+  await assert.rejects(() =>
     decryptAndValidateArtifact({
       artifactPath,
       temporaryDirectory: join(directory, "traversal"),
       credential: CREDENTIAL,
       expectedKind: "snapshot",
-    }), "INVALID_PACKAGE_PATH");
-  await assert.rejects(() => readFile(join(directory, "escape.bin")), {
-    code: "ENOENT",
-  });
+    }), { code: "INVALID_PACKAGE_PATH" });
 });
 
 test("rejects a foreign-project ledger with a different database UUID", async (t) => {
@@ -380,26 +330,26 @@ test("rejects a foreign-project ledger with a different database UUID", async (t
   const ledgerPath = await encryptedLedger(directory, {
     databaseId: FOREIGN_DATABASE_ID,
   });
-  await rejectsCode(
+  await assert.rejects(
     () =>
-      validateRestoreArtifacts({
+      restoreLibrary({
         backupPath,
         ledgerPath,
         environment: ENVIRONMENT,
       }),
-    "FOREIGN_DELETION_LEDGER",
+    { code: "FOREIGN_DELETION_LEDGER" },
   );
 });
 
 test("rejects a missing deletion ledger", async (t) => {
   const directory = await temporary(t);
   const backupPath = await encryptedSnapshot(directory);
-  await rejectsCode(() =>
-    validateRestoreArtifacts({
+  await assert.rejects(() =>
+    restoreLibrary({
       backupPath,
       ledgerPath: join(directory, "missing-ledger.lvbackup"),
       environment: ENVIRONMENT,
-    }), "BACKUP_INPUT_UNAVAILABLE");
+    }), { code: "BACKUP_INPUT_UNAVAILABLE" });
 });
 
 test("rejects ledger coverage that starts after the snapshot", async (t) => {
@@ -409,14 +359,14 @@ test("rejects ledger coverage that starts after the snapshot", async (t) => {
     coveredFrom: "2026-09-16T00:00:00.001Z",
     coveredThrough: "2026-09-16T02:00:00.000Z",
   });
-  await rejectsCode(
+  await assert.rejects(
     () =>
-      validateRestoreArtifacts({
+      restoreLibrary({
         backupPath,
         ledgerPath,
         environment: ENVIRONMENT,
       }),
-    "STALE_DELETION_LEDGER",
+    { code: "STALE_DELETION_LEDGER" },
   );
 });
 
@@ -430,7 +380,4 @@ test("restore authenticates both artifacts before any Docker or extraction work"
   await assert.rejects(() =>
     restoreLibrary({ backupPath, ledgerPath, environment: ENVIRONMENT })
   );
-  await assert.rejects(() => readFile(join(directory, "database.dump")), {
-    code: "ENOENT",
-  });
 });

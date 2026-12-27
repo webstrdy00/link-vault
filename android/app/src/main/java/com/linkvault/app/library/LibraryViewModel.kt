@@ -12,13 +12,13 @@ import com.linkvault.app.storage.CachedItem
 import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
+import com.linkvault.app.storage.requireItemDeleteExpectedVersion
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -38,7 +38,6 @@ class LibraryViewModel internal constructor(
     sharedText: String,
     initialItemId: String?,
 ) : ViewModel() {
-    private val json = Json { ignoreUnknownKeys = true }
     private val listRecoveryPolicy = LibraryListRecoveryPolicy()
     private val mutableUiState = MutableStateFlow(
         LibraryUiState(
@@ -96,30 +95,6 @@ class LibraryViewModel internal constructor(
                 initialItemId?.takeUnless(String::isBlank)?.let(::openDetail)
             }
         }
-    }
-
-    fun updateSharedInput(initialUrl: String?, sharedText: String) {
-        val currentForm = mutableUiState.value.form
-        if (currentForm.initialUrl == initialUrl && currentForm.sharedText == sharedText) return
-        saveJob?.cancel()
-        saveJob = null
-        pendingSaveRequestId = null
-        editJob?.cancel()
-        editJob = null
-        deleteJob?.cancel()
-        deleteJob = null
-        releaseAllEditRequestOwnership()
-        pendingEditRequestId = null
-        pendingEditItemId = null
-        pendingDeleteRequestId = null
-        pendingDeleteItemId = null
-        mutableUiState.value = mutableUiState.value.copy(
-            form = LibrarySaveForm(initialUrl = initialUrl, sharedText = sharedText),
-            saveStatus = LibrarySaveStatus.Idle,
-            detail = LibraryDetailState.None,
-            edit = null,
-            delete = null,
-        )
     }
 
     fun updateTitle(title: String) {
@@ -184,7 +159,6 @@ class LibraryViewModel internal constructor(
         val entry = mutableUiState.value.outboxEntries.firstOrNull {
             it.requestId == requestId && it.ownerId == ownerId && it.state == OutboxState.EXPIRED
         } ?: return
-        if (entry.method != "POST" || entry.path != "/items") return
         val boundOwner = ownerId ?: return
         val newRequestId = UUID.randomUUID().toString()
         pendingSaveRequestId = newRequestId
@@ -225,9 +199,6 @@ class LibraryViewModel internal constructor(
             }
         }
         saveJob = job
-        job.invokeOnCompletion {
-            if (saveJob === job) saveJob = null
-        }
     }
 
     fun refresh() {
@@ -240,6 +211,7 @@ class LibraryViewModel internal constructor(
         viewModelScope.launch {
             try {
                 outbox.resumeOwner(boundOwner)
+                attachments.resumeOwner(boundOwner)
             } catch (_: AccountAuthenticationRequiredException) {
                 invalidateIdentity()
             } catch (_: Exception) {
@@ -274,10 +246,6 @@ class LibraryViewModel internal constructor(
         ) {
             return
         }
-        if (!identityMatches()) {
-            invalidateIdentity()
-            return
-        }
         loadItems(reset = true)
     }
 
@@ -304,15 +272,12 @@ class LibraryViewModel internal constructor(
         }
         val requestOwner = ownerId ?: return
         if (showLoading) {
-            releaseAllEditRequestOwnership()
-            pendingEditRequestId = null
-            pendingEditItemId = null
-            pendingDeleteRequestId = null
-            pendingDeleteItemId = null
+            forgetOpenItemRequests()
             mutableUiState.value = mutableUiState.value.copy(
                 detail = LibraryDetailState.Loading(itemId),
                 edit = null,
                 delete = null,
+                deletionNotice = null,
             )
         }
         val job = viewModelScope.launch {
@@ -325,7 +290,6 @@ class LibraryViewModel internal constructor(
                     requestOwner = requestOwner,
                     requestedItemId = itemId,
                     response = response,
-                    cacheResponse = true,
                 )
                 if (publication == null) {
                     if (identityMatches()) {
@@ -334,13 +298,16 @@ class LibraryViewModel internal constructor(
                             itemId = itemId,
                             message = "서버 상세 응답을 확인하지 못했어요. 다시 시도해 주세요.",
                         )
+                        restoreOpenItemRequests()
                     }
                     return@launch
                 }
-                mutableUiState.value = mutableUiState.value.copy(
-                    detail = publication.toDetailState(),
+                val state = mutableUiState.value
+                mutableUiState.value = state.copy(
+                    detail = publication,
+                    items = state.items.withDetail(publication.item),
                 )
-                restoreDelete(mutableUiState.value.outboxEntries)
+                restoreOpenItemRequests()
             } catch (error: CancellationException) {
                 throw error
             } catch (_: AccountAuthenticationRequiredException) {
@@ -354,13 +321,11 @@ class LibraryViewModel internal constructor(
                         itemId = itemId,
                         message = error.detailMessage(),
                     )
+                    restoreOpenItemRequests()
                 }
             }
         }
         detailJob = job
-        job.invokeOnCompletion {
-            if (detailJob === job) detailJob = null
-        }
     }
 
     fun retryDetail() {
@@ -375,11 +340,7 @@ class LibraryViewModel internal constructor(
         detailJob = null
         editJob = null
         deleteJob = null
-        releaseAllEditRequestOwnership()
-        pendingEditRequestId = null
-        pendingEditItemId = null
-        pendingDeleteRequestId = null
-        pendingDeleteItemId = null
+        forgetOpenItemRequests()
         mutableUiState.value = mutableUiState.value.copy(
             detail = LibraryDetailState.None,
             edit = null,
@@ -464,21 +425,13 @@ class LibraryViewModel internal constructor(
             invalidateIdentity()
             return
         }
-        val operation = runCatching {
-            prepareLibraryDelete(
+        enqueueDelete(
+            operation = prepareLibraryDelete(
                 ownerId = boundOwner,
                 itemId = deletion.itemId,
                 requestId = UUID.randomUUID().toString(),
                 expectedVersion = deletion.expectedVersion,
-            )
-        }.getOrElse {
-            mutableUiState.value = mutableUiState.value.copy(
-                delete = deletion.copy(error = "삭제 요청을 만들지 못했어요. 최신 내용을 다시 확인해 주세요."),
-            )
-            return
-        }
-        enqueueDelete(
-            operation = operation,
+            ),
             replacesRequestId = replacesRequestId,
             fallbackStatus = deletion.status,
         )
@@ -495,10 +448,7 @@ class LibraryViewModel internal constructor(
         }
         mutableUiState.value = mutableUiState.value.copy(
             delete = deletion.copy(
-                status = LibraryDeleteStatus.LoadingLatest(
-                    requestId = blocked.requestId,
-                    reason = blocked.reason,
-                ),
+                status = LibraryDeleteStatus.LoadingLatest(blocked.requestId),
                 error = null,
             ),
         )
@@ -512,7 +462,6 @@ class LibraryViewModel internal constructor(
                     requestOwner = boundOwner,
                     requestedItemId = deletion.itemId,
                     response = response,
-                    cacheResponse = true,
                 )
                 val latestVersion = publication?.item?.version
                 if (publication == null || latestVersion == null) {
@@ -527,7 +476,7 @@ class LibraryViewModel internal constructor(
                     loading?.requestId == blocked.requestId
                 ) {
                     mutableUiState.value = state.copy(
-                        detail = publication.toDetailState(),
+                        detail = publication,
                         delete = current.copy(
                             expectedVersion = latestVersion,
                             status = LibraryDeleteStatus.ReadyToConfirm(
@@ -555,9 +504,6 @@ class LibraryViewModel internal constructor(
             }
         }
         deleteJob = job
-        job.invokeOnCompletion {
-            if (deleteJob === job) deleteJob = null
-        }
     }
 
     fun updateEditTitle(title: String) {
@@ -606,7 +552,7 @@ class LibraryViewModel internal constructor(
         }
         mutableUiState.value = mutableUiState.value.copy(
             edit = edit.copy(
-                status = LibraryEditStatus.LoadingLatest(blocked.requestId, blocked.reason),
+                status = LibraryEditStatus.LoadingLatest(blocked.requestId),
                 latestError = null,
             ),
         )
@@ -620,7 +566,6 @@ class LibraryViewModel internal constructor(
                     requestOwner = boundOwner,
                     requestedItemId = edit.itemId,
                     response = response,
-                    cacheResponse = true,
                 )
                 if (publication == null) {
                     restoreBlockedStatusAfterDroppedDetail(edit.itemId, blocked)
@@ -635,7 +580,7 @@ class LibraryViewModel internal constructor(
                     loading?.requestId == blocked.requestId
                 ) {
                     state.copy(
-                        detail = publication.toDetailState(),
+                        detail = publication,
                         edit = currentEdit.copy(
                             status = LibraryEditStatus.ReadyToConfirm(
                                 requestId = blocked.requestId,
@@ -646,7 +591,7 @@ class LibraryViewModel internal constructor(
                         ),
                     )
                 } else {
-                    state.copy(detail = publication.toDetailState())
+                    state.copy(detail = publication)
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -665,9 +610,6 @@ class LibraryViewModel internal constructor(
             }
         }
         editJob = job
-        job.invokeOnCompletion {
-            if (editJob === job) editJob = null
-        }
     }
 
     fun confirmEditAgain() {
@@ -757,9 +699,6 @@ class LibraryViewModel internal constructor(
                 }
             }
             editJob = job
-            job.invokeOnCompletion {
-                if (editJob === job) editJob = null
-            }
             return
         }
 
@@ -937,9 +876,6 @@ class LibraryViewModel internal constructor(
             }
         }
         saveJob = job
-        job.invokeOnCompletion {
-            if (saveJob === job) saveJob = null
-        }
     }
 
     private fun enqueueEdit(operation: LibraryEditOperation) {
@@ -1058,7 +994,6 @@ class LibraryViewModel internal constructor(
                 releaseEditRequestOwnership(operation.ownerId, operation.requestId)
                 throw error
             } catch (_: AccountAuthenticationRequiredException) {
-                releaseEditRequestOwnership(operation.ownerId, operation.requestId)
                 invalidateIdentity()
             } catch (error: Exception) {
                 releaseEditRequestOwnership(operation.ownerId, operation.requestId)
@@ -1085,9 +1020,6 @@ class LibraryViewModel internal constructor(
             }
         }
         deleteJob = job
-        job.invokeOnCompletion {
-            if (deleteJob === job) deleteJob = null
-        }
     }
 
     private fun resumeAndLoad(requestOwner: String) {
@@ -1100,6 +1032,7 @@ class LibraryViewModel internal constructor(
                     return@launch
                 }
                 outbox.resumeOwner(requestOwner)
+                attachments.resumeOwner(requestOwner)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1115,9 +1048,6 @@ class LibraryViewModel internal constructor(
             loadItems(reset = true)
         }
         restoreJob = job
-        job.invokeOnCompletion {
-            if (restoreJob === job) restoreJob = null
-        }
     }
 
     private fun restoreUnboundSession() {
@@ -1163,9 +1093,6 @@ class LibraryViewModel internal constructor(
             }
         }
         restoreJob = job
-        job.invokeOnCompletion {
-            if (restoreJob === job) restoreJob = null
-        }
     }
 
     private fun loadItems(reset: Boolean) {
@@ -1199,21 +1126,18 @@ class LibraryViewModel internal constructor(
                     invalidateIdentity()
                     return@launch
                 }
-                val existing = if (reset || mutableUiState.value.isShowingCache) {
-                    emptyList()
-                } else {
-                    mutableUiState.value.items
+                val state = mutableUiState.value
+                val existing = if (reset || state.isShowingCache) emptyList() else state.items
+                val activeItems = page.items.filter {
+                    it.id in activeItemIds && it.id !in deletedItemIds
                 }
                 val knownIds = existing.asSequence().map { it.id }.toHashSet()
-                val appended = page.items.filter {
-                    it.id in activeItemIds &&
-                        it.id !in deletedItemIds &&
-                        knownIds.add(it.id)
-                }
-                mutableUiState.value = mutableUiState.value.copy(
-                    items = existing + appended,
-                    hasMore = page.hasMore,
-                    nextOffset = offset + page.items.size,
+                // A deletion during this request shifted the server rows, so read this range again.
+                val shifted = !reset && state.nextOffset < offset
+                mutableUiState.value = state.copy(
+                    items = existing + activeItems.filter { knownIds.add(it.id) },
+                    hasMore = page.hasMore || shifted,
+                    nextOffset = if (shifted) state.nextOffset else offset + activeItems.size,
                     isListLoading = false,
                     listError = null,
                     isShowingCache = false,
@@ -1345,7 +1269,6 @@ class LibraryViewModel internal constructor(
                     throw error
                 } catch (_: AccountAuthenticationRequiredException) {
                     invalidateIdentity()
-                    return@collect
                 }
             }
         }
@@ -1391,8 +1314,7 @@ class LibraryViewModel internal constructor(
             pendingDeleteItemId = null
         }
         cachedItems = cachedItems.filterNot { it.id in deletedIds }
-        mutableUiState.value = state.copy(
-            items = state.items.filterNot { it.id in deletedIds },
+        mutableUiState.value = state.withoutListItems(deletedIds).copy(
             detail = if (state.detail.itemIdOrNull() in deletedIds) {
                 LibraryDetailState.None
             } else {
@@ -1476,12 +1398,12 @@ class LibraryViewModel internal constructor(
 
             OutboxState.CONFLICT -> LibraryEditStatus.Blocked(
                 requestId = entry.requestId,
-                reason = LibraryEditBlockReason.VERSION_CONFLICT,
+                reason = LibraryBlockReason.VERSION_CONFLICT,
             )
 
             OutboxState.EXPIRED -> LibraryEditStatus.Blocked(
                 requestId = entry.requestId,
-                reason = LibraryEditBlockReason.EXPIRED,
+                reason = LibraryBlockReason.EXPIRED,
             )
 
             OutboxState.SAVED -> edit.status
@@ -1507,30 +1429,7 @@ class LibraryViewModel internal constructor(
         val entry = entries.firstOrNull {
             it.requestId == requestId && it.libraryItemDeleteIdOrNull() == deletion.itemId
         } ?: return
-        val nextStatus = when (entry.state) {
-            OutboxState.PENDING,
-            OutboxState.RUNNING,
-            OutboxState.RETRY,
-            OutboxState.WAITING_LOGIN,
-            -> LibraryDeleteStatus.Queued(entry.requestId)
-
-            OutboxState.FAILED -> LibraryDeleteStatus.Failed(
-                requestId = entry.requestId,
-                message = entry.failureMessage(),
-            )
-
-            OutboxState.CONFLICT -> LibraryDeleteStatus.Blocked(
-                requestId = entry.requestId,
-                reason = LibraryDeleteBlockReason.VERSION_CONFLICT,
-            )
-
-            OutboxState.EXPIRED -> LibraryDeleteStatus.Blocked(
-                requestId = entry.requestId,
-                reason = LibraryDeleteBlockReason.EXPIRED,
-            )
-
-            OutboxState.SAVED -> deletion.status
-        }
+        val nextStatus = entry.deleteStatusOrNull() ?: deletion.status
         mutableUiState.value = mutableUiState.value.copy(
             delete = deletion.copy(status = nextStatus, error = null),
         )
@@ -1541,35 +1440,11 @@ class LibraryViewModel internal constructor(
         val openItemId = mutableUiState.value.detail.itemIdOrNull() ?: return
         val entry = entries
             .asSequence()
-            .filter { it.libraryItemDeleteIdOrNull() == openItemId }
-            .filter { it.state != OutboxState.SAVED }
+            .filter { it.libraryItemDeleteIdOrNull() == openItemId && it.state != OutboxState.SAVED }
             .maxByOrNull { it.createdAt }
             ?: return
         val expectedVersion = entry.itemDeleteExpectedVersionOrNull() ?: return
-        val status = when (entry.state) {
-            OutboxState.PENDING,
-            OutboxState.RUNNING,
-            OutboxState.RETRY,
-            OutboxState.WAITING_LOGIN,
-            -> LibraryDeleteStatus.Queued(entry.requestId)
-
-            OutboxState.FAILED -> LibraryDeleteStatus.Failed(
-                requestId = entry.requestId,
-                message = entry.failureMessage(),
-            )
-
-            OutboxState.CONFLICT -> LibraryDeleteStatus.Blocked(
-                requestId = entry.requestId,
-                reason = LibraryDeleteBlockReason.VERSION_CONFLICT,
-            )
-
-            OutboxState.EXPIRED -> LibraryDeleteStatus.Blocked(
-                requestId = entry.requestId,
-                reason = LibraryDeleteBlockReason.EXPIRED,
-            )
-
-            OutboxState.SAVED -> return
-        }
+        val status = entry.deleteStatusOrNull() ?: return
         if (!acquireEditRequestOwnership(entry.ownerId, entry.requestId)) return
         pendingDeleteRequestId = entry.requestId
         pendingDeleteItemId = openItemId
@@ -1582,33 +1457,31 @@ class LibraryViewModel internal constructor(
         )
     }
 
+    private suspend fun restoreOpenItemRequests() {
+        val entries = mutableUiState.value.outboxEntries
+        restoreBlockedEdit(entries)
+        restoreDelete(entries)
+    }
+
     private suspend fun restoreBlockedEdit(entries: List<OutboxEntry>) {
-        val openItemId = when (val detail = mutableUiState.value.detail) {
-            LibraryDetailState.None -> null
-            is LibraryDetailState.Loading -> detail.itemId
-            is LibraryDetailState.Loaded -> detail.item.id
-            is LibraryDetailState.Failed -> detail.itemId
-        }
+        val openItemId = mutableUiState.value.detail.itemIdOrNull() ?: return
         val entry = entries
             .asSequence()
-            .filter(OutboxEntry::isLibraryTextEdit)
-            .filter {
-                openItemId == null || it.path.removePrefix("/items/") == openItemId
-            }
+            .filter { it.libraryTextEditItemIdOrNull() == openItemId }
             .filter { it.state == OutboxState.CONFLICT || it.state == OutboxState.EXPIRED }
             .maxByOrNull { it.createdAt }
             ?: return
+        val reason = if (entry.state == OutboxState.CONFLICT) {
+            LibraryBlockReason.VERSION_CONFLICT
+        } else {
+            LibraryBlockReason.EXPIRED
+        }
         val current = mutableUiState.value.edit
         if (
             current?.status?.requestIdOrNull() == entry.requestId &&
             current.itemId == entry.path.removePrefix("/items/")
         ) {
             if (!acquireEditRequestOwnership(entry.ownerId, entry.requestId)) return
-            val reason = if (entry.state == OutboxState.CONFLICT) {
-                LibraryEditBlockReason.VERSION_CONFLICT
-            } else {
-                LibraryEditBlockReason.EXPIRED
-            }
             if (current.status !is LibraryEditStatus.Blocked &&
                 current.status !is LibraryEditStatus.LoadingLatest &&
                 current.status !is LibraryEditStatus.ReadyToConfirm
@@ -1632,19 +1505,20 @@ class LibraryViewModel internal constructor(
             invalidateIdentity()
             return
         }
-        val original = cached?.parseDetailOrNull()
+        val loaded = mutableUiState.value.detail as? LibraryDetailState.Loaded
+        if (mutableUiState.value.edit != null ||
+            mutableUiState.value.detail.itemIdOrNull() != itemId
+        ) {
+            return
+        }
+        val original = loaded?.item ?: cached?.parseDetailOrNull()
         val form = LibraryEditForm(
             title = if (patch.changesTitle) patch.title.orEmpty() else original?.userTitle.orEmpty(),
             note = if (patch.changesNote) patch.note.orEmpty() else original?.note.orEmpty(),
         )
-        val reason = if (entry.state == OutboxState.CONFLICT) {
-            LibraryEditBlockReason.VERSION_CONFLICT
-        } else {
-            LibraryEditBlockReason.EXPIRED
-        }
         if (!acquireEditRequestOwnership(entry.ownerId, entry.requestId)) return
         mutableUiState.value = mutableUiState.value.copy(
-            detail = original?.let {
+            detail = loaded ?: original?.let {
                 LibraryDetailState.Loaded(it, isCached = true, fetchedAt = cached?.fetchedAt)
             } ?: mutableUiState.value.detail,
             edit = LibraryEditUiState(
@@ -1668,7 +1542,7 @@ class LibraryViewModel internal constructor(
             return
         }
         try {
-            val response = json.parseToJsonElement(resultJson).jsonObject
+            val response = Json.parseToJsonElement(resultJson).jsonObject
             when {
                 entry.method == "POST" && entry.path == "/items" -> {
                     val result = parseLibrarySaveResponse(response)
@@ -1723,8 +1597,7 @@ class LibraryViewModel internal constructor(
                         ownedRequestId = ownedRequestId,
                         ownedItemId = deletion?.itemId,
                     )
-                    mutableUiState.value = state.copy(
-                        items = state.items.filterNot { it.id == deletedId },
+                    mutableUiState.value = state.withoutListItems(setOf(deletedId)).copy(
                         detail = if (state.detail.itemIdOrNull() == deletedId) {
                             LibraryDetailState.None
                         } else {
@@ -1751,9 +1624,6 @@ class LibraryViewModel internal constructor(
                     attachments.cancelItem(entry.ownerId, deletedId)
                     if (
                         !shouldAcknowledgeLibraryDeleteReceipt(
-                            receiptRequestId = entry.requestId,
-                            receiptItemId = deleteItemId,
-                            appliedItemId = deletedId,
                             hasLiveRequestOwner =
                                 libraryEditRequestOwnershipRegistry.hasLiveOwner(
                                     entry.ownerId,
@@ -1771,7 +1641,6 @@ class LibraryViewModel internal constructor(
                         requestOwner = entry.ownerId,
                         requestedItemId = textEditItemId,
                         response = response,
-                        cacheResponse = true,
                     )
                     if (publication == null) {
                         preparedReceipts -= entry.requestId
@@ -1791,7 +1660,7 @@ class LibraryViewModel internal constructor(
                         ownedItemId = edit?.itemId,
                     )
                     val nextDetail = if (state.detail.itemIdOrNull() == textEditItemId) {
-                        publication.toDetailState()
+                        publication
                     } else {
                         state.detail
                     }
@@ -1810,6 +1679,7 @@ class LibraryViewModel internal constructor(
                         edit
                     }
                     mutableUiState.value = state.copy(
+                        items = state.items.withDetail(publication.item),
                         detail = nextDetail,
                         edit = nextEdit,
                     )
@@ -1859,8 +1729,7 @@ class LibraryViewModel internal constructor(
         requestOwner: String,
         requestedItemId: String,
         response: JsonObject,
-        cacheResponse: Boolean,
-    ): LibraryDetailPublication? {
+    ): LibraryDetailState.Loaded? {
         if (outbox.isItemDeleted(requestOwner, requestedItemId)) {
             fenceDeletedItem(requestOwner, requestedItemId)
             return null
@@ -1873,9 +1742,7 @@ class LibraryViewModel internal constructor(
             knownVersions = emptyList(),
         )
         if (!responseIsValidCandidate) return null
-        if (cacheResponse) {
-            outbox.cacheDetail(requestOwner, response)
-        }
+        outbox.cacheDetail(requestOwner, response)
         if (outbox.isItemDeleted(requestOwner, requestedItemId)) {
             fenceDeletedItem(requestOwner, requestedItemId)
             return null
@@ -1905,19 +1772,11 @@ class LibraryViewModel internal constructor(
             invalidateIdentity()
             return null
         }
-        val current = mutableUiState.value.detail as? LibraryDetailState.Loaded
-        val currentPublication = current
+        val current = (mutableUiState.value.detail as? LibraryDetailState.Loaded)
             ?.takeIf { it.item.id == requestedItemId }
-            ?.let {
-                LibraryDetailPublication(
-                    item = it.item,
-                    isCached = it.isCached,
-                    fetchedAt = it.fetchedAt,
-                )
-            }
         val cachedPublication = cached?.takeIf { it.itemId == requestedItemId }?.let { row ->
             row.parseDetailOrNull()?.let {
-                LibraryDetailPublication(
+                LibraryDetailState.Loaded(
                     item = it,
                     isCached = true,
                     fetchedAt = row.fetchedAt,
@@ -1925,7 +1784,7 @@ class LibraryViewModel internal constructor(
             }
         }
         val knownVersions = listOfNotNull(
-            currentPublication?.item?.let { LibraryDetailVersion(it.id, it.version) },
+            current?.item?.let { LibraryDetailVersion(it.id, it.version) },
             cached?.let { LibraryDetailVersion(it.itemId, it.serverVersion) },
         )
         if (
@@ -1935,9 +1794,9 @@ class LibraryViewModel internal constructor(
                 knownVersions = knownVersions,
             )
         ) {
-            return LibraryDetailPublication(responseItem)
+            return LibraryDetailState.Loaded(responseItem)
         }
-        return listOfNotNull(currentPublication, cachedPublication)
+        return listOfNotNull(current, cachedPublication)
             .filter { publication ->
                 shouldPublishLibraryDetail(
                     requestedItemId = requestedItemId,
@@ -2152,9 +2011,18 @@ class LibraryViewModel internal constructor(
         libraryEditRequestOwnershipRegistry.releaseAll(editOwnershipToken)
     }
 
+    /** Drops the edit and deletion tracking that belongs to the open detail. */
+    private fun forgetOpenItemRequests() {
+        releaseAllEditRequestOwnership()
+        pendingEditRequestId = null
+        pendingEditItemId = null
+        pendingDeleteRequestId = null
+        pendingDeleteItemId = null
+    }
+
     private fun invalidateIdentity() {
         listRecoveryPolicy.invalidateIdentity()
-        releaseAllEditRequestOwnership()
+        forgetOpenItemRequests()
         listJob?.cancel()
         saveJob?.cancel()
         detailJob?.cancel()
@@ -2174,10 +2042,6 @@ class LibraryViewModel internal constructor(
         outboxJob = null
         deletedItemsJob = null
         pendingSaveRequestId = null
-        pendingEditRequestId = null
-        pendingEditItemId = null
-        pendingDeleteRequestId = null
-        pendingDeleteItemId = null
         cachedItems = emptyList()
         deletedItemIds = emptySet()
         mutableUiState.value = LibraryUiState(
@@ -2225,19 +2089,6 @@ class LibraryViewModel internal constructor(
         }
     }
 }
-
-private data class LibraryDetailPublication(
-    val item: LibraryItemDetail,
-    val isCached: Boolean = false,
-    val fetchedAt: Long? = null,
-)
-
-private fun LibraryDetailPublication.toDetailState(): LibraryDetailState.Loaded =
-    LibraryDetailState.Loaded(
-        item = item,
-        isCached = isCached,
-        fetchedAt = fetchedAt,
-    )
 
 data class LibraryUiState(
     val availability: LibraryAvailability,
@@ -2357,6 +2208,53 @@ sealed interface LibraryDetailState {
     data class Failed(val itemId: String, val message: String) : LibraryDetailState
 }
 
+internal enum class LibraryBackAction {
+    CONFIRM_DISCARD_EDIT,
+    CANCEL_EDIT,
+    CANCEL_DELETE,
+    CLOSE_DETAIL,
+    LEAVE,
+
+    /** The request is being written to this device; leaving now would drop it. */
+    WAIT,
+}
+
+/** A request that already sits in the queue survives leaving the detail. */
+internal fun LibraryUiState.backAction(): LibraryBackAction {
+    if (edit != null) {
+        return when {
+            edit.hasUnsavedChanges -> LibraryBackAction.CONFIRM_DISCARD_EDIT
+            edit.status.allowsEditing() || edit.status is LibraryEditStatus.Saved ->
+                LibraryBackAction.CANCEL_EDIT
+            edit.status is LibraryEditStatus.Queuing -> LibraryBackAction.WAIT
+            else -> LibraryBackAction.CLOSE_DETAIL
+        }
+    }
+    if (delete != null) {
+        return when (delete.status) {
+            LibraryDeleteStatus.Confirming,
+            is LibraryDeleteStatus.ReadyToConfirm,
+            -> LibraryBackAction.CANCEL_DELETE
+            LibraryDeleteStatus.Queuing -> LibraryBackAction.WAIT
+            else -> LibraryBackAction.CLOSE_DETAIL
+        }
+    }
+    return if (detail is LibraryDetailState.None) {
+        LibraryBackAction.LEAVE
+    } else {
+        LibraryBackAction.CLOSE_DETAIL
+    }
+}
+
+/** The server no longer counts these rows, so the next page starts that many rows earlier. */
+internal fun LibraryUiState.withoutListItems(itemIds: Set<String>): LibraryUiState {
+    val remaining = items.filterNot { it.id in itemIds }
+    return copy(
+        items = remaining,
+        nextOffset = (nextOffset - (items.size - remaining.size)).coerceAtLeast(0),
+    )
+}
+
 private fun LibraryDetailState.itemIdOrNull(): String? = when (this) {
     LibraryDetailState.None -> null
     is LibraryDetailState.Loading -> itemId
@@ -2393,21 +2291,18 @@ sealed interface LibraryDeleteStatus {
     data class Failed(val requestId: String?, val message: String) : LibraryDeleteStatus
     data class Blocked(
         val requestId: String,
-        val reason: LibraryDeleteBlockReason,
+        val reason: LibraryBlockReason,
     ) : LibraryDeleteStatus
 
-    data class LoadingLatest(
-        val requestId: String,
-        val reason: LibraryDeleteBlockReason,
-    ) : LibraryDeleteStatus
+    data class LoadingLatest(val requestId: String) : LibraryDeleteStatus
 
     data class ReadyToConfirm(
         val requestId: String,
-        val reason: LibraryDeleteBlockReason,
+        val reason: LibraryBlockReason,
     ) : LibraryDeleteStatus
 }
 
-enum class LibraryDeleteBlockReason {
+enum class LibraryBlockReason {
     VERSION_CONFLICT,
     EXPIRED,
 }
@@ -2420,34 +2315,26 @@ sealed interface LibraryEditStatus {
     data class Failed(val requestId: String?, val message: String) : LibraryEditStatus
     data class Blocked(
         val requestId: String,
-        val reason: LibraryEditBlockReason,
+        val reason: LibraryBlockReason,
     ) : LibraryEditStatus
 
-    data class LoadingLatest(
-        val requestId: String,
-        val reason: LibraryEditBlockReason,
-    ) : LibraryEditStatus
+    data class LoadingLatest(val requestId: String) : LibraryEditStatus
 
     data class ReadyToConfirm(
         val requestId: String,
-        val reason: LibraryEditBlockReason,
+        val reason: LibraryBlockReason,
         val latest: LibraryItemDetail,
     ) : LibraryEditStatus
 
     data class Saved(val message: String) : LibraryEditStatus
 }
 
-enum class LibraryEditBlockReason {
-    VERSION_CONFLICT,
-    EXPIRED,
-}
-
-private fun LibraryEditStatus.allowsEditing(): Boolean =
+internal fun LibraryEditStatus.allowsEditing(): Boolean =
     this is LibraryEditStatus.Idle ||
         this is LibraryEditStatus.Invalid ||
         (this is LibraryEditStatus.Failed && requestId == null)
 
-private fun LibraryEditStatus.requestIdOrNull(): String? = when (this) {
+internal fun LibraryEditStatus.requestIdOrNull(): String? = when (this) {
     is LibraryEditStatus.Queued -> requestId
     is LibraryEditStatus.Failed -> requestId
     is LibraryEditStatus.Blocked -> requestId
@@ -2460,7 +2347,7 @@ private fun LibraryEditStatus.requestIdOrNull(): String? = when (this) {
     -> null
 }
 
-private fun LibraryDeleteStatus.requestIdOrNull(): String? = when (this) {
+internal fun LibraryDeleteStatus.requestIdOrNull(): String? = when (this) {
     is LibraryDeleteStatus.Queued -> requestId
     is LibraryDeleteStatus.Failed -> requestId
     is LibraryDeleteStatus.Blocked -> requestId
@@ -2508,26 +2395,42 @@ private fun OutboxEntry.libraryItemDeleteIdOrNull(): String? {
 }
 
 private fun OutboxEntry.itemDeleteExpectedVersionOrNull(): Long? = runCatching {
-    val payload = Json.parseToJsonElement(payloadJson).jsonObject
-    if (payload.keys != setOf("expected_version")) return@runCatching null
-    val value = payload["expected_version"] as? JsonPrimitive ?: return@runCatching null
-    value.takeUnless(JsonPrimitive::isString)?.content?.toLongOrNull()?.takeIf { it > 0L }
+    requireItemDeleteExpectedVersion(Json.parseToJsonElement(payloadJson).jsonObject)
 }.getOrNull()
 
-private fun OutboxEntry.failureMessage(): String = when (errorCode) {
+/** Null once the deletion is saved; its receipt then decides what the screen shows. */
+private fun OutboxEntry.deleteStatusOrNull(): LibraryDeleteStatus? = when (state) {
+    OutboxState.PENDING,
+    OutboxState.RUNNING,
+    OutboxState.RETRY,
+    OutboxState.WAITING_LOGIN,
+    -> LibraryDeleteStatus.Queued(requestId)
+
+    OutboxState.FAILED -> LibraryDeleteStatus.Failed(requestId, failureMessage())
+    OutboxState.CONFLICT ->
+        LibraryDeleteStatus.Blocked(requestId, LibraryBlockReason.VERSION_CONFLICT)
+    OutboxState.EXPIRED -> LibraryDeleteStatus.Blocked(requestId, LibraryBlockReason.EXPIRED)
+    OutboxState.SAVED -> null
+}
+
+private fun libraryErrorMessage(code: String?): String? = when (code) {
     "VERSION_CONFLICT" -> "변경 충돌이 발생했어요. 최신 내용을 확인해 주세요."
     "BETA_ACCESS_REQUIRED" -> "이 계정은 아직 베타 이용 승인을 받지 못했어요."
     "ACCOUNT_DELETING" -> "계정 삭제가 진행 중이라 보관함을 사용할 수 없어요."
     "ITEM_NOT_FOUND" -> "보관한 링크를 찾지 못했어요. 목록을 새로고침해 주세요."
-    "INVALID_BODY", "INVALID_REQUEST_BODY" -> "보관할 내용을 서버가 받지 못했어요. 입력 내용을 확인해 주세요."
+    "INVALID_BODY" -> "보관할 내용을 서버가 받지 못했어요. 입력 내용을 확인해 주세요."
     "ITEM_LIMIT_REACHED" -> "보관 가능한 링크 수를 모두 사용했어요."
     "IDEMPOTENCY_MISMATCH" -> "이전 요청과 내용이 달라 저장하지 않았어요."
     "ITEM_DELETED" -> "이미 삭제된 링크는 다시 처리할 수 없어요."
     "RATE_LIMITED" -> "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
     "DEPENDENCY_UNAVAILABLE" -> "서버가 일시적으로 요청을 처리할 수 없어요. 다시 시도해 주세요."
-    else -> errorMessage?.takeIf(String::isNotBlank)
-        ?: "서버 저장에 실패했어요. 내용을 확인한 뒤 다시 시도해 주세요."
+    else -> null
 }
+
+private fun OutboxEntry.failureMessage(): String =
+    libraryErrorMessage(if (errorCode == "INVALID_REQUEST_BODY") "INVALID_BODY" else errorCode)
+        ?: errorMessage?.takeIf(String::isNotBlank)
+        ?: "서버 저장에 실패했어요. 내용을 확인한 뒤 다시 시도해 주세요."
 
 private fun Throwable.localQueueMessage(): String =
     (this as? AccountClientException)?.safeLibraryMessage()
@@ -2541,17 +2444,7 @@ private fun Throwable.detailMessage(): String =
     (this as? AccountClientException)?.safeLibraryMessage()
         ?: "상세 정보를 읽지 못했어요. 다시 시도해 주세요."
 
-private fun AccountClientException.safeLibraryMessage(): String = when (code) {
-    "BETA_ACCESS_REQUIRED" -> "이 계정은 아직 베타 이용 승인을 받지 못했어요."
-    "ACCOUNT_DELETING" -> "계정 삭제가 진행 중이라 보관함을 사용할 수 없어요."
-    "ITEM_NOT_FOUND" -> "보관한 링크를 찾지 못했어요. 목록을 새로고침해 주세요."
-    "VERSION_CONFLICT" -> "변경 충돌이 발생했어요. 최신 내용을 확인해 주세요."
-    "INVALID_BODY" -> "보관할 내용을 서버가 받지 못했어요. 입력 내용을 확인해 주세요."
-    "ITEM_LIMIT_REACHED" -> "보관 가능한 링크 수를 모두 사용했어요."
-    "IDEMPOTENCY_MISMATCH" -> "이전 요청과 내용이 달라 저장하지 않았어요."
-    "ITEM_DELETED" -> "이미 삭제된 링크는 다시 처리할 수 없어요."
-    "RATE_LIMITED" -> "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
-    "DEPENDENCY_UNAVAILABLE" -> "서버가 일시적으로 요청을 처리할 수 없어요. 다시 시도해 주세요."
+private fun AccountClientException.safeLibraryMessage(): String = libraryErrorMessage(code) ?: when (code) {
     "INVALID_QUERY", "INVALID_PATH", "INVALID_METHOD", "INVALID_REQUEST_ID",
     "INVALID_REQUEST_BODY",
     -> "보관함 요청이 올바르지 않아요."
@@ -2564,7 +2457,6 @@ internal data class LibraryDeleteOperation(
     val ownerId: String,
     val itemId: String,
     val requestId: String,
-    val expectedVersion: Long,
     val body: String,
 )
 
@@ -2574,15 +2466,10 @@ internal fun prepareLibraryDelete(
     requestId: String,
     expectedVersion: Long,
 ): LibraryDeleteOperation {
-    require(ownerId.isNotBlank()) { "Owner ID must not be blank." }
-    require(itemId.isCanonicalUuid()) { "Item ID must be a UUID." }
-    require(requestId.isCanonicalUuid()) { "Request ID must be a UUID." }
-    require(expectedVersion > 0L) { "Expected version must be positive." }
     return LibraryDeleteOperation(
         ownerId = ownerId,
         itemId = itemId,
         requestId = requestId,
-        expectedVersion = expectedVersion,
         body = JsonObject(
             mapOf("expected_version" to JsonPrimitive(expectedVersion)),
         ).toString(),
@@ -2656,14 +2543,8 @@ internal fun shouldApplyLibraryDeleteReceipt(
         receiptItemId == ownedItemId
 
 internal fun shouldAcknowledgeLibraryDeleteReceipt(
-    receiptRequestId: String,
-    receiptItemId: String?,
-    appliedItemId: String?,
     hasLiveRequestOwner: Boolean,
 ): Boolean =
-    receiptRequestId.isNotBlank() &&
-        receiptItemId != null &&
-        receiptItemId == appliedItemId &&
         !hasLiveRequestOwner
 
 private fun String.isCanonicalUuid(): Boolean = runCatching {

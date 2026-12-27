@@ -38,8 +38,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -90,14 +90,13 @@ import com.linkvault.app.library.codePointLength
 import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
+import com.linkvault.app.ui.LoadingMessage
 import com.linkvault.app.ui.ScreenTitle
 import com.linkvault.app.ui.StatusMessage
-import java.text.DateFormat
+import com.linkvault.app.ui.formatCachedAt
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.ZoneId
-import java.util.Date
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -193,7 +192,7 @@ fun DiscoveryScreen(
 
         when (val availability = state.availability) {
             DiscoveryAvailability.Checking -> discoverySection("checking") {
-                DiscoveryLoading("로그인 계정을 확인하고 있어요.")
+                LoadingMessage("로그인 계정을 확인하고 있어요.")
             }
             is DiscoveryAvailability.SignInRequired -> discoverySection("sign-in") {
                 SignInRequiredContent(
@@ -393,22 +392,17 @@ private fun SearchControls(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        OutlinedButton(
+            onClick = { showFilters = true },
+            modifier = Modifier.heightIn(min = 48.dp),
+            shape = MaterialTheme.shapes.small,
+            contentPadding = PaddingValues(horizontal = 12.dp),
         ) {
-            OutlinedButton(
-                onClick = { showFilters = true },
-                modifier = Modifier.heightIn(min = 48.dp),
-                shape = MaterialTheme.shapes.small,
-                contentPadding = PaddingValues(horizontal = 12.dp),
-            ) {
-                val count = filters.activeFilterCount()
-                Text(
-                    text = if (count == 0) "필터" else "필터 $count",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
+            val count = filters.activeFilterCount()
+            Text(
+                text = if (count == 0) "필터" else "필터 $count",
+                style = MaterialTheme.typography.labelLarge,
+            )
         }
         SelectedFilters(
             state = state,
@@ -479,21 +473,7 @@ internal fun SearchFilterSheet(
                 .fillMaxHeight(0.92f)
                 .testTag("search-filter-sheet"),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "검색 필터",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                TextButton(onClick = onDismiss) { Text("닫기") }
-            }
-            HorizontalDivider()
+            SheetHeader("검색 필터", onDismiss)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -677,9 +657,7 @@ private fun DateFilterField(
     )
     if (showPicker) {
         val initialMillis = remember(value) {
-            runCatching {
-                LocalDate.parse(value.trim()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-            }.getOrNull()
+            datePickerInitialMillis(value, DatePickerDefaults.YearRange)
         }
         val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
         DatePickerDialog(
@@ -856,7 +834,6 @@ private fun ToggleRow(
     }
 }
 
-/** A non-list block of the search screen, spaced like the old column layout. */
 private fun LazyListScope.discoverySection(
     key: String,
     content: @Composable () -> Unit,
@@ -897,7 +874,7 @@ private fun LazyListScope.searchResultItems(
 
     when {
         state.isSearchLoading && state.items.isEmpty() -> discoverySection("results-loading") {
-            DiscoveryLoading("항목을 찾고 있어요.")
+            LoadingMessage("항목을 찾고 있어요.")
         }
         state.searchError != null && state.items.isEmpty() -> discoverySection("results-failure") {
             SearchFailure(state.searchError, onRetry)
@@ -937,7 +914,7 @@ private fun LazyListScope.searchResultItems(
             }
             if (state.isSearchLoading) {
                 discoverySection("results-more-loading") {
-                    DiscoveryLoading("다음 결과를 불러오고 있어요.")
+                    LoadingMessage("다음 결과를 불러오고 있어요.")
                 }
             } else if (state.hasMore && state.searchError == null) {
                 discoverySection("results-load-more") {
@@ -1066,21 +1043,7 @@ private fun CategoryManagementSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(0.92f),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "분류 관리",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                TextButton(onClick = onDismiss) { Text("닫기") }
-            }
-            HorizontalDivider()
+            SheetHeader("분류 관리", onDismiss)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -1128,7 +1091,7 @@ private fun CategoryManagement(
         }
         if (state.isShowingCachedCategories) {
             Text(
-                text = "최신이 아닐 수 있는 마지막 확인 분류 목록 · ${state.categoriesFetchedAt?.let(::formatCachedAt) ?: "동기화 시각 확인 불가"}",
+                text = "최신이 아닐 수 있는 마지막 확인 분류 목록 · ${state.categorySnapshotFetchedAt?.let(::formatCachedAt) ?: "동기화 시각 확인 불가"}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1186,7 +1149,7 @@ private fun CategoryManagement(
         }
 
         if (state.isCategoriesLoading && state.categories.isEmpty()) {
-            DiscoveryLoading("서버에서 분류를 불러오고 있어요.")
+            LoadingMessage("서버에서 분류를 불러오고 있어요.")
         } else {
             Text("분류 ${state.categoryCount}개 · 미분류 항목 ${state.unclassifiedCount}개")
             state.categories.forEach { category ->
@@ -1463,23 +1426,17 @@ private fun AliasDisclosureDialog(
     onDismiss: () -> Unit,
 ) {
     if (disclosure is DiscoveryAliasDisclosure.None) return
-    val itemId = when (disclosure) {
-        is DiscoveryAliasDisclosure.Loading -> disclosure.itemId
-        is DiscoveryAliasDisclosure.Loaded -> disclosure.detail.itemId
-        is DiscoveryAliasDisclosure.Failed -> disclosure.itemId
-        DiscoveryAliasDisclosure.None -> return
-    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("일치 표현 확인") },
         text = {
             when (disclosure) {
-                is DiscoveryAliasDisclosure.Loading -> DiscoveryLoading("서버에서 실제 일치 표현을 확인하고 있어요.")
+                is DiscoveryAliasDisclosure.Loading -> LoadingMessage("서버에서 실제 일치 표현을 확인하고 있어요.")
                 is DiscoveryAliasDisclosure.Failed -> Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(disclosure.message, color = MaterialTheme.colorScheme.error)
-                    Button(onClick = { onRetry(itemId) }) { Text("다시 확인") }
+                    Button(onClick = { onRetry(disclosure.itemId) }) { Text("다시 확인") }
                 }
                 is DiscoveryAliasDisclosure.Loaded -> Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1504,14 +1461,22 @@ private fun AliasDisclosureDialog(
 }
 
 @Composable
-private fun DiscoveryLoading(message: String) {
+private fun SheetHeader(title: String, onDismiss: () -> Unit) {
     Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 12.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        CircularProgressIndicator(modifier = Modifier.size(22.dp))
-        StatusMessage(message)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        TextButton(onClick = onDismiss) { Text("닫기") }
     }
+    HorizontalDivider()
 }
 
 private fun sourceDisplayName(source: String?): String = when (source) {
@@ -1522,16 +1487,14 @@ private fun sourceDisplayName(source: String?): String = when (source) {
     else -> "확인 중"
 }
 
-private fun aliasFieldDisplayName(field: String): String = when (field) {
+internal fun aliasFieldDisplayName(field: String): String = when (field) {
     "user_title" -> "사용자 제목"
     "fetched_title" -> "가져온 제목"
-    "shared_text" -> "공유 텍스트"
+    "shared" -> "공유 텍스트"
     "description" -> "설명"
-    "body_text" -> "본문"
+    "body" -> "본문"
     "note" -> "나중에 찾을 메모"
-    "ocr_text" -> "이미지 글자"
-    "categories" -> "분류"
-    "url" -> "URL"
+    "ocr" -> "이미지 글자"
     else -> "일치 표현"
 }
 
@@ -1553,9 +1516,6 @@ private fun categoryQueueMessage(state: OutboxState): String = when (state) {
     OutboxState.SAVED -> "서버 저장 완료 · 반영 확인 중"
 }
 
-private fun formatCachedAt(timestamp: Long): String =
-    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(timestamp))
-
 private fun DiscoveryFilterInput.activeFilterCount(): Int =
     listOf(
         categoryId != null || unclassified,
@@ -1566,15 +1526,12 @@ private fun DiscoveryFilterInput.activeFilterCount(): Int =
         needsCues,
     ).count { it }
 
-private fun DiscoveryUiState.filtersAreValid(): Boolean = runCatching {
+private fun DiscoveryUiState.filtersAreValid(): Boolean =
     prepareDiscoveryQuery(filters, ZoneId.of(displayZoneId)) is DiscoveryQueryPreparation.Valid
-}.getOrDefault(false)
 
 private fun DiscoveryUiState.hasUnappliedSearchChanges(): Boolean {
     val applied = appliedQuery ?: return false
-    val prepared = runCatching {
-        prepareDiscoveryQuery(filters, ZoneId.of(displayZoneId))
-    }.getOrNull()
+    val prepared = prepareDiscoveryQuery(filters, ZoneId.of(displayZoneId))
     return prepared !is DiscoveryQueryPreparation.Valid ||
         prepared.snapshot.queryKey != applied.queryKey
 }

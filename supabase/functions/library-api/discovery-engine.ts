@@ -1,6 +1,8 @@
 import rules from "./rules.json" with { type: "json" };
 import {
   activeFields,
+  aliases,
+  compounds,
   hasTerm,
   norm,
   type TopicField,
@@ -8,31 +10,20 @@ import {
   topicText,
 } from "./item-preparation.ts";
 
-interface AliasRule {
-  id: string;
-  forms: string[];
-}
-
 interface CategoryRule {
   id: string;
-  name: string;
   strong: string[][];
   weak: string[][];
 }
 
 interface RulesConfig {
   version: string;
-  search_version: string;
   threshold: number;
   max_auto: number;
   categories: CategoryRule[];
-  aliases: AliasRule[];
-  compounds: Record<string, string[]>;
 }
 
 const config = rules as RulesConfig;
-const aliases = config.aliases;
-const compounds = config.compounds;
 
 export type DiscoverySnapshot = Partial<
   Record<TopicField, string | null | undefined>
@@ -90,20 +81,7 @@ export interface ClassificationExplanation {
   expression: string;
 }
 
-export interface DiscoveryRulesMetadata {
-  rules_version: string;
-  search_version: string;
-  categories: Array<{
-    code: string;
-    name: string;
-    rules: Array<{ id: string; expressions: string[] }>;
-  }>;
-  aliases: Array<{ concept_id: string; expressions: string[] }>;
-}
-
 export class QueryLimitError extends Error {
-  readonly code = "QUERY_LIMIT";
-
   constructor() {
     super("QUERY_LIMIT");
     this.name = "QueryLimitError";
@@ -346,25 +324,4 @@ function classificationFields(
       topicText(norm(snapshot[field]), field),
     ]),
   ) as Record<TopicField, string>;
-}
-
-export function getRulesMetadata(): DiscoveryRulesMetadata {
-  return {
-    rules_version: config.version,
-    search_version: config.search_version,
-    categories: config.categories.map((category) => ({
-      code: category.id,
-      name: category.name,
-      rules: (["strong", "weak"] as const).flatMap((strength) =>
-        category[strength].map((expressions, index) => ({
-          id: `${category.id}:${strength}:${index}`,
-          expressions: [...expressions],
-        }))
-      ),
-    })),
-    aliases: aliases.map((alias) => ({
-      concept_id: alias.id,
-      expressions: [...alias.forms],
-    })),
-  };
 }

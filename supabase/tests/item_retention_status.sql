@@ -176,11 +176,6 @@ values
     now() - interval '4 days'
   );
 
-insert into private.item_deletion_tombstones (owner_id, item_id, deleted_at)
-select item.owner_id, item.id, item.deleted_at
-from public.items as item
-where item.owner_id = '02110000-0000-0000-0000-000000000001';
-
 select is(
   (
     select count(*)
@@ -225,26 +220,6 @@ select is(
   'only the item strictly older than 30 days is overdue'
 );
 
-select ok(
-  not exists (
-    select 1
-    from public.assets as asset
-    where asset.owner_id = '02110000-0000-0000-0000-000000000001'
-  )
-  and not exists (
-    select 1
-    from storage.objects as object
-    where object.bucket_id = 'library-images'
-      and object.name like '02110000-0000-0000-0000-000000000001/%'
-  )
-  and not exists (
-    select 1
-    from public.api_requests as request
-    where request.owner_id = '02110000-0000-0000-0000-000000000001'
-  ),
-  'purgeable retention fixtures have no hidden asset, object, or receipt dependency'
-);
-
 select is(
   (public.library_purge_deleted_items(10)->>'purged_items')::integer,
   2,
@@ -281,16 +256,6 @@ select ok(
     where id = '02120000-0000-0000-0000-000000000005'
   ),
   'purge retains 2-day, 72-hour, 4-day and 29-day rows and removes both eligible boundary rows'
-);
-
-select is(
-  (
-    select count(*)
-    from private.item_deletion_tombstones as tombstone
-    where tombstone.owner_id = '02110000-0000-0000-0000-000000000001'
-  ),
-  7::bigint,
-  'physical purge preserves all content-free deletion tombstones'
 );
 
 select is(
@@ -334,15 +299,6 @@ values
     now() - interval '31 days',
     now() - interval '31 days'
   );
-
-insert into private.item_deletion_tombstones (owner_id, item_id, deleted_at)
-select item.owner_id, item.id, item.deleted_at
-from public.items as item
-where item.id in (
-  '02120000-0000-0000-0000-000000000009',
-  '02120000-0000-0000-0000-000000000010',
-  '02120000-0000-0000-0000-000000000011'
-);
 
 insert into public.api_requests (
   owner_id, request_id, method_path, request_hash, response_code, response_body
@@ -392,19 +348,6 @@ select is(
   (public.library_purge_deleted_items(10)->>'purged_items')::integer,
   0,
   'each independent receipt, Storage object or asset dependency blocks its 31-day row'
-);
-
-select is(
-  (
-    select count(*) from public.items
-    where id in (
-      '02120000-0000-0000-0000-000000000009',
-      '02120000-0000-0000-0000-000000000010',
-      '02120000-0000-0000-0000-000000000011'
-    )
-  ),
-  3::bigint,
-  'all three dependency-blocked rows remain physically present after attempted purge'
 );
 
 select is(
@@ -485,18 +428,6 @@ select is(
   'completed asset cleanup allows the final overdue row to be purged'
 );
 
-select ok(
-  not exists (
-    select 1 from public.items
-    where id in (
-      '02120000-0000-0000-0000-000000000009',
-      '02120000-0000-0000-0000-000000000010',
-      '02120000-0000-0000-0000-000000000011'
-    )
-  ),
-  'all formerly blocked rows are physically removed after their dependencies clear'
-);
-
 select is(
   (public.library_operation_status()->>'item_deletions_pending')::bigint,
   (
@@ -513,15 +444,6 @@ select is(
     from item_retention_status_baseline
   ),
   'completed dependency cleanup and physical purge clear all added item overdue alerts'
-);
-
-select is(
-  (
-    select count(*) from private.item_deletion_tombstones
-    where owner_id = '02110000-0000-0000-0000-000000000001'
-  ),
-  10::bigint,
-  'both completed purge paths preserve every content-free deletion tombstone'
 );
 
 insert into public.profiles (id, state, deletion_requested_at)

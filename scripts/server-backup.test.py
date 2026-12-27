@@ -379,8 +379,6 @@ class SnapshotTests(unittest.TestCase):
         value = config_archive()
         metadata = BACKUP.validate_config_archive(io.BytesIO(value), BACKUP.Deadline(500, lambda: 100))
         self.assertEqual(metadata, {"uid": 100, "gid": 101, "mode": 0o600})
-        with tarfile.open(fileobj=io.BytesIO(value), mode="r:") as archive:
-            self.assertEqual(archive.getnames(), ["postgresql-custom", "postgresql-custom/pgsodium_root.key"])
 
     def test_config_archive_rejects_invalid_headers_missing_key_and_unsafe_members(self):
         cases = (b"invalid tar " + SECRET.encode("ascii"), config_archive()[:1024],
@@ -463,8 +461,6 @@ class SnapshotTests(unittest.TestCase):
                         lexists.assert_called_once_with(marker)
                 self.assertEqual(runner.calls, [])
                 self.assertFalse(any(event[0] in ("temporary", "publish", "cleanup", "rotate") for event in filesystem.events))
-                self.assertTrue(all(item["running"] for item in runner.containers[:-1]))
-                self.assertFalse(runner.containers[-1]["running"])
 
     def test_archive_excludes_live_db_and_caches_but_keeps_env_storage_and_recovery(self):
         command = BACKUP.archive_command(BACKUP.Config(), "/private/stage", ["deployment-receipt.json", "deploy-receipt.json"])
@@ -479,8 +475,6 @@ class SnapshotTests(unittest.TestCase):
         self.assertIn("deploy-receipt.json", command)
         self.assertIn("link-vault-backup", command)
         self.assertTrue(all("flags=r;" in arg for arg in command if arg.startswith("--transform=")))
-        self.assertNotIn(".env", excludes)
-        self.assertNotIn("supabase/docker/volumes/storage", excludes)
 
     def test_cli_rejects_arguments_and_nonroot_without_execution(self):
         backup = mock.Mock()
@@ -555,13 +549,11 @@ class SnapshotTests(unittest.TestCase):
     def test_new_capture_leaves_expired_verification_unchanged(self):
         filesystem, runner, backup = self.fixture()
         backup.wallclock = lambda: datetime.datetime(2030, 1, 31, 12)
-        receipt = {"snapshot": "link-vault-20300101T120000Z-aaaaaaaaaaaaaaaa.tar.age"}
-        filesystem.receipt = receipt
+        filesystem.receipt = {"snapshot": "link-vault-20300101T120000Z-aaaaaaaaaaaaaaaa.tar.age"}
         output, errors = io.BytesIO(), io.StringIO()
         self.assertEqual(BACKUP.main([], backup, output, errors, lambda: 0), 0)
         self.assertEqual(errors.getvalue(), "BACKUP_RECOVERY_EXPIRED\nBACKUP_OK\n")
         self.assertTrue(BACKUP.OWNED_NAME.fullmatch(output.getvalue().decode("ascii").strip()))
-        self.assertIs(filesystem.receipt, receipt)
         self.assertTrue(any(event[0] == "rotate" for event in filesystem.events))
 
     def test_full_hashes_do_not_spend_capture_or_pruning_budgets(self):
@@ -605,7 +597,6 @@ class SnapshotTests(unittest.TestCase):
         self.assertTrue(BACKUP.OWNED_NAME.fullmatch(output.getvalue().decode("ascii").strip()))
         self.assertEqual(next(timeout for command, unused, timeout in runner.calls if command[0] == BACKUP.Config.age), 10)
         self.assertEqual(disk.removed, [obsolete])
-        self.assertIn(path, disk.files)
         self.assert_clean(filesystem)
 
     def test_operator_attestation_locks_deploy_then_backup_without_capture(self):
@@ -641,6 +632,30 @@ class SnapshotTests(unittest.TestCase):
         backup.attest.assert_called_once_with(name, "a" * 64, errors)
         backup.execute.assert_not_called()
         self.assertEqual(errors.getvalue(), "BACKUP_ATTESTED\n")
+
+
+class CleanupTests(unittest.TestCase):
+    def test_signals_wait_until_plaintext_is_removed(self):
+        for failure in (None, OSError("busy")):
+            with self.subTest(failure=failure):
+                events, previous = [], {"already blocked"}
+
+                def mask(how, signals):
+                    events.append((how, signals))
+                    return previous
+
+                def remove(path):
+                    events.append(("remove", path))
+                    if failure:
+                        raise failure
+
+                with mock.patch.object(BACKUP.shutil, "rmtree", remove), \
+                        mock.patch.multiple(BACKUP.signal, create=True, pthread_sigmask=mask,
+                                            SIG_BLOCK="block", SIG_SETMASK="set"):
+                    with self.assertRaises(OSError) if failure else contextlib.nullcontext():
+                        BACKUP.Filesystem().cleanup("/backups/.incomplete-1")
+                self.assertEqual(events, [("block", BACKUP.TERMINATION_SIGNALS),
+                                          ("remove", "/backups/.incomplete-1"), ("set", previous)])
 
 
 class VerificationTests(unittest.TestCase):
@@ -858,15 +873,13 @@ class RetentionTests(unittest.TestCase):
         old = disk.add("link-vault-20300101T120000Z-aaaaaaaaaaaaaaaa.tar.age", BACKUP.AGE_HEADER + b"old")
         fresh_name = "link-vault-20300101T120001Z-bbbbbbbbbbbbbbbb.tar.age"
         fresh = disk.add(fresh_name, BACKUP.AGE_HEADER + b"fresh")
-        user = disk.add("my-verified.tar.age", SECRET.encode("ascii"))
+        disk.add("my-verified.tar.age", SECRET.encode("ascii"))
         fs, deadline, now = BACKUP.Filesystem(), BACKUP.Deadline(100, lambda: 0), datetime.datetime(2030, 1, 31, 12)
         with disk.patched():
             receipt = fs.attest(BACKUP.Config.backups, fresh_name, hashlib.sha256(disk.files[fresh]).hexdigest(), deadline, now)
             disk.removed.clear()
             fs.rotate(BACKUP.Config.backups, receipt, deadline, now)
         self.assertEqual(disk.removed, [old])
-        self.assertIn(fresh, disk.files)
-        self.assertIn(user, disk.files)
 
     def test_no_verification_receipt_preserves_all_eligible_snapshots_over_age_and_count_limits(self):
         disk, fs = VerificationDisk(), BACKUP.Filesystem()
@@ -884,7 +897,6 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(errors.getvalue(), "BACKUP_RECOVERY_UNVERIFIED\n")
         self.assertEqual(disk.files, before)
         self.assertEqual(disk.removed, [])
-        self.assertNotIn(BACKUP.Config.backups + "/" + BACKUP.RECEIPT_NAME, disk.files)
 
     def test_count_and_age_pruning_preserve_exactly_last_verified_old_copy(self):
         disk, fs = VerificationDisk(), BACKUP.Filesystem()

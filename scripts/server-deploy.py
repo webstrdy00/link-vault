@@ -23,6 +23,7 @@ import tempfile
 import time
 import urllib.request
 import uuid
+import zlib
 
 
 ROOT = Path("/opt/link-vault")
@@ -157,7 +158,7 @@ def validate_archive(compressed, commit=None):
         if not any(name.startswith(MIGRATIONS + "/") for name in files):
             fail("ARCHIVE_REQUIRED_FILES_MISSING")
         return files, directories
-    except (OSError, EOFError, ValueError, tarfile.TarError):
+    except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error):
         fail("ARCHIVE_INVALID")
 
 
@@ -535,8 +536,6 @@ def write_document(path, document):
 
 
 def write_receipt(path, commit, migrations, status, previous_commit):
-    if not re.fullmatch(r"[0-9a-f]{40}", previous_commit):
-        fail("DEPLOY_APPLICATION_IDENTITY_UNRESOLVED")
     document = {"commit": commit, "status": status,
                 "previous_commit": previous_commit,
                 "migration_hashes": {version: {"name": item["name"],
@@ -622,8 +621,7 @@ def deployment_import_map(files, current):
                             object_pairs_hook=unique_object)
         imports = config["imports"]
         if (not isinstance(imports, dict) or not imports
-                or any(not isinstance(key, str) or not isinstance(value, str)
-                       for key, value in imports.items())):
+                or any(not isinstance(value, str) for value in imports.values())):
             fail("DEPLOY_IMPORT_MAP_INVALID")
         # This stack's deno.jsonc is plain JSON; never rewrite unparsed JSONC.
         document = json.loads(current.decode("utf-8"), object_pairs_hook=unique_object)
@@ -661,7 +659,7 @@ def activate_functions(release, functions, import_map, stack, health):
             restart_functions(stack)
             if not health():
                 fail("DEPLOY_HEALTH_FAILED")
-        except Exception as error:
+        except BaseException as error:  # Ctrl+C must also restore the previous version.
             try:
                 if old_app.exists():
                     if live.exists():
@@ -670,7 +668,7 @@ def activate_functions(release, functions, import_map, stack, health):
                 if old_map.exists():
                     os.replace(str(old_map), str(global_map))
                 restart_functions(stack)
-            except Exception:
+            except BaseException:
                 cleanup = False
                 fail("DEPLOY_API_RESTORE_FAILED_MIGRATIONS_MAY_PERSIST")
             if isinstance(error, DeployError) and error.code == "DEPLOY_HEALTH_FAILED":

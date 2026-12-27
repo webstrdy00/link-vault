@@ -1,4 +1,4 @@
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import { Readable } from "node:stream";
 import {
   fetchMetadataWithAdapters,
@@ -10,7 +10,6 @@ import {
   type MetadataTransportResponse,
   ownUndiciMetadataResponse,
   parseRetryAfter,
-  productionMetadataDnsResolver,
   productionMetadataTransport,
   type ResolvedAddress,
 } from "./metadata-engine.ts";
@@ -84,8 +83,6 @@ function fakeAdapters(
   dns: MetadataDnsResolver = new FakeDns(),
   timeoutMs = 10_000,
 ): MetadataAdapters {
-  assert(typeof productionMetadataDnsResolver.resolve === "function");
-  assert(typeof productionMetadataTransport.request === "function");
   return { dns, transport, now: () => CHECKED_AT, timeoutMs };
 }
 
@@ -114,23 +111,6 @@ async function* byteStream(chunks: Uint8Array[]): AsyncIterable<Uint8Array> {
   }
 }
 
-async function metadataFailure(
-  operation: Promise<unknown>,
-): Promise<MetadataFetchFailure> {
-  try {
-    await operation;
-  } catch (error) {
-    assert(error instanceof MetadataFetchFailure);
-    return error;
-  }
-  throw new Error("Expected metadata fetch to fail.");
-}
-
-Deno.test("production metadata DNS and pinned HTTP/HTTPS transport adapters exist", () => {
-  assert(typeof productionMetadataDnsResolver.resolve === "function");
-  assert(typeof productionMetadataTransport.request === "function");
-});
-
 Deno.test("production pinned transport validates addresses and owns body lifetime", async () => {
   for (const protocol of ["http:", "https:"]) {
     for (
@@ -141,17 +121,15 @@ Deno.test("production pinned transport validates addresses and owns body lifetim
         [PUBLIC_V4, { address: "10.0.0.1", family: 4 as const }],
       ]
     ) {
-      let rejected = false;
-      try {
-        await productionMetadataTransport.request({
-          url: new URL(`${protocol}//example.com/post`),
-          addresses,
-          signal: new AbortController().signal,
-        });
-      } catch (error) {
-        rejected = error instanceof TypeError;
-      }
-      assertEquals(rejected, true);
+      await assertRejects(
+        () =>
+          productionMetadataTransport.request({
+            url: new URL(`${protocol}//example.com/post`),
+            addresses,
+            signal: new AbortController().signal,
+          }),
+        TypeError,
+      );
     }
   }
 
@@ -797,6 +775,88 @@ Deno.test("general HTML encodings can supply metadata within the same resource l
   assertEquals(result.metadata_state, "ready");
 });
 
+Deno.test("a missing header charset falls back to the BOM and then the meta declaration", async () => {
+  // "한국 맛집" in EUC-KR.
+  const eucKr = [0xc7, 0xd1, 0xb1, 0xb9, 0x20, 0xb8, 0xc0, 0xc1, 0xfd];
+  const page = (head: string, title: Uint8Array | number[]) =>
+    new Uint8Array([
+      ...encoder.encode(`<html><head>${head}<title>`),
+      ...title,
+      ...encoder.encode("</title></head></html>"),
+    ]);
+  const korean = encoder.encode("한국 맛집");
+  const cases = [
+    page('<meta charset="euc-kr">', eucKr),
+    page(
+      '<meta http-equiv="Content-Type" content="text/html; charset=ks_c_5601-1987">',
+      eucKr,
+    ),
+    page('<meta charset="utf-8">', korean),
+    page('<!-- <meta charset="euc-kr"> -->', korean),
+    page('<meta charset="utf-16">', korean),
+    page('<meta charset="not-a-charset">', korean),
+    new Uint8Array([
+      0xef,
+      0xbb,
+      0xbf,
+      ...page('<meta charset="euc-kr">', korean),
+    ]),
+  ];
+  for (const bytes of cases) {
+    const result = await fetchMetadataWithAdapters(
+      "https://example.com/article",
+      fakeAdapters(
+        new FakeTransport([
+          response(200, [bytes], { "content-type": "text/html" }),
+        ]),
+      ),
+    );
+    assertEquals(result.fetched_title, "한국 맛집");
+  }
+});
+
+Deno.test("NUL characters are dropped and non-standard refusals end without a retry", async () => {
+  const withNul = await fetchMetadataWithAdapters(
+    "https://example.com/article",
+    fakeAdapters(
+      new FakeTransport([
+        htmlResponse(
+          '<title>공개\0 글</title><meta name="description" content="읽을 수\0 있는 설명">',
+        ),
+      ]),
+    ),
+  );
+  assertEquals(withNul.fetched_title, "공개 글");
+  assertEquals(withNul.description?.includes("\0"), false);
+
+  const refused = await fetchMetadataWithAdapters(
+    "https://example.com/article",
+    fakeAdapters(new FakeTransport([response(999)])),
+  );
+  assertEquals(refused.metadata_state, "partial");
+  assertEquals(refused.extraction_meta.error_code, "ACCESS_DENIED");
+});
+
+Deno.test("a login box beside a public article does not hide its metadata", async () => {
+  const loginBox =
+    '<form action="/login"><input name="id"><input type="password"></form>';
+  const meta =
+    '<meta property="og:title" content="동네 맛집 후기"><meta property="og:description" content="누구나 읽는 글입니다">';
+  for (
+    const html of [
+      `${meta}<meta property="og:type" content="article">${loginBox}`,
+      `${meta}${loginBox}<article>본문</article>`,
+    ]
+  ) {
+    const result = await fetchMetadataWithAdapters(
+      "https://example.com/article",
+      fakeAdapters(new FakeTransport([htmlResponse(html)])),
+    );
+    assertEquals(result.metadata_state, "ready");
+    assertEquals(result.fetched_title, "동네 맛집 후기");
+  }
+});
+
 Deno.test("content-length and streamed body enforce the decimal two MB boundary", async () => {
   const headerRejected = await fetchMetadataWithAdapters(
     "https://blog.naver.com/declared-large",
@@ -1152,7 +1212,6 @@ Deno.test("three validated redirects may cross public hosts and HTTP/HTTPS bound
     "https:",
     "http:",
   ]);
-  assertEquals(transport.calls.length, 4);
 });
 
 Deno.test("redirect length budgets use raw Location scalars rather than expanded or prefixed URLs", async () => {
@@ -1289,33 +1348,34 @@ Deno.test("the total deadline throws one typed retryable timeout without refetch
   const transport = new FakeTransport([
     () => new Promise<MetadataTransportResponse>(() => {}),
   ]);
-  const error = await metadataFailure(fetchMetadataWithAdapters(
-    "https://blog.naver.com/slow",
-    fakeAdapters(transport, new FakeDns(), 1),
-  ));
+  const error = await assertRejects(() =>
+    fetchMetadataWithAdapters(
+      "https://blog.naver.com/slow",
+      fakeAdapters(transport, new FakeDns(), 1),
+    ), MetadataFetchFailure);
 
   assertEquals(error.code, "METADATA_TIMEOUT");
-  assertEquals(error.retryable, true);
   assertEquals(error.retryAfterSeconds, null);
   assertEquals(transport.calls.length, 1);
 });
 
 Deno.test("DNS and upstream failures use the typed retryable network code", async () => {
-  const dnsFailure = await metadataFailure(fetchMetadataWithAdapters(
-    "https://blog.naver.com/dns-failure",
-    fakeAdapters(
-      new FakeTransport([]),
-      new FakeDns({ "blog.naver.com": new Error("resolver unavailable") }),
-    ),
-  ));
+  const dnsFailure = await assertRejects(() =>
+    fetchMetadataWithAdapters(
+      "https://blog.naver.com/dns-failure",
+      fakeAdapters(
+        new FakeTransport([]),
+        new FakeDns({ "blog.naver.com": new Error("resolver unavailable") }),
+      ),
+    ), MetadataFetchFailure);
   assertEquals(dnsFailure.code, "NETWORK_ERROR");
-  assertEquals(dnsFailure.retryable, true);
 
   const transport = new FakeTransport([response(503)]);
-  const upstreamFailure = await metadataFailure(fetchMetadataWithAdapters(
-    "https://blog.naver.com/upstream-failure",
-    fakeAdapters(transport),
-  ));
+  const upstreamFailure = await assertRejects(() =>
+    fetchMetadataWithAdapters(
+      "https://blog.naver.com/upstream-failure",
+      fakeAdapters(transport),
+    ), MetadataFetchFailure);
   assertEquals(upstreamFailure.code, "NETWORK_ERROR");
   assertEquals(transport.calls.length, 1);
 });
@@ -1338,12 +1398,12 @@ Deno.test("generic transport and interrupted-body failures do not return partial
     }]),
   ];
   for (const transport of transports) {
-    const error = await metadataFailure(fetchMetadataWithAdapters(
-      "http://example.com/article",
-      fakeAdapters(transport),
-    ));
+    const error = await assertRejects(() =>
+      fetchMetadataWithAdapters(
+        "http://example.com/article",
+        fakeAdapters(transport),
+      ), MetadataFetchFailure);
     assertEquals(error.code, "NETWORK_ERROR");
-    assertEquals(error.retryable, true);
     assertEquals(transport.calls.length, 1);
   }
   assertEquals(cancellations, 1);
@@ -1353,13 +1413,13 @@ Deno.test("429 excessive Retry-After stops rather than retrying earlier than req
   const transport = new FakeTransport([
     response(429, [], { "retry-after": "9999999999" }),
   ]);
-  const error = await metadataFailure(fetchMetadataWithAdapters(
-    "https://blog.naver.com/rate-limited",
-    fakeAdapters(transport),
-  ));
+  const error = await assertRejects(() =>
+    fetchMetadataWithAdapters(
+      "https://blog.naver.com/rate-limited",
+      fakeAdapters(transport),
+    ), MetadataFetchFailure);
 
   assertEquals(error.code, "RETRY_AFTER_EXCEEDED");
-  assertEquals(error.retryable, false);
   assertEquals(error.retryAfterSeconds, null);
   assertEquals(transport.calls.length, 1);
   assertEquals(
@@ -1375,12 +1435,12 @@ Deno.test("429 preserves a supported delay without another request", async () =>
   const transport = new FakeTransport([
     response(429, [], { "retry-after": "3600" }),
   ]);
-  const error = await metadataFailure(fetchMetadataWithAdapters(
-    "https://blog.naver.com/rate-limited",
-    fakeAdapters(transport),
-  ));
+  const error = await assertRejects(() =>
+    fetchMetadataWithAdapters(
+      "https://blog.naver.com/rate-limited",
+      fakeAdapters(transport),
+    ), MetadataFetchFailure);
   assertEquals(error.code, "RATE_LIMITED");
-  assertEquals(error.retryable, true);
   assertEquals(error.retryAfterSeconds, 3600);
   assertEquals(transport.calls.length, 1);
 });

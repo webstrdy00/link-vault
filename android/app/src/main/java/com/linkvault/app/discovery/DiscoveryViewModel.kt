@@ -9,6 +9,7 @@ import com.linkvault.app.auth.AccountClientException
 import com.linkvault.app.auth.AccountSessionState
 import com.linkvault.app.auth.SIGN_IN_UNAVAILABLE_MESSAGE
 import com.linkvault.app.library.LibraryItemSummary
+import com.linkvault.app.library.parseLibraryListResponse
 import com.linkvault.app.storage.CachedCategories
 import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
@@ -23,7 +24,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -37,9 +37,8 @@ class DiscoveryViewModel internal constructor(
     private val ownerId: String?,
     private val sessionGeneration: Long,
     sessionInitialized: Boolean,
-    private val zoneId: ZoneId = ZoneId.systemDefault(),
-    private val currentTimeMillis: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
+    private val zoneId = ZoneId.systemDefault()
     private val mutableUiState = MutableStateFlow(
         DiscoveryUiState(
             availability = DiscoveryAvailability.Checking,
@@ -51,7 +50,6 @@ class DiscoveryViewModel internal constructor(
     private var searchJob: Job? = null
     private var categoriesJob: Job? = null
     private var categoryMutationJob: Job? = null
-    private var outboxJob: Job? = null
     private var aliasJob: Job? = null
     private var searchGeneration = 0L
     private var visibilityGeneration = 0L
@@ -61,34 +59,16 @@ class DiscoveryViewModel internal constructor(
     private val replacedRequestIds = mutableSetOf<String>()
 
     init {
-        when {
-            !client.isConfigured -> mutableUiState.value = mutableUiState.value.copy(
-                availability = DiscoveryAvailability.SignInRequired(
-                    client.configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
-                ),
-                isSearchLoading = false,
-                isCategoriesLoading = false,
+        val availability: DiscoveryAvailability = when {
+            !client.isConfigured -> DiscoveryAvailability.SignInRequired(
+                client.configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
             )
-            !sessionInitialized -> mutableUiState.value = mutableUiState.value.copy(
-                availability = DiscoveryAvailability.Checking,
-                isSearchLoading = false,
-                isCategoriesLoading = false,
-            )
-            ownerId.isNullOrBlank() || !identityMatches() -> {
-                mutableUiState.value = mutableUiState.value.copy(
-                    availability = DiscoveryAvailability.SignInRequired("로그인이 필요해요."),
-                    isSearchLoading = false,
-                    isCategoriesLoading = false,
-                )
-            }
-            else -> {
-                mutableUiState.value = mutableUiState.value.copy(
-                    availability = DiscoveryAvailability.Ready,
-                    isSearchLoading = false,
-                    isCategoriesLoading = false,
-                )
-            }
+            !sessionInitialized -> DiscoveryAvailability.Checking
+            ownerId.isNullOrBlank() || !identityMatches() ->
+                DiscoveryAvailability.SignInRequired("로그인이 필요해요.")
+            else -> DiscoveryAvailability.Ready
         }
+        mutableUiState.value = mutableUiState.value.copy(availability = availability)
     }
 
     fun setVisible(visible: Boolean) {
@@ -202,12 +182,6 @@ class DiscoveryViewModel internal constructor(
         applyFilterIntent(filters)
     }
 
-    fun showItemsNeedingCues() {
-        val filters = mutableUiState.value.filters.copy(needsCues = true)
-        mutableUiState.value = mutableUiState.value.copy(filters = filters, filterIssues = emptyList())
-        applyFilterIntent(filters)
-    }
-
     fun retrySearch() {
         val state = mutableUiState.value
         val snapshot = state.appliedQuery ?: return
@@ -223,8 +197,6 @@ class DiscoveryViewModel internal constructor(
         searchGeneration += 1
         mutableUiState.value = state.copy(
             searchGeneration = searchGeneration,
-            isSearchLoading = true,
-            searchError = null,
         )
         loadPage(
             snapshot = snapshot,
@@ -271,6 +243,7 @@ class DiscoveryViewModel internal constructor(
         mutableUiState.value = mutableUiState.value.copy(
             isCategoriesLoading = true,
             categoryError = null,
+            categoryReviewRequestId = null,
         )
         val job = screenScope?.launch {
             try {
@@ -292,9 +265,6 @@ class DiscoveryViewModel internal constructor(
             }
         } ?: return
         categoriesJob = job
-        job.invokeOnCompletion {
-            if (categoriesJob === job) categoriesJob = null
-        }
     }
 
     fun updateCreateCategoryName(name: String) {
@@ -507,26 +477,17 @@ class DiscoveryViewModel internal constructor(
                 if (!identityMatches()) {
                     invalidateIdentity()
                 } else if (responseBelongsTo(token)) {
-                    mutableUiState.value = mutableUiState.value.copy(
-                        categoryReviewRequestId = null,
-                        categoryMutationError = error.discoveryMessage(),
-                    )
+                    showCategoryReviewFailure(token, error.discoveryMessage())
                 }
             } catch (error: Exception) {
                 if (!responseBelongsTo(token)) {
                     if (!identityMatches()) invalidateIdentity()
                 } else {
-                    mutableUiState.value = mutableUiState.value.copy(
-                        categoryReviewRequestId = null,
-                        categoryMutationError = error.discoveryMessage(),
-                    )
+                    showCategoryReviewFailure(token, error.discoveryMessage())
                 }
             }
         } ?: return
         categoriesJob = job
-        job.invokeOnCompletion {
-            if (categoriesJob === job) categoriesJob = null
-        }
     }
 
     fun cancelCategoryReconfirmation() {
@@ -628,7 +589,6 @@ class DiscoveryViewModel internal constructor(
                             ownerId = requestOwner,
                             generation = requestGeneration,
                             queryKey = snapshot.queryKey,
-                            offset = 0,
                         ),
                         ownerId = ownerId,
                         generation = mutableUiState.value.searchGeneration,
@@ -668,9 +628,6 @@ class DiscoveryViewModel internal constructor(
             }
         } ?: return
         aliasJob = job
-        job.invokeOnCompletion {
-            if (aliasJob === job) aliasJob = null
-        }
     }
 
     fun closeAliasDisclosure() {
@@ -726,9 +683,6 @@ class DiscoveryViewModel internal constructor(
             items = emptyList(),
             hasMore = false,
             nextOffset = 0,
-            isSearchLoading = true,
-            searchError = null,
-            failedOffset = null,
             filterIssues = emptyList(),
             aliasDisclosure = DiscoveryAliasDisclosure.None,
         )
@@ -751,9 +705,6 @@ class DiscoveryViewModel internal constructor(
             items = if (clearExisting) emptyList() else current.items,
             hasMore = if (clearExisting) false else current.hasMore,
             nextOffset = if (clearExisting) 0 else current.nextOffset,
-            isSearchLoading = true,
-            searchError = null,
-            failedOffset = null,
             aliasDisclosure = DiscoveryAliasDisclosure.None,
         )
         loadPage(snapshot, searchGeneration, offset = 0, replace = true)
@@ -775,7 +726,6 @@ class DiscoveryViewModel internal constructor(
             ownerId = requestOwner,
             generation = requestGeneration,
             queryKey = snapshot.queryKey,
-            offset = offset,
         )
         val requestToken = currentRequestToken(requestOwner)
         mutableUiState.value = mutableUiState.value.copy(
@@ -787,9 +737,9 @@ class DiscoveryViewModel internal constructor(
             try {
                 val response = client.libraryRequest(
                     expectedOwnerId = requestOwner,
-                    path = snapshot.itemsPath(limit = DISCOVERY_PAGE_SIZE, offset = offset),
+                    path = snapshot.itemsPath(offset),
                 )
-                val page = parseDiscoveryItemsResponse(response)
+                val page = parseLibraryListResponse(response)
                 val deletedIds = outbox.observeDeletedItemIds(requestOwner).first().toSet()
                 val current = mutableUiState.value
                 if (
@@ -805,10 +755,13 @@ class DiscoveryViewModel internal constructor(
                     return@launch
                 }
                 val existing = if (replace) emptyList() else current.items
+                // A deletion during this request shifted the server rows, so read this range again.
+                val shifted = !replace && current.nextOffset < offset
+                val served = page.items.count { it.id !in deletedIds }
                 mutableUiState.value = current.copy(
-                    items = existing + page.items,
-                    hasMore = page.hasMore,
-                    nextOffset = offset + page.items.size,
+                    items = (existing + page.items.filter { it.id !in deletedIds }).distinctBy { it.id },
+                    hasMore = page.hasMore || shifted,
+                    nextOffset = if (shifted) current.nextOffset else offset + served,
                     isSearchLoading = false,
                     searchError = null,
                     failedOffset = null,
@@ -855,9 +808,6 @@ class DiscoveryViewModel internal constructor(
             }
         } ?: return
         searchJob = job
-        job.invokeOnCompletion {
-            if (searchJob === job) searchJob = null
-        }
     }
 
     private suspend fun fetchLiveCategories(token: DiscoveryRequestToken) {
@@ -875,7 +825,7 @@ class DiscoveryViewModel internal constructor(
             if (!identityMatches()) invalidateIdentity()
             return
         }
-        val fetchedAt = currentTimeMillis()
+        val fetchedAt = System.currentTimeMillis()
         mutableUiState.value = mutableUiState.value.copy(
             categories = parsed.categories,
             categoryCount = parsed.count,
@@ -883,16 +833,30 @@ class DiscoveryViewModel internal constructor(
             isCategoriesLoading = false,
             categoryError = null,
             isShowingCachedCategories = false,
-            categoriesFetchedAt = null,
             categorySnapshotFetchedAt = fetchedAt,
         )
+    }
+
+    private suspend fun showCategoryReviewFailure(token: DiscoveryRequestToken, message: String) {
+        mutableUiState.value = mutableUiState.value.copy(
+            categoryReviewRequestId = null,
+            categoryMutationError = message,
+        )
+        // The review replaced a refresh that was still loading, so finish that one as well.
+        if (mutableUiState.value.isCategoriesLoading) showCachedCategoriesOrFailure(token, message)
     }
 
     private suspend fun showCachedCategoriesOrFailure(
         token: DiscoveryRequestToken,
         message: String,
     ) {
-        val cached = runCatching { outbox.readCachedCategories(token.ownerId) }.getOrNull()
+        val cached = try {
+            outbox.readCachedCategories(token.ownerId)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
         if (!responseBelongsTo(token)) {
             if (!identityMatches()) invalidateIdentity()
             return
@@ -911,20 +875,13 @@ class DiscoveryViewModel internal constructor(
                 fetchedAt = fetchedAt,
             )
         }
-        val fallback = resolveDiscoveryCategoryFallback(cachedSnapshot, inMemorySnapshot)
-        mutableUiState.value = if (fallback == null) {
+        val snapshot = cachedSnapshot ?: inMemorySnapshot
+        mutableUiState.value = if (snapshot == null) {
             current.copy(
-                categories = emptyList(),
-                categoryCount = 0,
-                unclassifiedCount = 0,
                 isCategoriesLoading = false,
                 categoryError = message,
-                isShowingCachedCategories = false,
-                categoriesFetchedAt = null,
-                categorySnapshotFetchedAt = null,
             )
         } else {
-            val snapshot = fallback.snapshot
             current.copy(
                 categories = snapshot.categoryList.categories,
                 categoryCount = snapshot.categoryList.count,
@@ -932,7 +889,6 @@ class DiscoveryViewModel internal constructor(
                 isCategoriesLoading = false,
                 categoryError = message,
                 isShowingCachedCategories = true,
-                categoriesFetchedAt = snapshot.fetchedAt,
                 categorySnapshotFetchedAt = snapshot.fetchedAt,
             )
         }
@@ -999,21 +955,18 @@ class DiscoveryViewModel internal constructor(
             }
         } ?: return
         categoryMutationJob = job
-        job.invokeOnCompletion {
-            if (categoryMutationJob === job) categoryMutationJob = null
-        }
     }
 
     private fun observeCategoryOutbox(requestOwner: String) {
         val token = currentRequestToken(requestOwner)
-        outboxJob = screenScope?.launch {
+        screenScope?.launch {
             outbox.observeOutbox(requestOwner).collect { entries ->
                 if (!responseBelongsTo(token)) {
                     if (!identityMatches()) invalidateIdentity()
                     return@collect
                 }
                 val categoryEntries = entries.filter { entry ->
-                    entry.requestId !in replacedRequestIds && entry.ownerId == requestOwner &&
+                    entry.requestId !in replacedRequestIds &&
                         (entry.path == "/categories" || entry.path.startsWith("/categories/"))
                 }
                 mutableUiState.value = mutableUiState.value.copy(
@@ -1086,7 +1039,6 @@ class DiscoveryViewModel internal constructor(
         screenScope?.launch {
             try {
                 mutation(requestOwner, entry, token)
-                if (!responseBelongsTo(token)) return@launch
             } catch (error: AccountAuthenticationRequiredException) {
                 if (!identityMatches()) {
                     invalidateIdentity()
@@ -1108,10 +1060,7 @@ class DiscoveryViewModel internal constructor(
     }
 
     private fun currentCategoryEntry(requestId: String): OutboxEntry? =
-        mutableUiState.value.categoryOutboxEntries.firstOrNull {
-            it.requestId == requestId && it.ownerId == ownerId &&
-                (it.path == "/categories" || it.path.startsWith("/categories/"))
-        }
+        mutableUiState.value.categoryOutboxEntries.firstOrNull { it.requestId == requestId }
 
     private fun showCategoryIntentForEditing(
         entry: OutboxEntry,
@@ -1181,15 +1130,9 @@ class DiscoveryViewModel internal constructor(
     private fun cancelScreenWork() {
         screenScope?.cancel()
         screenScope = null
-        searchJob?.cancel()
-        categoriesJob?.cancel()
-        categoryMutationJob?.cancel()
-        outboxJob?.cancel()
-        aliasJob?.cancel()
         searchJob = null
         categoriesJob = null
         categoryMutationJob = null
-        outboxJob = null
         aliasJob = null
     }
 
@@ -1203,8 +1146,6 @@ class DiscoveryViewModel internal constructor(
                 "로그인 계정이 변경되었거나 세션이 만료됐어요. 다시 로그인해 주세요.",
             ),
             displayZoneId = zoneId.id,
-            isSearchLoading = false,
-            isCategoriesLoading = false,
             searchGeneration = searchGeneration,
         )
     }
@@ -1242,16 +1183,15 @@ data class DiscoveryUiState(
     val items: List<LibraryItemSummary> = emptyList(),
     val hasMore: Boolean = false,
     val nextOffset: Int = 0,
-    val isSearchLoading: Boolean = true,
+    val isSearchLoading: Boolean = false,
     val searchError: String? = null,
     val failedOffset: Int? = null,
     val categories: List<DiscoveryCategory> = emptyList(),
     val categoryCount: Int = 0,
     val unclassifiedCount: Int = 0,
-    val isCategoriesLoading: Boolean = true,
+    val isCategoriesLoading: Boolean = false,
     val categoryError: String? = null,
     val isShowingCachedCategories: Boolean = false,
-    val categoriesFetchedAt: Long? = null,
     val categorySnapshotFetchedAt: Long? = null,
     val createCategoryName: String = "",
     val createCategoryIssue: String? = null,
@@ -1289,8 +1229,11 @@ internal fun DiscoveryUiState.withoutDeletedItems(deletedItemIds: Set<String>): 
         is DiscoveryAliasDisclosure.Loaded -> disclosure.detail.itemId
         is DiscoveryAliasDisclosure.Failed -> disclosure.itemId
     }
+    val remaining = items.filterNot { it.id in deletedItemIds }
     return copy(
-        items = items.filterNot { it.id in deletedItemIds },
+        items = remaining,
+        // The server no longer counts these rows, so the next page starts that many rows earlier.
+        nextOffset = (nextOffset - (items.size - remaining.size)).coerceAtLeast(0),
         aliasDisclosure = if (disclosedItemId != null && disclosedItemId in deletedItemIds) {
             DiscoveryAliasDisclosure.None
         } else {
@@ -1350,8 +1293,6 @@ internal fun OutboxEntry.categoryFailureMessage(): String = when (errorCode) {
     "ACCOUNT_DELETING" -> "계정 삭제가 진행 중이라 분류를 변경할 수 없어요."
     "IDEMPOTENCY_MISMATCH" -> "이전 요청과 내용이 달라 처리하지 않았어요. 최신 목록을 확인하고 새 요청을 만들어야 합니다."
     "VERSION_CONFLICT" -> "서버의 최신 상태와 충돌했어요. 최신 분류를 확인하고 새 요청을 만들어야 합니다."
-    "RATE_LIMITED" -> "요청이 너무 많아요. 서버가 안내한 시각 이후 같은 요청으로 다시 시도합니다."
-    "DEPENDENCY_UNAVAILABLE" -> "서버가 일시적으로 요청을 처리하지 못했어요. 같은 요청으로 다시 시도합니다."
     "INVALID_BODY", "INVALID_REQUEST_BODY" -> "분류 이름이 올바르지 않아요. 실패한 요청을 버리고 이름을 수정해 주세요."
     else -> "분류 변경을 서버에 반영하지 못했어요."
 }

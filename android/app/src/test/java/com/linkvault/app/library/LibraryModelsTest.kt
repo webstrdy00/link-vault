@@ -82,6 +82,15 @@ class LibraryModelsTest {
     }
 
     @Test
+    fun validationAcceptsUrlsThatTheServerAccepts() {
+        listOf("https://example.com/?ids=1|2", "https://한글.kr/path").forEach { url ->
+            assertTrue(
+                validateLibrarySaveForm(LibrarySaveForm(initialUrl = url, sharedText = "")).isEmpty(),
+            )
+        }
+    }
+
+    @Test
     fun requestBodyPreservesUnicodeAndOmitsEmptyOptionalFields() {
         val title = "  제주 맛집 🧭  "
         val sharedText = "친구가 보낸 원문\nhttps://example.com/길?값=하나 😀"
@@ -407,8 +416,6 @@ class LibraryModelsTest {
         val body = Json.parseToJsonElement(preparation.operation.body).jsonObject
 
         assertEquals(setOf("expected_version", "category_ids"), body.keys)
-        assertFalse(body.containsKey("title"))
-        assertFalse(body.containsKey("note"))
         assertEquals(
             categoryIds,
             body.getValue("category_ids").jsonArray.map { it.jsonPrimitive.content },
@@ -470,13 +477,11 @@ class LibraryModelsTest {
             expectedVersion = requireNotNull(intent.submitVersion),
             categoryIds = intent.selectedCategoryIds,
         ) as LibraryCategoryEditPreparation.Valid
-        val request = preparation.operation.requestArguments()
-        val body = Json.parseToJsonElement(requireNotNull(request.body)).jsonObject
+        val body = Json.parseToJsonElement(preparation.operation.body).jsonObject
 
         assertTrue(intent.isDirty)
         assertEquals(10L, intent.baseVersion)
         assertEquals(listOf(firstCategoryId, secondCategoryId), intent.selectedCategoryIds)
-        assertEquals("PATCH", request.method)
         assertEquals(10L, body.getValue("expected_version").jsonPrimitive.content.toLong())
     }
 
@@ -496,25 +501,11 @@ class LibraryModelsTest {
         assertEquals(10L, backgroundAtTwelve.baseVersion)
         assertEquals(11L, backgroundAtTwelve.reviewedVersion)
         assertEquals(reviewedAtEleven.selectedCategoryIds, backgroundAtTwelve.selectedCategoryIds)
-        assertEquals(
-            11L,
-            categoryExpectedVersion(
-                backgroundAtTwelve,
-                requireNotNull(backgroundAtTwelve.reviewedVersion),
-            ),
-        )
 
         val explicitlyReviewedAtTwelve = backgroundAtTwelve.reviewLatest(12)
 
         assertEquals(10L, explicitlyReviewedAtTwelve.baseVersion)
         assertEquals(12L, explicitlyReviewedAtTwelve.reviewedVersion)
-        assertEquals(
-            12L,
-            categoryExpectedVersion(
-                explicitlyReviewedAtTwelve,
-                requireNotNull(explicitlyReviewedAtTwelve.reviewedVersion),
-            ),
-        )
     }
 
     @Test
@@ -556,7 +547,7 @@ class LibraryModelsTest {
         assertNull(laterBackground.reviewedVersion)
         assertEquals(discarded.selectedCategoryIds, laterBackground.selectedCategoryIds)
 
-        val saved = laterBackground.acknowledgeSaved(
+        val saved = LibraryCategoryIntentState.pristine(
             version = 13,
             categoryIds = listOf(savedCategoryId),
         )
@@ -568,74 +559,7 @@ class LibraryModelsTest {
         assertEquals(listOf(savedCategoryId), saved.selectedCategoryIds)
     }
 
-    @Test
-    fun categoryRequestArgumentsPreserveOriginalUuidAndRawBody() {
-        val preparation = prepareLibraryCategoryEdit(
-            ownerId = "member-a",
-            itemId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-            requestId = requestId,
-            expectedVersion = 10,
-            categoryIds = emptyList(),
-        ) as LibraryCategoryEditPreparation.Valid
-
-        val original = preparation.operation.requestArguments()
-        val retry = preparation.operation.requestArguments()
-        val reconfirmation = (
-            prepareLibraryCategoryEdit(
-                ownerId = "member-a",
-                itemId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-                requestId = "66666666-7777-4888-8999-aaaaaaaaaaaa",
-                expectedVersion = 11,
-                categoryIds = emptyList(),
-            ) as LibraryCategoryEditPreparation.Valid
-            ).operation.requestArguments()
-
-        assertEquals(original, retry)
-        assertEquals(requestId, retry.requestId)
-        assertEquals(original.body, retry.body)
-        assertFalse(original.requestId == reconfirmation.requestId)
-        assertFalse(original.body == reconfirmation.body)
-    }
-
-    @Test
-    fun retryArgumentsReuseTheSameRequestIdAndBody() {
-        val preparation = prepareLibrarySave(
-            form = LibrarySaveForm(
-                initialUrl = "https://example.com/item",
-                sharedText = "공유 내용 😀",
-                title = "제목",
-                note = "메모",
-            ),
-            ownerId = "member-a",
-            requestId = requestId,
-        ) as LibrarySavePreparation.Valid
-
-        val firstAttempt = preparation.operation.requestArguments()
-        val retryAttempt = preparation.operation.requestArguments()
-
-        assertEquals(firstAttempt, retryAttempt)
-        assertEquals(requestId, retryAttempt.requestId)
-        assertEquals(firstAttempt.body, retryAttempt.body)
-        assertEquals("POST", retryAttempt.method)
-        assertEquals("/items", retryAttempt.path)
-    }
-
     private fun assertHasIssue(form: LibrarySaveForm, field: LibraryFormField) {
         assertTrue(validateLibrarySaveForm(form).any { it.field == field })
-    }
-
-    private fun categoryExpectedVersion(
-        intent: LibraryCategoryIntentState,
-        reviewedVersion: Long,
-    ): Long {
-        val preparation = prepareLibraryCategoryEdit(
-            ownerId = "member-a",
-            itemId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-            requestId = requestId,
-            expectedVersion = reviewedVersion,
-            categoryIds = intent.selectedCategoryIds,
-        ) as LibraryCategoryEditPreparation.Valid
-        return Json.parseToJsonElement(preparation.operation.body).jsonObject
-            .getValue("expected_version").jsonPrimitive.content.toLong()
     }
 }

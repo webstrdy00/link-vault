@@ -129,7 +129,7 @@ class AccountLogoutStateTest {
 
             assertEquals(
                 previous,
-                logoutRequestPreviousState(previous, originalSession, refreshedSession),
+                accessStateForSession(previous, originalSession, refreshedSession),
             )
             assertTrue(confirmation.matchesSession(refreshedSession))
             assertEquals(previous, logoutPreviousState(confirmation, refreshedSession))
@@ -140,7 +140,7 @@ class AccountLogoutStateTest {
     fun `unbound active and pending screens cannot become a restorable previous state`() {
         val session = AccountSessionState(generation = 7, ownerId = OWNER_A)
         for (previous in listOf(active(), AccountUiState.PendingApproval)) {
-            val safePrevious = logoutRequestPreviousState(previous, null, session)
+            val safePrevious = accessStateForSession(previous, null, session)
             val confirmation = confirmation(session, safePrevious)
             val cancelled = logoutPreviousState(confirmation, session)
 
@@ -153,7 +153,7 @@ class AccountLogoutStateTest {
     fun `previous access from an older same owner session is not rebound to the new session`() {
         val displayedSession = AccountSessionState(generation = 7, ownerId = OWNER_A)
         val replacementSession = displayedSession.copy(generation = 9)
-        val safePrevious = logoutRequestPreviousState(active(), displayedSession, replacementSession)
+        val safePrevious = accessStateForSession(active(), displayedSession, replacementSession)
         val confirmation = confirmation(replacementSession, safePrevious)
 
         assertTrue(confirmation.matchesSession(replacementSession))
@@ -166,7 +166,7 @@ class AccountLogoutStateTest {
     fun `already signed out screen cannot save stale active access into device cleanup confirmation`() {
         val displayedSession = AccountSessionState(generation = 7, ownerId = OWNER_A)
         val signedOutSession = AccountSessionState(generation = 8)
-        val safePrevious = logoutRequestPreviousState(active(), displayedSession, signedOutSession)
+        val safePrevious = accessStateForSession(active(), displayedSession, signedOutSession)
         val confirmation = confirmation(signedOutSession, safePrevious)
 
         assertEquals(AccountUiState.Login(), logoutPreviousState(confirmation, signedOutSession))
@@ -278,7 +278,7 @@ class AccountLogoutStateTest {
     )
 
     private fun active() = AccountUiState.Active(
-        AccountSummary(profileId = "profile-a", limits = null, usage = null),
+        AccountSummary(limits = null, usage = null),
     )
 
     private fun cleanupWarning() = AccountClientException(

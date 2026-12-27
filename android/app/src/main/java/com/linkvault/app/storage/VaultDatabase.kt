@@ -391,15 +391,6 @@ abstract class OutboxDao {
         }
     }
 
-    @Query(
-        """
-        SELECT COUNT(*) FROM outbox
-        WHERE owner_id = :ownerId
-          AND state IN ('pending', 'running', 'retry', 'waiting_login')
-        """,
-    )
-    abstract suspend fun pendingCount(ownerId: String): Int
-
     @Query("SELECT COUNT(*) FROM outbox WHERE state != 'saved'")
     abstract suspend fun retainedCount(): Int
 
@@ -433,9 +424,6 @@ abstract class OutboxDao {
     @Query("SELECT DISTINCT owner_id FROM outbox")
     abstract suspend fun ownerIds(): List<String>
 
-    @Query("DELETE FROM outbox WHERE owner_id = :ownerId")
-    abstract suspend fun deleteOwner(ownerId: String): Int
-
     @Query("DELETE FROM outbox")
     abstract suspend fun deleteAll(): Int
 }
@@ -466,10 +454,6 @@ abstract class CachedItemDao {
           AND item_id = :itemId
           AND is_detail = :isDetail
           AND server_version <= :serverVersion
-          AND NOT EXISTS(
-            SELECT 1 FROM item_deletion_tombstones
-            WHERE owner_id = :ownerId AND item_id = :itemId
-          )
         """,
     )
     protected abstract suspend fun updateIfNotOlder(
@@ -515,9 +499,6 @@ abstract class CachedItemDao {
 
     @Transaction
     open suspend fun cacheList(ownerId: String, items: List<CachedItem>, replace: Boolean) {
-        require(items.all { it.ownerId == ownerId && !it.isDetail }) {
-            "List cache rows must belong to the requested owner and must not be detail rows."
-        }
         items.forEach { upsert(it) }
         if (replace) {
             val retainedItemIds = items.map(CachedItem::itemId).distinct()
@@ -556,9 +537,6 @@ abstract class CachedItemDao {
 
     @Query("DELETE FROM cached_items WHERE owner_id = :ownerId AND item_id = :itemId")
     abstract suspend fun deleteItem(ownerId: String, itemId: String): Int
-
-    @Query("DELETE FROM cached_items WHERE owner_id = :ownerId")
-    abstract suspend fun deleteOwner(ownerId: String): Int
 
     @Query("DELETE FROM cached_items")
     abstract suspend fun deleteAll(): Int
@@ -631,12 +609,6 @@ abstract class ItemDeletionTombstoneDao {
 
     @Query("SELECT item_id FROM item_deletion_tombstones WHERE owner_id = :ownerId")
     abstract fun observeItemIds(ownerId: String): Flow<List<String>>
-
-    @Query("SELECT item_id FROM item_deletion_tombstones WHERE owner_id = :ownerId")
-    abstract suspend fun readItemIds(ownerId: String): List<String>
-
-    @Query("DELETE FROM item_deletion_tombstones WHERE owner_id = :ownerId")
-    abstract suspend fun deleteOwner(ownerId: String): Int
 
     @Query("DELETE FROM item_deletion_tombstones")
     abstract suspend fun deleteAll(): Int
@@ -718,9 +690,6 @@ abstract class PendingInputDao {
 
     @Query("DELETE FROM pending_inputs")
     abstract suspend fun deleteAll(): Int
-
-    @Query("SELECT * FROM pending_inputs WHERE local_id = :localId")
-    abstract suspend fun read(localId: String): PendingInput?
 }
 
 class VaultConverters {
@@ -789,20 +758,6 @@ abstract class VaultDatabase : RoomDatabase() {
             preservedRequestId = preservedRequestId,
         )
         preservedReceiptEligible
-    }
-
-    suspend fun isItemDeleted(ownerId: String, itemId: String): Boolean =
-        deletedItems().isDeleted(ownerId, itemId)
-
-    suspend fun clearOwner(ownerId: String) {
-        withTransaction {
-            attachmentDao().deleteOwner(ownerId)
-            outboxDao().deleteOwner(ownerId)
-            cachedItemDao().deleteOwner(ownerId)
-            cachedCategoriesDao().deleteOwner(ownerId)
-            pendingInputDao().deleteAll()
-            deletedItems().deleteOwner(ownerId)
-        }
     }
 
     suspend fun clearAllOwners() {

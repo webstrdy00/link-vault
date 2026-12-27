@@ -13,7 +13,6 @@ const {
   anonKey,
 } = localBackendFixture("discovery-emulator");
 
-const parentEnvironment = { ...process.env };
 const workerTerminalStates = new Set(["succeeded", "failed", "cancelled"]);
 const pause = (milliseconds) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -323,7 +322,7 @@ try {
   if (restoreDefaultApk) {
     const restored = invokeGradle(
       ["-p", "android", ":app:assembleDebug", "--console=plain"],
-      parentEnvironment,
+      process.env,
       8 * 60_000,
     );
     try {

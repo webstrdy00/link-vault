@@ -1,16 +1,20 @@
 import { spawn } from "node:child_process";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, rmSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import {
   assertOutsideWorktree,
   backupCredentialFromEnv,
   BackupPackageWriter,
+  codedError,
   decryptAndValidateArtifact,
   encryptPackageFile,
+  exactKeys,
+  fail,
+  isUuid,
   LOCAL_PROJECT_ID,
   snapshotSchemas,
   validateDatabaseExtensions,
@@ -18,7 +22,10 @@ import {
   validatePackageFile,
   validateSnapshotManifest,
 } from "./backup-format.mjs";
-import { localBackendConfig } from "./local-backend-fixture.mjs";
+import {
+  encodedObjectPath,
+  localBackendConfig,
+} from "./local-backend-fixture.mjs";
 
 const SOURCE_CONTAINER = `supabase_db_${LOCAL_PROJECT_ID}`;
 const STORAGE_BUCKET = "library-images";
@@ -31,26 +38,6 @@ const DATABASE_DUMP_TIMEOUT_MS = 120_000;
 const DATABASE_DUMP_SERVER_TIMEOUT_SECONDS = 110;
 const DATABASE_LOCK_TIMEOUT_MS = 10_000;
 const SNAPSHOT_IDLE_TIMEOUT_MS = 300_000;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-function fail(code) {
-  const error = new Error(code);
-  error.code = code;
-  throw error;
-}
-
-function exactKeys(value, expected) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const actual = Object.keys(value).sort();
-  const wanted = [...expected].sort();
-  return actual.length === wanted.length &&
-    actual.every((key, index) => key === wanted[index]);
-}
-
-function isUuid(value) {
-  return typeof value === "string" && UUID_PATTERN.test(value);
-}
 
 function isoUtc(value, code) {
   const match = typeof value === "string"
@@ -58,16 +45,37 @@ function isoUtc(value, code) {
       .exec(value)
     : null;
   if (!match) fail(code);
-  const time = Date.parse(`${match[1]}Z`);
-  if (
-    !Number.isFinite(time) ||
-    new Date(time).toISOString().slice(0, 19) !== match[1]
-  ) fail(code);
   return `${match[1]}.${(match[2] ?? "").padEnd(6, "0")}Z`;
 }
 
 function executable(name) {
   return process.platform === "win32" ? `${name}.exe` : name;
+}
+
+// An interrupted process skips finally blocks, so signals remove plaintext too.
+export async function openPlaintextDirectory(prefix) {
+  const path = await mkdtemp(join(tmpdir(), prefix));
+  const interrupt = (signal) => {
+    try {
+      rmSync(path, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      });
+    } finally {
+      process.exit(128 + constants.signals[signal]);
+    }
+  };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const signal of signals) process.on(signal, interrupt);
+  return {
+    path,
+    async remove() {
+      await rm(path, { recursive: true, force: true });
+      for (const signal of signals) process.off(signal, interrupt);
+    },
+  };
 }
 
 async function safeOutputPath(outputPath) {
@@ -104,23 +112,14 @@ async function runCaptured(
     });
     child.once(
       "error",
-      () =>
-        reject(
-          Object.assign(new Error("LOCAL_PROCESS_FAILED"), {
-            code: "LOCAL_PROCESS_FAILED",
-          }),
-        ),
+      () => reject(codedError("LOCAL_PROCESS_FAILED")),
     );
     child.once("close", (status, signal) => {
       if (
         status !== 0 || signal || stdoutBytes > maxBytes ||
         stderrBytes > maxBytes
       ) {
-        reject(
-          Object.assign(new Error("LOCAL_PROCESS_FAILED"), {
-            code: "LOCAL_PROCESS_FAILED",
-          }),
-        );
+        reject(codedError("LOCAL_PROCESS_FAILED"));
       } else {
         resolvePromise(Buffer.concat(stdout).toString("utf8").trim());
       }
@@ -170,9 +169,6 @@ async function verifyLocalSource(config, spawnProcess = spawn) {
 }
 
 async function requestJson(config, path, { body = undefined } = {}) {
-  if (
-    typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")
-  ) fail("LOCAL_REQUEST_INVALID");
   const response = await fetch(`${config.API_URL}${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: {
@@ -187,9 +183,6 @@ async function requestJson(config, path, { body = undefined } = {}) {
   }).catch(() => fail("LOCAL_REQUEST_FAILED"));
   if (!response.ok) fail("LOCAL_REQUEST_FAILED");
   const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_CAPTURE_BYTES) {
-    fail("LOCAL_RESPONSE_TOO_LARGE");
-  }
   try {
     return text ? JSON.parse(text) : null;
   } catch {
@@ -269,10 +262,7 @@ select pg_catalog.jsonb_build_object(
     resolveOutput = resolvePromise;
     rejectOutput = reject;
   });
-  const snapshotError = () =>
-    Object.assign(new Error("DATABASE_SNAPSHOT_FAILED"), {
-      code: "DATABASE_SNAPSHOT_FAILED",
-    });
+  const snapshotError = () => codedError("DATABASE_SNAPSHOT_FAILED");
   const rejectSession = () => {
     failed = true;
     rejectOutput(snapshotError());
@@ -363,17 +353,6 @@ function sourceDatabaseMetadata(output) {
     !Array.isArray(value.rls_tables)
   ) fail("DATABASE_METADATA_INVALID");
   validateDatabaseExtensions(value.extensions);
-  const schemas = snapshotSchemas();
-  for (const schema of schemas) {
-    if (
-      !Number.isSafeInteger(value.function_counts[schema]) ||
-      value.function_counts[schema] < 0
-    ) fail("DATABASE_METADATA_INVALID");
-  }
-  if (
-    Object.keys(value.function_counts).sort().join(",") !==
-      schemas.sort().join(",")
-  ) fail("DATABASE_METADATA_INVALID");
   const snapshotTime = isoUtc(value.snapshot_time, "DATABASE_METADATA_INVALID");
   return {
     snapshotId: value.snapshot_id,
@@ -425,11 +404,7 @@ async function dumpDatabase(destination, snapshotId, spawnProcess) {
     });
     child.once("close", (status, signal) => {
       if (failed || status !== 0 || signal || stderrBytes > MAX_CAPTURE_BYTES) {
-        reject(
-          Object.assign(new Error("DATABASE_DUMP_FAILED"), {
-            code: "DATABASE_DUMP_FAILED",
-          }),
-        );
+        reject(codedError("DATABASE_DUMP_FAILED"));
       } else {
         resolvePromise();
       }
@@ -508,34 +483,23 @@ rollback;`;
     } catch {
       fail("ASSET_METADATA_INVALID");
     }
-    if (!Array.isArray(page) || page.length > PAGE_SIZE) {
-      fail("ASSET_METADATA_INVALID");
-    }
+    if (!Array.isArray(page)) fail("ASSET_METADATA_INVALID");
     for (const row of page) assets.push(validateAssetRow(row));
     if (page.length < PAGE_SIZE) break;
   }
-  let prior = "";
   const ownerBytes = new Map();
   for (const asset of assets) {
-    if (asset.packagePath <= prior) fail("ASSET_METADATA_INVALID");
     const total = (ownerBytes.get(asset.owner_id) ?? 0) + asset.actual_bytes;
-    if (!Number.isSafeInteger(total) || total > MAX_OWNER_BYTES) {
-      fail("ASSET_OWNER_LIMIT_EXCEEDED");
-    }
+    if (total > MAX_OWNER_BYTES) fail("ASSET_OWNER_LIMIT_EXCEEDED");
     ownerBytes.set(asset.owner_id, total);
-    prior = asset.packagePath;
   }
   return assets;
-}
-
-function encodedStoragePath(path) {
-  return path.split("/").map(encodeURIComponent).join("/");
 }
 
 async function assetResponse(config, asset, fetchAsset) {
   const response = await fetchAsset(
     `${config.API_URL}/storage/v1/object/authenticated/${STORAGE_BUCKET}/${
-      encodedStoragePath(asset.storagePath)
+      encodedObjectPath(asset.storagePath)
     }`,
     {
       method: "GET",
@@ -563,18 +527,27 @@ async function assetResponse(config, asset, fetchAsset) {
   return response.body;
 }
 
-async function verifyWrittenArtifact(
-  { outputPath, temporaryDirectory, credential, expectedKind },
+async function writeVerifiedArtifact(
+  { packagePath, outputPath, temporaryDirectory, credential, expectedKind },
 ) {
-  const validationDirectory = join(temporaryDirectory, "verify");
-  const verified = await decryptAndValidateArtifact({
-    artifactPath: outputPath,
-    temporaryDirectory: validationDirectory,
+  await encryptPackageFile({
+    plaintextPath: packagePath,
+    outputPath,
     credential,
-    expectedKind,
   });
-  await rm(verified.packagePath, { force: true });
-  return verified.manifest;
+  try {
+    const verified = await decryptAndValidateArtifact({
+      artifactPath: outputPath,
+      temporaryDirectory: join(temporaryDirectory, "verify"),
+      credential,
+      expectedKind,
+    });
+    await rm(verified.packagePath, { force: true });
+    return verified.manifest;
+  } catch (error) {
+    await rm(outputPath, { force: true });
+    throw error;
+  }
 }
 
 export async function createLibraryBackup(
@@ -589,9 +562,8 @@ export async function createLibraryBackup(
   const credential = backupCredentialFromEnv(environment);
   const config = backendConfig();
   await verifyLocalSource(config, spawnProcess);
-  const temporaryDirectory = await mkdtemp(
-    join(tmpdir(), "link-vault-backup-"),
-  );
+  const plaintext = await openPlaintextDirectory("link-vault-backup-");
+  const temporaryDirectory = plaintext.path;
   const packagePath = join(temporaryDirectory, "snapshot.pack");
   const dumpPath = join(temporaryDirectory, "database.dump");
   let writer;
@@ -661,23 +633,13 @@ export async function createLibraryBackup(
     );
     await writer.finish(manifest);
     writer = null;
-    await encryptPackageFile({
-      plaintextPath: packagePath,
+    const verified = await writeVerifiedArtifact({
+      packagePath,
       outputPath: destination,
+      temporaryDirectory,
       credential,
+      expectedKind: "snapshot",
     });
-    let verified;
-    try {
-      verified = await verifyWrittenArtifact({
-        outputPath: destination,
-        temporaryDirectory,
-        credential,
-        expectedKind: "snapshot",
-      });
-    } catch (error) {
-      await rm(destination, { force: true });
-      throw error;
-    }
     const assetBytes = verified.assets.reduce(
       (sum, asset) => sum + asset.size,
       0,
@@ -696,7 +658,7 @@ export async function createLibraryBackup(
       try {
         if (writer) await writer.abort();
       } finally {
-        await rm(temporaryDirectory, { recursive: true, force: true });
+        await plaintext.remove();
       }
     }
   }
@@ -796,9 +758,8 @@ export async function exportDeletionLedger(
   const credential = backupCredentialFromEnv(environment);
   const config = localBackendConfig();
   await verifyLocalSource(config);
-  const temporaryDirectory = await mkdtemp(
-    join(tmpdir(), "link-vault-ledger-"),
-  );
+  const plaintext = await openPlaintextDirectory("link-vault-ledger-");
+  const temporaryDirectory = plaintext.path;
   const packagePath = join(temporaryDirectory, "ledger.pack");
   let writer;
   try {
@@ -813,23 +774,13 @@ export async function exportDeletionLedger(
     writer = null;
     const validatedPackage = await validatePackageFile(packagePath);
     validateLedgerManifest(validatedPackage.manifest, validatedPackage.entries);
-    await encryptPackageFile({
-      plaintextPath: packagePath,
+    const verified = await writeVerifiedArtifact({
+      packagePath,
       outputPath: destination,
+      temporaryDirectory,
       credential,
+      expectedKind: "deletion-ledger",
     });
-    let verified;
-    try {
-      verified = await verifyWrittenArtifact({
-        outputPath: destination,
-        temporaryDirectory,
-        credential,
-        expectedKind: "deletion-ledger",
-      });
-    } catch (error) {
-      await rm(destination, { force: true });
-      throw error;
-    }
     if (
       verified.exportId !== manifest.exportId ||
       verified.databaseId !== manifest.databaseId
@@ -854,8 +805,11 @@ export async function exportDeletionLedger(
       events: manifest.events.length,
     };
   } finally {
-    if (writer) await writer.abort();
-    await rm(temporaryDirectory, { recursive: true, force: true });
+    try {
+      if (writer) await writer.abort();
+    } finally {
+      await plaintext.remove();
+    }
   }
 }
 

@@ -1,10 +1,8 @@
 {
   "version": "rules-v2.0.0",
   "search_version": "search-v2.0.0",
-  "cue_version": "cues-v1.0.0",
   "threshold": 3,
   "max_auto": 3,
-  "max_total": 5,
   "suffixes": [
     "은",
     "는",

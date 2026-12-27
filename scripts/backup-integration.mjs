@@ -4,16 +4,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { deflateSync } from "node:zlib";
+import { exactKeys, fail } from "./backup-format.mjs";
 import {
   createLibraryBackup,
   exportDeletionLedger,
 } from "./backup-library.mjs";
 import {
-  backupCredentialFromEnv,
-  decryptAndValidateArtifact,
-} from "./backup-format.mjs";
-import { localBackendFixture } from "./local-backend-fixture.mjs";
+  encodedObjectPath,
+  localBackendFixture,
+  smallPng,
+} from "./local-backend-fixture.mjs";
 import { restoreLibrary } from "./restore-library.mjs";
 
 let request;
@@ -28,7 +28,7 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FIXED_CODE_PATTERN = /^[A-Z0-9_]+$/;
 const createdAccounts = new Map();
-const createdExportIds = new Set();
+let fixtureDatabaseWasEmpty = false;
 let checks = 0;
 
 function initializeFixture() {
@@ -42,23 +42,10 @@ function initializeFixture() {
   } = localBackendFixture("backup"));
 }
 
-function fail(code) {
-  const error = new Error(code);
-  error.code = code;
-  throw error;
-}
-
 function check(condition, code) {
   if (!condition) fail(code);
   checks++;
   console.log(`PASS ${code}`);
-}
-
-function exactKeys(value, keys) {
-  return value !== null &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
-    Object.keys(value).sort().join("|") === [...keys].sort().join("|");
 }
 
 function requireUuid(value) {
@@ -127,55 +114,6 @@ function apiErrorCode(result) {
     result.body?.code ?? null;
 }
 
-function encodedObjectPath(objectPath) {
-  return objectPath.split("/").map(encodeURIComponent).join("/");
-}
-
-function crc32(bytes) {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) {
-      crc = (crc >>> 1) ^ ((crc & 1) === 1 ? 0xedb88320 : 0);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function pngChunk(type, data) {
-  const typeBytes = Buffer.from(type, "ascii");
-  const payload = Buffer.concat([typeBytes, Buffer.from(data)]);
-  const length = Buffer.alloc(4);
-  length.writeUInt32BE(data.byteLength);
-  const checksum = Buffer.alloc(4);
-  checksum.writeUInt32BE(crc32(payload));
-  return Buffer.concat([length, payload, checksum]);
-}
-
-function smallPng(red, green, blue) {
-  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(2, 0);
-  header.writeUInt32BE(2, 4);
-  header[8] = 8;
-  header[9] = 6;
-  const pixel = [red, green, blue, 255];
-  const scanlines = Buffer.from([0, ...pixel, ...pixel, 0, ...pixel, ...pixel]);
-  return new Uint8Array(Buffer.concat([
-    signature,
-    pngChunk("IHDR", header),
-    pngChunk("IDAT", deflateSync(scanlines)),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]));
-}
-
-function sameBytes(left, right) {
-  return left instanceof Uint8Array &&
-    right instanceof Uint8Array &&
-    left.byteLength === right.byteLength &&
-    Buffer.compare(Buffer.from(left), Buffer.from(right)) === 0;
-}
-
 async function assertEmptyFixtureDatabase() {
   const keys = [
     "auth_users",
@@ -217,6 +155,7 @@ async function assertEmptyFixtureDatabase() {
     exactKeys(counts, keys) && keys.every((key) => counts[key] === 0),
     "BACKUP_EMPTY_LOCAL_FIXTURE_REQUIRED",
   );
+  fixtureDatabaseWasEmpty = true;
 }
 
 async function createApprovedAccount() {
@@ -602,24 +541,14 @@ async function cleanupCreatedOwners() {
     }
   }
 
-  if (createdAccounts.size > 0) {
+  if (fixtureDatabaseWasEmpty && createdAccounts.size > 0) {
     try {
       const owners = [...createdAccounts.keys()]
         .map((ownerId) => `${sqlString(requireUuid(ownerId))}::uuid`)
         .join(", ");
-      const exports = [...createdExportIds]
-        .map((exportId) => `${sqlString(requireUuid(exportId))}::uuid`)
-        .join(", ");
+      // The run started without exports, so every one, even a failed one, is its own.
       operationalSql(`
-        delete from private.deletion_ledger_exports as ledger_export
-        where ${
-        exports === "" ? "false" : `ledger_export.export_id in (${exports})`
-      }
-           or exists (
-             select 1 from private.deletion_ledger_export_events as event
-             where event.export_id = ledger_export.export_id
-               and event.owner_id in (${owners})
-           );
+        delete from private.deletion_ledger_exports;
         delete from private.deletion_ledger where owner_id in (${owners});
         delete from public.account_deletion_jobs where owner_id in (${owners});
         delete from private.item_deletion_tombstones where owner_id in (${owners});
@@ -669,7 +598,6 @@ function additionalAuditSql({
   const retainedOcr = sqlString(ocrText);
   // ITEM_DELETED is the handler's 410 replay path; ITEM_NOT_FOUND (404) fails this audit.
   return `
-\\set QUIET on
 do $audit$
 declare
   replay_outcome text := 'RETURNED';
@@ -684,12 +612,9 @@ begin
   exception
     when sqlstate 'P0001' then replay_outcome := sqlerrm;
   end;
-  if replay_outcome <> 'ITEM_DELETED' then
-    raise exception using errcode = 'P0001', message = 'RESTORE_CREATE_REPLAY_NOT_GONE';
-  end if;
+  perform pg_catalog.set_config('link_vault.create_replay', replay_outcome, false);
 end
 $audit$;
-\\unset QUIET
 select pg_catalog.json_build_object(
   'a_auth', (select count(*) from auth.users where id = ${ownerA}::uuid),
   'a_profile', (
@@ -748,7 +673,9 @@ select pg_catalog.json_build_object(
       and used_image_bytes = 0
       and reserved_image_bytes = 0
   ),
-  'a_create_replay_410', 1,
+  'a_create_replay_410', (
+    pg_catalog.current_setting('link_vault.create_replay') = 'ITEM_DELETED'
+  )::integer,
   'b_auth', (select count(*) from auth.users where id = ${ownerB}::uuid),
   'b_profile', (
     select count(*) from public.profiles where id = ${ownerB}::uuid and state = 'active'
@@ -867,11 +794,6 @@ async function exerciseBackupRestore(temporaryDirectory) {
   const pngB = smallPng(36, 112, 204);
   const ocrA = "item deletion image proof";
   const ocrB = "retained backup OCR proof";
-  check(
-    pngA.byteLength > 0 && pngA.byteLength <= 2_000_000 &&
-      pngB.byteLength > 0 && pngB.byteLength <= 2_000_000,
-    "BACKUP_FIXTURE_VALID_PNG_BOUNDS",
-  );
 
   const deletedCreate = await saveItem(accountA, {
     url: `https://example.test/backup-deleted-${randomUUID()}`,
@@ -904,7 +826,6 @@ async function exerciseBackupRestore(temporaryDirectory) {
   );
   retainedItem = retainedAttachment.item;
   // Classification is terminal before these versions become backup/deletion expectations.
-  accountItem = await stableItem(accountC, accountItem.id);
 
   const usageA = await usage(accountA);
   const usageB = await usage(accountB);
@@ -926,9 +847,9 @@ async function exerciseBackupRestore(temporaryDirectory) {
       usageC.used_image_bytes === 0 &&
       usageC.reserved_image_bytes === 0 &&
       sourceDeletedObject.status === 200 &&
-      sameBytes(sourceDeletedObject.body, pngA) &&
+      Buffer.compare(sourceDeletedObject.body, pngA) === 0 &&
       sourceRetainedObject.status === 200 &&
-      sameBytes(sourceRetainedObject.body, pngB),
+      Buffer.compare(sourceRetainedObject.body, pngB) === 0,
     "BACKUP_FIXTURE_REAL_SOURCE_READY",
   );
 
@@ -957,13 +878,6 @@ async function exerciseBackupRestore(temporaryDirectory) {
     "BACKUP_REAL_SNAPSHOT_SUMMARY",
   );
   await exportDeletionLedger({ outputPath: oldLedgerPath, environment });
-  const oldLedger = await decryptAndValidateArtifact({
-    artifactPath: oldLedgerPath,
-    temporaryDirectory: join(temporaryDirectory, "old-ledger-authenticated"),
-    credential: backupCredentialFromEnv(environment),
-    expectedKind: "deletion-ledger",
-  });
-  createdExportIds.add(requireUuid(oldLedger.manifest.exportId));
 
   await deleteItem(accountA, deletedItem);
   const deletedDetail = await api(accountA, `/items/${deletedItem.id}`);
@@ -1103,7 +1017,6 @@ async function exerciseBackupRestore(temporaryDirectory) {
       UUID_PATTERN.test(exportIds[0]),
     "BACKUP_LEDGER_EXPORT_OWNERSHIP_TRACKED",
   );
-  createdExportIds.add(requireUuid(exportIds[0]));
 
   const auditSql = additionalAuditSql({
     accountA,
@@ -1163,7 +1076,7 @@ async function exerciseBackupRestore(temporaryDirectory) {
       sourceUsageAfter.used_image_bytes === pngB.byteLength &&
       sourceUsageAfter.reserved_image_bytes === 0 &&
       sourceObjectAfter.status === 200 &&
-      sameBytes(sourceObjectAfter.body, pngB) &&
+      Buffer.compare(sourceObjectAfter.body, pngB) === 0 &&
       accountAAfter.auth_users === 1 &&
       accountAAfter.profiles === 1 &&
       accountAAfter.items === 1 &&

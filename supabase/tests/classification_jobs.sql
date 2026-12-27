@@ -114,20 +114,6 @@ values
     '내분류3',
     '내분류3',
     'custom'
-  ),
-  (
-    '32000000-0000-0000-0000-000000000004',
-    '12000000-0000-0000-0000-000000000001',
-    '내분류4',
-    '내분류4',
-    'custom'
-  ),
-  (
-    '32000000-0000-0000-0000-000000000005',
-    '12000000-0000-0000-0000-000000000001',
-    '내분류5',
-    '내분류5',
-    'custom'
   );
 
 create temporary table classification_receipts (
@@ -209,7 +195,6 @@ create function pg_temp.seed_classification_item(
   p_job_id uuid,
   p_owner_id uuid,
   p_version integer default 1,
-  p_revision integer default 1,
   p_manual boolean default false,
   p_deleted boolean default false,
   p_custom_count integer default 0
@@ -232,9 +217,7 @@ begin
     and category.id in (
       '32000000-0000-0000-0000-000000000001',
       '32000000-0000-0000-0000-000000000002',
-      '32000000-0000-0000-0000-000000000003',
-      '32000000-0000-0000-0000-000000000004',
-      '32000000-0000-0000-0000-000000000005'
+      '32000000-0000-0000-0000-000000000003'
     )
     and pg_catalog.right(category.id::text, 12)::integer <= p_custom_count;
 
@@ -264,7 +247,7 @@ begin
     case when not p_deleted then 'other' end,
     case when not p_deleted then 'example.com' end,
     case when not p_deleted then '엑셀 자료' end,
-    p_revision,
+    1,
     p_version,
     case when not p_deleted then 'ready' end,
     case when p_deleted then pg_catalog.clock_timestamp() else null end
@@ -284,7 +267,7 @@ begin
   values (
     p_owner_id,
     p_item_id,
-    p_revision,
+    1,
     'search-v2.0.0',
     pg_catalog.jsonb_build_object(
       'user_title', '',
@@ -323,7 +306,7 @@ begin
     p_owner_id,
     p_item_id,
     'rules-v2.0.0',
-    p_revision,
+    1,
     case when p_manual then 'manual' else 'pending' end,
     '[]'::jsonb
   );
@@ -338,9 +321,7 @@ begin
     and category.id in (
       '32000000-0000-0000-0000-000000000001',
       '32000000-0000-0000-0000-000000000002',
-      '32000000-0000-0000-0000-000000000003',
-      '32000000-0000-0000-0000-000000000004',
-      '32000000-0000-0000-0000-000000000005'
+      '32000000-0000-0000-0000-000000000003'
     )
     and pg_catalog.right(category.id::text, 12)::integer <= p_custom_count
   order by category.id;
@@ -353,7 +334,7 @@ begin
     target_revision,
     state
   )
-  values (p_job_id, p_owner_id, p_item_id, 'classify', p_revision, 'queued');
+  values (p_job_id, p_owner_id, p_item_id, 'classify', 1, 'queued');
 end;
 $$;
 
@@ -423,17 +404,6 @@ select ok(
   and not has_table_privilege('authenticated', 'vault.decrypted_secrets', 'SELECT')
   and not has_table_privilege('anon', 'vault.decrypted_secrets', 'SELECT'),
   'dispatcher execution and decrypted worker secrets are not exposed'
-);
-
-select ok(
-  exists (
-    select 1
-    from cron.job as job
-    where job.jobname = 'link-vault-processing'
-      and job.schedule = '* * * * *'
-      and job.command = 'select private.dispatch_classification_jobs(); select private.dispatch_enrichment_jobs();'
-  ),
-  'the shared minute scheduler dispatches classification and enrichment together'
 );
 
 select ok(
@@ -1090,6 +1060,22 @@ select is(
   'failed',
   'the third total claim exhausts the retry budget'
 );
+select ok(
+  (
+    select state = 'unclassified'
+    from public.item_classification
+    where item_id = '52000000-0000-0000-0000-000000000009'
+  )
+  and (
+    select version = 2
+    from public.items
+    where id = '52000000-0000-0000-0000-000000000009'
+  ),
+  'the final failure ends the pending classification in one version'
+);
+update public.item_classification
+set state = 'pending'
+where item_id = '52000000-0000-0000-0000-000000000009';
 
 update public.processing_jobs
 set state = 'retry',
@@ -1107,6 +1093,15 @@ select is(
   (select state from public.processing_jobs where id = '62000000-0000-0000-0000-000000000009'),
   'failed',
   'an exhausted eligible job is sealed as failed'
+);
+select is(
+  (
+    select state
+    from public.item_classification
+    where item_id = '52000000-0000-0000-0000-000000000009'
+  ),
+  'unclassified',
+  'sealing an exhausted job ends the pending classification'
 );
 
 select pg_temp.seed_classification_item(

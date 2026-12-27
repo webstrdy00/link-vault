@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: server-deployment
+  group: server-deployment-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -55,12 +55,3 @@ jobs:
             -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$work/known_hosts" -o ConnectTimeout=20 \
             "$DEPLOY_USER@$DEPLOY_HOST"
-
-  failure-notice:
-    needs: [verify, verify-database, deploy]
-    if: always() && (needs.verify.result == 'failure' || needs.verify-database.result == 'failure' || needs.deploy.result == 'failure')
-    runs-on: ubuntu-24.04
-    steps:
-      - run: |
-          echo '::error::Validation or deployment failed. Review this Actions run; no automatic database rollback is performed.'
-          echo 'Deployment failed. GitHub Actions notifications must be enabled by the repository owner.' >> "$GITHUB_STEP_SUMMARY"

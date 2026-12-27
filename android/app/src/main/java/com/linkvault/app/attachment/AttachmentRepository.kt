@@ -2,6 +2,7 @@ package com.linkvault.app.attachment
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.linkvault.app.auth.ALLOWED_ASSET_MIME_TYPES
 import com.linkvault.app.auth.AccountClient
 import com.linkvault.app.auth.AccountClientException
 import com.linkvault.app.storage.FailureAction
@@ -16,13 +17,12 @@ import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
@@ -41,7 +41,6 @@ class AttachmentRepository(
         val session = currentSession(owner)
         val operationId = UUID.randomUUID().toString()
         val destination = queueFile(owner, operationId)
-        check(!destination.exists()) { "The attachment preparation target already exists." }
         val parent = checkNotNull(destination.parentFile)
         check(parent.isDirectory || parent.mkdirs()) {
             "Could not create the private attachment directory."
@@ -53,12 +52,21 @@ class AttachmentRepository(
         )
     }
 
-    fun observe(ownerId: String, itemId: String? = null): Flow<List<PendingAttachment>> {
+    /**
+     * Deletes a prepared file unless its attachment was queued. A cancelled enqueue can still have
+     * committed, so the stored row decides rather than how the call ended.
+     */
+    suspend fun releasePreparation(preparation: AttachmentPreparation): Unit =
+        withContext(NonCancellable) {
+            if (attachments.find(preparation.operationId) == null) preparation.file.delete()
+        }
+
+    fun observe(ownerId: String, itemId: String): Flow<List<PendingAttachment>> {
         val owner = ownerId.requireCanonicalUuid("Owner ID")
         check(client.sessionState.value.ownerId == owner) {
             "Attachments can only be observed by their current owner."
         }
-        return attachments.observe(owner, itemId?.requireCanonicalUuid("Item ID"))
+        return attachments.observe(owner, itemId.requireCanonicalUuid("Item ID"))
     }
 
     suspend fun enqueuePrepared(
@@ -77,21 +85,14 @@ class AttachmentRepository(
         val item = itemId.requireCanonicalUuid("Item ID")
         val operation = operationId.requireCanonicalUuid("Attachment operation ID")
         require(expectedVersion > 0L) { "Expected version must be positive." }
-        require(mimeType in ALLOWED_MIME_TYPES) { "Unsupported attachment MIME type." }
+        require(mimeType in ALLOWED_ASSET_MIME_TYPES) { "Unsupported attachment MIME type." }
         validateOcr(ocrState, ocrText, ocrTruncated)
         val initialSession = currentSession(owner, expectedSessionGeneration)
-        val source = requireOwnedPrivateFile(file)
-        require(source.length() in 1L..AttachmentPolicy.MAX_BYTES) {
+        require(file.length() in 1L..AttachmentPolicy.MAX_BYTES) {
             "Prepared attachment must contain at most 2 MB."
         }
 
         val destination = queueFile(owner, operation)
-        val claimedInPlace = source == destination.canonicalFile
-        if (!claimedInPlace) {
-            withContext(Dispatchers.IO) {
-                copyOwnedFile(source, destination)
-            }
-        }
 
         val now = System.currentTimeMillis()
         val entry = PendingAttachment(
@@ -106,7 +107,7 @@ class AttachmentRepository(
             ocrText = ocrText,
             ocrTruncated = ocrTruncated,
             createdAt = now,
-            expiresAt = AttachmentPolicy.expiresAt(now),
+            expiresAt = OutboxPolicy.expiresAt(now),
             stage = AttachmentStage.RESERVE,
             reserveRequestId = UUID.randomUUID().toString(),
             reserveBodyJson = reserveBody(expectedVersion, mimeType),
@@ -119,7 +120,6 @@ class AttachmentRepository(
             nextRetryAt = now,
         )
 
-        var preserveExistingFile = false
         val queued = try {
             withBoundSession(initialSession) {
                 database.withTransaction {
@@ -129,8 +129,7 @@ class AttachmentRepository(
                     requireItemNotDeleted(owner, item)
                     val existing = attachments.find(operation)
                     if (existing != null) {
-                        preserveExistingFile = existing.matchesPreparedInput(entry)
-                        check(preserveExistingFile) {
+                        check(existing.matchesPreparedInput(entry)) {
                             "The attachment operation is already bound to different input."
                         }
                         existing
@@ -141,7 +140,9 @@ class AttachmentRepository(
                 }
             }
         } catch (error: Exception) {
-            if (!preserveExistingFile) destination.delete()
+            releasePreparation(
+                AttachmentPreparation(operation, initialSession.generation, destination),
+            )
             throw error
         }
         AttachmentWorker.enqueue(applicationContext, owner)
@@ -161,17 +162,16 @@ class AttachmentRepository(
     suspend fun discard(ownerId: String, operationId: String) {
         val owner = ownerId.requireCanonicalUuid("Owner ID")
         val operation = operationId.requireCanonicalUuid("Attachment operation ID")
-        val session = currentSession(owner)
-        var removed: PendingAttachment? = null
-        withBoundSession(session) {
+        val removed = withBoundSession(currentSession(owner)) {
             database.withTransaction {
-                val existing = attachments.find(operation)
-                if (
-                    existing?.ownerId == owner &&
-                    existing.sessionGeneration == session.generation &&
-                    attachments.deleteOperation(owner, operation, session.generation) == 1
-                ) {
-                    removed = existing
+                // The row may still carry the generation of the member's previous sign-in.
+                attachments.find(operation)?.takeIf { existing ->
+                    existing.ownerId == owner &&
+                        attachments.deleteOperation(
+                            owner,
+                            operation,
+                            existing.sessionGeneration,
+                        ) == 1
                 }
             }
         }
@@ -184,14 +184,9 @@ class AttachmentRepository(
         val session = currentSession(owner)
         val removed = withBoundSession(session) {
             database.withTransaction {
-                check(database.isItemDeleted(owner, item)) {
+                check(database.deletedItems().isDeleted(owner, item)) {
                     "Attachments can only be cancelled after the item deletion is recorded."
                 }
-                database.deletedItems().cancelItemAttachments(
-                    owner,
-                    item,
-                    System.currentTimeMillis(),
-                )
                 val entries = attachments.findItem(owner, item)
                 attachments.deleteItem(owner, item)
                 entries
@@ -237,7 +232,7 @@ class AttachmentRepository(
             sessionGeneration = session.generation,
             localFileName = queueRelativeName(owner, operation),
             createdAt = now,
-            expiresAt = AttachmentPolicy.expiresAt(now),
+            expiresAt = OutboxPolicy.expiresAt(now),
             stage = AttachmentStage.RESERVE,
             resumeStage = null,
             reserveRequestId = UUID.randomUUID().toString(),
@@ -273,9 +268,7 @@ class AttachmentRepository(
                             latestOld.expiresAt > now
                     ) { "The attachment conflict changed before it was confirmed." }
                     attachments.insertImmutable(replacement)
-                    check(attachments.deleteOperation(owner, oldOperation, session.generation) == 1) {
-                        "The original attachment conflict changed before replacement."
-                    }
+                    attachments.deleteOperation(owner, oldOperation, session.generation)
                 }
             }
         } catch (error: Exception) {
@@ -296,21 +289,10 @@ class AttachmentRepository(
         }
 
         try {
-            withBoundSession(session) {
-                val now = System.currentTimeMillis()
-                database.withTransaction {
-                    attachments.bindOwnerSession(owner, session.generation, now)
-                    attachments.expireOwnerDue(owner, now)
-                }
-            }
+            bindQueue(session)
         } catch (error: AccountClientException) {
-            return if (error.retryable) {
-                AttachmentBatchResult.Retry
-            } else {
-                AttachmentBatchResult.Complete
-            }
+            return error.batchResult()
         }
-        deleteTerminalFiles(owner)
 
         repeat(AttachmentPolicy.MAX_BATCH_SIZE) {
             val now = System.currentTimeMillis()
@@ -320,15 +302,11 @@ class AttachmentRepository(
                         ownerId = owner,
                         sessionGeneration = session.generation,
                         now = now,
-                        leaseUntil = AttachmentPolicy.leaseUntil(now),
+                        leaseUntil = OutboxPolicy.leaseUntil(now),
                     )
                 }
             } catch (error: AccountClientException) {
-                return if (error.retryable) {
-                    AttachmentBatchResult.Retry
-                } else {
-                    AttachmentBatchResult.Complete
-                }
+                return error.batchResult()
             }
             if (claimed == null) return nextBatchResult(session)
 
@@ -344,25 +322,24 @@ class AttachmentRepository(
     suspend fun resumeOwner(ownerId: String) {
         val owner = ownerId.requireCanonicalUuid("Owner ID")
         val session = currentSession(owner)
-        withBoundSession(session) {
-            val now = System.currentTimeMillis()
-            database.withTransaction {
-                attachments.bindOwnerSession(owner, session.generation, now)
-                attachments.expireOwnerDue(owner, now)
-            }
-        }
-        deleteTerminalFiles(owner)
+        bindQueue(session)
         AttachmentWorker.enqueue(applicationContext, owner)
     }
 
-    suspend fun clearOwner(ownerId: String) {
-        val owner = ownerId.requireCanonicalUuid("Owner ID")
-        AttachmentWorker.cancel(applicationContext, owner)
-        attachments.deleteOwner(owner)
-        check(deleteOwnerDirectory(owner)) {
-            "Could not remove the owner's private attachment files."
+    /** Moves the owner's rows to this session, then drops the due ones and their files. */
+    private suspend fun bindQueue(session: AttachmentSession) {
+        withBoundSession(session) {
+            val now = System.currentTimeMillis()
+            database.withTransaction {
+                attachments.bindOwnerSession(session.ownerId, session.generation, now)
+                attachments.expireOwnerDue(session.ownerId, now)
+            }
         }
+        deleteTerminalFiles(session.ownerId)
     }
+
+    private fun AccountClientException.batchResult(): AttachmentBatchResult =
+        if (retryable) AttachmentBatchResult.Retry else AttachmentBatchResult.Complete
 
     suspend fun clearAll() {
         attachments.ownerIds().forEach { owner ->
@@ -419,7 +396,6 @@ class AttachmentRepository(
         } catch (error: AccountClientException) {
             if (
                 error.code == RESERVATION_EXPIRED &&
-                entry.reservationExpiresAt != null &&
                 (entry.stage == AttachmentStage.UPLOAD || entry.stage == AttachmentStage.COMPLETE)
             ) {
                 val failureNow = System.currentTimeMillis()
@@ -494,7 +470,7 @@ class AttachmentRepository(
         leaseToken: String,
         now: Long,
     ): AttachmentOutcome = try {
-        val rotated = persistBound(session) {
+        val rotated = withBoundSession(session) {
             attachments.rotateExpiredReservation(
                 ownerId = entry.ownerId,
                 operationId = entry.operationId,
@@ -530,7 +506,7 @@ class AttachmentRepository(
         if (maxBytes != AttachmentPolicy.MAX_BYTES || expiresAt <= 0L) {
             throw AttachmentResponseException("The reservation limits are invalid.")
         }
-        val changed = persistBound(session) {
+        val changed = withBoundSession(session) {
             attachments.completeReservation(
                 ownerId = entry.ownerId,
                 operationId = entry.operationId,
@@ -565,7 +541,7 @@ class AttachmentRepository(
         } catch (error: AccountClientException) {
             if (error.code != ASSET_OBJECT_EXISTS) throw error
         }
-        val changed = persistBound(session) {
+        val changed = withBoundSession(session) {
             attachments.completeUpload(
                 ownerId = entry.ownerId,
                 operationId = entry.operationId,
@@ -586,35 +562,33 @@ class AttachmentRepository(
             ?: throw AttachmentResponseException("The completion is missing its asset ID.")
         val requestId = entry.completeRequestId
             ?: throw AttachmentResponseException("The completion is missing its request ID.")
-        val response = client.libraryRequest(
+        val item = client.libraryRequest(
             expectedOwnerId = entry.ownerId,
             path = "/items/${entry.itemId}/assets/$assetId/complete",
             method = "POST",
             body = entry.completeBodyJson,
             requestId = requestId,
         )
-        val item = response
         if (!item.requireUuid("id").equals(entry.itemId, ignoreCase = true)) {
             throw AttachmentResponseException("The completion response has a different item ID.")
         }
 
         val beforeCache = System.currentTimeMillis()
-        val renewed = persistBound(session) {
+        val renewed = withBoundSession(session) {
             attachments.renewCompleteLease(
                 ownerId = entry.ownerId,
                 operationId = entry.operationId,
                 sessionGeneration = session.generation,
                 leaseToken = leaseToken,
                 now = beforeCache,
-                leaseUntil = AttachmentPolicy.leaseUntil(beforeCache),
+                leaseUntil = OutboxPolicy.leaseUntil(beforeCache),
             )
         }
         if (renewed != 1) return AttachmentOutcome.Pause
         outboxRepository.cacheList(entry.ownerId, listOf(item), replace = false)
         requireStillCurrent(session)
         outboxRepository.cacheDetail(entry.ownerId, item)
-        requireStillCurrent(session)
-        val changed = persistBound(session) {
+        val changed = withBoundSession(session) {
             attachments.completeSaved(
                 ownerId = entry.ownerId,
                 operationId = entry.operationId,
@@ -660,7 +634,7 @@ class AttachmentRepository(
             write()
         } else {
             try {
-                persistBound(session, write)
+                withBoundSession(session, write)
             } catch (_: AccountClientException) {
                 return AttachmentOutcome.Pause
             }
@@ -772,16 +746,11 @@ class AttachmentRepository(
         block()
     }
 
-    private suspend fun <T> persistBound(
-        session: AttachmentSession,
-        block: suspend () -> T,
-    ): T = withBoundSession(session, block)
-
     private fun requireStillCurrent(session: AttachmentSession) {
         val state = client.sessionState.value
         if (state.ownerId != session.ownerId || state.generation != session.generation) {
             throw AccountClientException(
-                message = "The attachment session changed before local state could be updated.",
+                message = "로그인 계정 상태가 바뀌어 이미지 작업을 멈췄어요.",
                 retryable = false,
                 code = "SESSION_CHANGED",
             )
@@ -789,7 +758,7 @@ class AttachmentRepository(
     }
 
     private suspend fun requireItemNotDeleted(ownerId: String, itemId: String) {
-        if (database.isItemDeleted(ownerId, itemId)) {
+        if (database.deletedItems().isDeleted(ownerId, itemId)) {
             throw AccountClientException(
                 message = "The item was deleted before the attachment was queued.",
                 retryable = false,
@@ -810,46 +779,17 @@ class AttachmentRepository(
                     "OCR text exceeds 20,000 Unicode code points."
                 }
             }
-            AttachmentOcrState.FAILED,
-            AttachmentOcrState.NOT_REQUESTED,
-            -> {
+            AttachmentOcrState.FAILED -> {
                 require(text == null) { "OCR text is only allowed when OCR is ready." }
                 require(!truncated) { "Only ready OCR can be truncated." }
             }
         }
     }
 
-    private fun requireOwnedPrivateFile(file: File): File {
-        val candidate = try {
-            file.canonicalFile
-        } catch (error: IOException) {
-            throw IllegalArgumentException("Prepared attachment path is invalid.", error)
-        }
-        val roots = listOf(
-            applicationContext.filesDir,
-            applicationContext.cacheDir,
-            applicationContext.noBackupFilesDir,
-            applicationContext.codeCacheDir,
-        ).mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
-        require(roots.any { candidate.isStrictDescendantOf(it) } && candidate.isFile) {
-            "Prepared attachment must be an app-owned private file."
-        }
-        return candidate
-    }
-
     private fun copyOwnedFile(source: File, destination: File) {
-        val safeDestination = destination.canonicalFile
-        require(safeDestination.isStrictDescendantOf(queueRoot.canonicalFile)) {
-            "Attachment destination must stay inside the private queue."
-        }
-        check(!safeDestination.exists()) { "Attachment destination already exists." }
-        val parent = checkNotNull(safeDestination.parentFile)
-        check(parent.isDirectory || parent.mkdirs()) {
-            "Could not create the private attachment directory."
-        }
         try {
             source.inputStream().use { input ->
-                FileOutputStream(safeDestination, false).use { output ->
+                FileOutputStream(destination).use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     var total = 0L
                     while (true) {
@@ -865,7 +805,7 @@ class AttachmentRepository(
                 }
             }
         } catch (error: Exception) {
-            safeDestination.delete()
+            destination.delete()
             throw error
         }
     }
@@ -916,16 +856,12 @@ class AttachmentRepository(
         "$ownerId/$operationId.asset"
 
     private fun resolveQueueFile(relativeName: String): File {
-        require(!File(relativeName).isAbsolute) { "Attachment filename must be relative." }
         val candidate = File(queueRoot, relativeName).canonicalFile
         require(candidate.isStrictDescendantOf(queueRoot.canonicalFile)) {
             "Attachment filename escapes the private queue."
         }
         return candidate
     }
-
-    private fun deleteOwnerDirectory(ownerId: String): Boolean =
-        deleteRecursivelyInsideQueue(File(queueRoot, ownerId))
 
     private fun deleteRecursivelyInsideQueue(file: File): Boolean {
         val root = runCatching { queueRoot.canonicalFile }.getOrNull() ?: return false
@@ -936,16 +872,15 @@ class AttachmentRepository(
         return candidate.delete() || !candidate.exists()
     }
 
-    private fun File.isStrictDescendantOf(directory: File): Boolean =
-        path.startsWith(directory.path + File.separator)
-
     private companion object {
         const val QUEUE_DIRECTORY = "attachment_queue"
         const val ASSET_OBJECT_EXISTS = "ASSET_OBJECT_EXISTS"
         const val RESERVATION_EXPIRED = "RESERVATION_EXPIRED"
-        val ALLOWED_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
     }
 }
+
+internal fun File.isStrictDescendantOf(directory: File): Boolean =
+    path.startsWith(directory.path + File.separator)
 
 data class AttachmentPreparation(
     val operationId: String,
@@ -1013,8 +948,7 @@ private fun JsonObject.requireString(field: String): String {
     if (primitive == null || !primitive.isString) {
         throw AttachmentResponseException("The attachment response has an invalid $field.")
     }
-    return primitive.contentOrNull
-        ?: throw AttachmentResponseException("The attachment response has an invalid $field.")
+    return primitive.content
 }
 
 private fun JsonObject.requireUuid(field: String): String =
@@ -1025,7 +959,7 @@ private fun JsonObject.requireUuid(field: String): String =
 
 private fun JsonObject.requireLong(field: String): Long {
     val primitive = this[field] as? JsonPrimitive
-    if (primitive == null || primitive.isString || primitive.booleanOrNull != null) {
+    if (primitive == null || primitive.isString) {
         throw AttachmentResponseException("The attachment response has an invalid $field.")
     }
     return primitive.longOrNull
@@ -1034,8 +968,6 @@ private fun JsonObject.requireLong(field: String): Long {
 
 private fun JsonObject.requireInstantMillis(field: String): Long = try {
     Instant.parse(requireString(field)).toEpochMilli()
-} catch (error: AttachmentResponseException) {
-    throw error
 } catch (_: Exception) {
     throw AttachmentResponseException("The attachment response has an invalid $field.")
 }

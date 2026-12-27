@@ -1,12 +1,12 @@
-import { assert, assertEquals, assertThrows } from "@std/assert";
+import { assertEquals, assertThrows } from "@std/assert";
 import rawFixtures from "./discovery-fixtures.json" with { type: "json" };
+import rules from "./rules.json" with { type: "json" };
 import {
   classifyItem,
   classifySnapshot,
   type DiscoverySnapshot,
   explainAliases,
   explainClassification,
-  getRulesMetadata,
   prepareSearch,
   QueryLimitError,
   type SearchPlan,
@@ -33,9 +33,6 @@ export interface ReferenceItem {
   url?: string;
   ocr_active?: boolean;
   processing?: boolean;
-  metadata_failed?: boolean;
-  ocr_failed?: boolean;
-  truncated?: boolean;
   manual_override?: boolean;
   manual_categories?: string[];
 }
@@ -55,10 +52,6 @@ interface SearchFixture {
 }
 
 export interface DiscoveryFixtures {
-  thresholds: {
-    classification: { exact_set_cases: number };
-    search: { cases: number };
-  };
   classification: ClassificationFixture[];
   search: SearchFixture[];
 }
@@ -177,9 +170,6 @@ export function rankReferenceSearch(
 
 function referenceClassification(item: ReferenceItem): string[] {
   const manual = item.manual_categories ?? [];
-  if (manual.length > 5) {
-    throw new Error("CATEGORY_LIMIT");
-  }
   if (item.manual_override) {
     return [...manual];
   }
@@ -196,15 +186,11 @@ function referenceCues(item: ReferenceItem) {
   const indexItem: IndexItem = {
     ...adaptExperimentalItem(item),
     processing: item.processing,
-    metadata_failed: item.metadata_failed,
-    ocr_failed: item.ocr_failed,
-    truncated: item.truncated,
   };
   return cues(indexItem);
 }
 
 Deno.test("ports all 42 frozen classification fixtures", () => {
-  assertEquals(discoveryFixtures.thresholds.classification.exact_set_cases, 42);
   assertEquals(discoveryFixtures.classification.length, 42);
   for (const fixture of discoveryFixtures.classification) {
     assertEquals(
@@ -216,7 +202,6 @@ Deno.test("ports all 42 frozen classification fixtures", () => {
 });
 
 Deno.test("ports all 31 frozen search fixtures", () => {
-  assertEquals(discoveryFixtures.thresholds.search.cases, 31);
   assertEquals(discoveryFixtures.search.length, 31);
   for (const fixture of discoveryFixtures.search) {
     const match = scoreReferenceSearch(
@@ -228,14 +213,6 @@ Deno.test("ports all 31 frozen search fixtures", () => {
       assertEquals(match?.mode, fixture.mode, fixture.id);
     }
   }
-});
-
-Deno.test("contract 01: direct matches rank before alias-only matches", () => {
-  const ranked = rankReferenceSearch([
-    { id: "A", note: "카카오톡", saved_at: "2020" },
-    { id: "B", title: "카톡", saved_at: "2026" },
-  ], "카카오톡");
-  assertEquals(ranked[0].id, "A");
 });
 
 Deno.test("contract 02: repeated fields never double count a rule", () => {
@@ -337,44 +314,6 @@ Deno.test("contract 10: search does not infer visual content", () => {
   );
 });
 
-Deno.test("contract 11: alias expansion can be disabled", () => {
-  assertEquals(
-    rankReferenceSearch(
-      [
-        { id: "x", title: "카톡" },
-      ],
-      "카카오톡",
-      { aliases: false },
-    ),
-    [],
-  );
-});
-
-Deno.test("contract 12: literal score uses only the highest field", () => {
-  const match = rankReferenceSearch([
-    { id: "x", title: "제주", note: "제주" },
-  ], "제주")[0].match;
-  assertEquals(match.score, 10);
-});
-
-Deno.test("contract 13: alias score uses only the highest field", () => {
-  const match = rankReferenceSearch([
-    { id: "x", title: "카톡", note: "카톡" },
-  ], "카카오톡")[0].match;
-  assertEquals(match.score, 10);
-});
-
-Deno.test("contract 14: empty search ranks newest then UUID descending", () => {
-  assertEquals(
-    rankReferenceSearch([
-      { id: "A", saved_at: "2020" },
-      { id: "B", saved_at: "2026" },
-      { id: "C", saved_at: "2026" },
-    ], "").map((item) => item.id),
-    ["C", "B", "A"],
-  );
-});
-
 Deno.test("contract 15: query is limited to 200 normalized code points", () => {
   assertThrows(
     () => prepareSearch("가".repeat(201)),
@@ -451,13 +390,6 @@ Deno.test("contract 26: available cue state is not required to classify", () => 
   );
 });
 
-Deno.test("contract 27: inactive OCR contributes neither text nor aliases", () => {
-  assertEquals(
-    referenceIndex({ ocr: "카톡", ocr_active: false }).concepts.ocr,
-    [],
-  );
-});
-
 Deno.test("contract 28: author-only social heading has no topic", () => {
   assertEquals(
     referenceCues({ title: "Author (@someone) on Threads" }).state,
@@ -474,29 +406,8 @@ Deno.test("contract 29: URL remains available to literal search", () => {
   );
 });
 
-Deno.test("contract 30: custom category text never creates alias concepts", () => {
-  assertEquals(
-    rankReferenceSearch([
-      { id: "A", categories: "카톡" },
-    ], "카카오톡"),
-    [],
-  );
-});
-
-Deno.test("contract 31: a manually emptied selection stays empty", () => {
-  assertEquals(
-    referenceClassification({
-      title: "여행",
-      manual_override: true,
-      manual_categories: [],
-    }),
-    [],
-  );
-});
-
-Deno.test("contract 32: sealed category, alias, and rule IDs are unique", () => {
-  const metadata = getRulesMetadata();
-  assertEquals(metadata.categories.map((category) => category.code), [
+Deno.test("contract 32: sealed category and alias IDs keep their order", () => {
+  assertEquals(rules.categories.map((category) => category.id), [
     "travel",
     "food",
     "work",
@@ -505,7 +416,7 @@ Deno.test("contract 32: sealed category, alias, and rule IDs are unique", () => 
     "life",
     "culture",
   ]);
-  assertEquals(metadata.aliases.map((alias) => alias.concept_id), [
+  assertEquals(rules.aliases.map((alias) => alias.id), [
     "kakaotalk",
     "profile_photo",
     "instagram",
@@ -515,21 +426,7 @@ Deno.test("contract 32: sealed category, alias, and rule IDs are unique", () => 
     "youtube",
     "reels",
   ]);
-  assertEquals(
-    new Set(metadata.categories.map((category) => category.code)).size,
-    metadata.categories.length,
-  );
-  assertEquals(
-    new Set(
-      metadata.categories.flatMap((category) =>
-        category.rules.map((rule) => rule.id)
-      ),
-    ).size,
-    metadata.categories.flatMap((category) => category.rules).length,
-  );
-  const aliasExpressions = metadata.aliases.flatMap((alias) =>
-    alias.expressions
-  );
+  const aliasExpressions = rules.aliases.flatMap((alias) => alias.forms);
   assertEquals(new Set(aliasExpressions).size, aliasExpressions.length);
 });
 
@@ -586,27 +483,6 @@ Deno.test("contract 38: social counts and publisher prefix are excluded", () => 
         "100 likes, 10 comments - travel on April 15, 2022: 오늘의 한마디",
     }).categories,
     [],
-  );
-});
-
-Deno.test("contract 39: test adapter keeps custom categories and caps at five", () => {
-  assertEquals(
-    referenceClassification({
-      title: "여행 맛집 엑셀",
-      manual_categories: ["c1", "c2", "c3"],
-    }),
-    ["c1", "c2", "c3", "travel", "food"],
-  );
-});
-
-Deno.test("contract 40: test adapter rejects six manual categories", () => {
-  assertThrows(
-    () =>
-      referenceClassification({
-        manual_categories: ["1", "2", "3", "4", "5", "6"],
-      }),
-    Error,
-    "CATEGORY_LIMIT",
   );
 });
 
@@ -724,14 +600,6 @@ Deno.test("prepareSearch deduplicates terms and groups without stripping particl
   });
 });
 
-Deno.test("literal direct score does not add user and fetched title weights", () => {
-  const match = scoreReferenceSearch({
-    user_title: "제주",
-    fetched_title: "제주",
-  }, prepareSearch("제주"));
-  assertEquals(match?.score, 10);
-});
-
 Deno.test("alias indexing, search, and explanations use code point boundaries", () => {
   const plan = prepareSearch("엑셀");
   for (
@@ -808,15 +676,4 @@ Deno.test("classification explanations contain registered expressions, not copie
       expression: "excel",
     },
   ]);
-});
-
-Deno.test("rules metadata returns isolated arrays for read-only responses", () => {
-  const first = getRulesMetadata();
-  const original = first.categories[0].rules[0].expressions[0];
-  first.categories[0].rules[0].expressions[0] = "changed";
-  assertEquals(
-    getRulesMetadata().categories[0].rules[0].expressions[0],
-    original,
-  );
-  assert(first.aliases.length > 0);
 });

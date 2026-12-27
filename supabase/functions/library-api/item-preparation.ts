@@ -1,5 +1,6 @@
 import rules from "./rules.json" with { type: "json" };
 import { isMetadataUrlEligible } from "./metadata-url.ts";
+import { sha256Hex } from "./shared.ts";
 
 export interface ItemPreparationInput {
   url: string;
@@ -115,8 +116,8 @@ export type IndexItem = Partial<Record<SearchField, string | null>> & {
   truncated?: boolean;
 };
 
-const aliases = rules.aliases as AliasRule[];
-const compounds = rules.compounds as Record<string, string[]>;
+export const aliases = rules.aliases as AliasRule[];
+export const compounds = rules.compounds as Record<string, string[]>;
 const suffixes = new Set(rules.suffixes as string[]);
 export const topicFields: TopicField[] = [
   "user_title",
@@ -152,7 +153,7 @@ export async function prepareItem(
 
   return {
     normalized_url: normalizedUrl,
-    url_hash: await sha256(normalizedUrl),
+    url_hash: await sha256Hex(normalizedUrl),
     source: sourceFor(parsed.hostname),
     display_fallback: displayFallback(body.shared_text, parsed.hostname),
     normalized_fields: index.fields,
@@ -185,9 +186,7 @@ export async function prepareItemUpdate(
     categories: selectedCategories.map((category) => category.name).join(" "),
     url: normalizedUrl,
     processing: snapshot.metadata_state === "queued" ||
-      snapshot.metadata_state === "running" ||
-      snapshot.ocr_state === "queued" ||
-      snapshot.ocr_state === "running",
+      snapshot.metadata_state === "running",
     metadata_failed: snapshot.metadata_state === "failed",
     ocr_failed: snapshot.ocr_state === "failed",
     truncated: snapshot.active_asset?.ocr_truncated === true ||
@@ -200,7 +199,7 @@ export async function prepareItemUpdate(
 
   return {
     normalized_url: normalizedUrl,
-    url_hash: await sha256(normalizedUrl),
+    url_hash: await sha256Hex(normalizedUrl),
     source: sourceFor(parsed.hostname),
     display_fallback: displayFallback(
       snapshot.shared_text ?? undefined,
@@ -267,8 +266,7 @@ export function prepareEnrichedSnapshot(
       " ",
     ),
     url: normalizeUrl(snapshot.url).normalizedUrl,
-    processing: metadataState === "queued" || metadataState === "running" ||
-      ocrState === "queued" || ocrState === "running",
+    processing: metadataState === "queued" || metadataState === "running",
     metadata_failed: metadataState === "failed",
     ocr_failed: ocrState === "failed",
     truncated: effectiveOcrTruncated ||
@@ -317,11 +315,7 @@ function normalizeUrl(rawUrl: string): { normalizedUrl: string; parsed: URL } {
   } catch {
     throw new InvalidItemUrlError("URL must be an HTTP or HTTPS URL.");
   }
-  if (
-    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
-    parsed.username !== "" || parsed.password !== "" ||
-    parsed.hostname === ""
-  ) {
+  if (parsed.username !== "" || parsed.password !== "") {
     throw new InvalidItemUrlError("URL must be an HTTP or HTTPS URL.");
   }
 
@@ -331,7 +325,7 @@ function normalizeUrl(rawUrl: string): { normalizedUrl: string; parsed: URL } {
   };
 }
 
-function truncateRawField(
+export function truncateRawField(
   value: string | null | undefined,
   maximum: number,
 ): { value: string | null; truncated: boolean } {
@@ -344,8 +338,7 @@ function truncateRawField(
     : { value, truncated: false };
 }
 
-// Ported without fuzzy-rule changes from the sealed rules-v2 reference engine:
-// docs/관심 정보 통합 보관함/검증자료/2026-09-11-rules-v2/engine.mjs.
+// Ported without fuzzy-rule changes from the sealed rules-v2 reference engine.
 export function buildIndex(item: IndexItem): {
   fields: Record<SearchField, string>;
   concepts: Record<TopicField, string[]>;
@@ -512,15 +505,4 @@ function displayFallback(
   return firstLine === undefined
     ? hostname
     : [...firstLine].slice(0, 80).join("");
-}
-
-async function sha256(value: string): Promise<string> {
-  const bytes = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(value),
-  );
-  return [...new Uint8Array(bytes)].map((byte) =>
-    byte.toString(16).padStart(2, "0")
-  )
-    .join("");
 }

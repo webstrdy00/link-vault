@@ -32,7 +32,6 @@ export function hasInvalidMetadataUrlCharacters(value: string): boolean {
 export function parseMetadataUrl(rawUrl: string): URL | null {
   const authority = /^https?:\/\/([^/?#]+)/iu.exec(rawUrl)?.[1];
   if (
-    rawUrl !== rawUrl.trim() || !/^https?:\/\//iu.test(rawUrl) ||
     hasInvalidMetadataUrlCharacters(rawUrl) ||
     authority === undefined ||
     !/^[A-Za-z0-9.-]+(?::(?:80|443))?$/u.test(authority)

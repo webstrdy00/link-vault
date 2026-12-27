@@ -16,7 +16,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,10 +46,10 @@ import com.linkvault.app.auth.AccountClientException
 import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
+import com.linkvault.app.ui.NoticeBox
 import com.linkvault.app.ui.SectionTitle
 import com.linkvault.app.ui.StatusMessage
-import java.text.DateFormat
-import java.util.Date
+import com.linkvault.app.ui.formatCachedAt
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -58,14 +57,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -193,37 +189,28 @@ fun ClassificationControls(
         }
 
         if (state.item.needsCuePrompt()) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.medium,
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+            NoticeBox(MaterialTheme.colorScheme.surfaceContainerLow, spacing = 12.dp) {
+                Text(
+                    text = "검색을 위한 메모",
+                    fontWeight = FontWeight.Bold,
+                )
+                Text("나중에 떠올릴 만한 말을 메모에 남기면 더 쉽게 찾을 수 있어요.")
+                FilledTonalButton(
+                    onClick = onEditNote,
+                    enabled = !state.hasUnresolvedControlRequest,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
                 ) {
-                    Text(
-                        text = "검색을 위한 메모",
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text("나중에 떠올릴 만한 말을 메모에 남기면 더 쉽게 찾을 수 있어요.")
-                    FilledTonalButton(
-                        onClick = onEditNote,
-                        enabled = !state.hasUnresolvedControlRequest,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.small,
-                    ) {
-                        Text("메모 쓰기")
-                    }
-                    TextButton(
-                        onClick = controlsViewModel::dismissCue,
-                        enabled = state.item.version != null &&
-                            state.item.textRevision != null &&
-                            !state.hasUnresolvedControlRequest &&
-                            !state.commandQueuing,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("나중에")
-                    }
+                    Text("메모 쓰기")
+                }
+                TextButton(
+                    onClick = controlsViewModel::dismissCue,
+                    enabled = state.item.version != null &&
+                        state.item.textRevision != null &&
+                        !state.hasUnresolvedControlRequest,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("나중에")
                 }
             }
         }
@@ -239,7 +226,7 @@ fun ClassificationControls(
                 Text("분류를 불러오고 있어요.")
             }
             if (state.categoriesFromCache) {
-                val fetchedAt = state.categoriesFetchedAt?.let(::formatClassificationCacheTime)
+                val fetchedAt = state.categoriesFetchedAt?.let(::formatCachedAt)
                     ?: "동기화 시각 확인 불가"
                 Text(
                     text = "마지막 동기화 · $fetchedAt",
@@ -311,44 +298,34 @@ fun ClassificationControls(
             }
 
             if (state.showReclassifyConfirmation) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = MaterialTheme.shapes.medium,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                NoticeBox(MaterialTheme.colorScheme.surfaceContainerLow, spacing = 12.dp) {
+                    Text(
+                        text = "자동 분류 다시 적용",
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text("직접 만든 분류는 유지하고 기본 분류를 다시 정리해요.")
+                    Button(
+                        onClick = controlsViewModel::confirmReclassify,
+                        enabled = state.item.version != null &&
+                            !state.hasUnresolvedControlRequest,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.small,
                     ) {
-                        Text(
-                            text = "자동 분류 다시 적용",
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text("직접 만든 분류는 유지하고 기본 분류를 다시 정리해요.")
-                        Button(
-                            onClick = controlsViewModel::confirmReclassify,
-                            enabled = state.item.version != null &&
-                                !state.hasUnresolvedControlRequest &&
-                                !state.commandQueuing,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.small,
-                        ) {
-                            Text("다시 적용")
-                        }
-                        TextButton(
-                            onClick = controlsViewModel::cancelReclassify,
-                            enabled = !state.commandQueuing,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("취소")
-                        }
+                        Text("다시 적용")
+                    }
+                    TextButton(
+                        onClick = controlsViewModel::cancelReclassify,
+                        enabled = !state.commandQueuing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("취소")
                     }
                 }
             } else {
                 OutlinedButton(
                     onClick = controlsViewModel::requestReclassify,
                     enabled = state.item.version != null &&
-                        !state.hasUnresolvedControlRequest &&
-                        !state.commandQueuing,
+                        !state.hasUnresolvedControlRequest,
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.small,
                 ) {
@@ -536,8 +513,6 @@ private fun ControlOutboxContent(
 private data class ClassificationCategory(
     val id: String,
     val name: String,
-    val kind: String?,
-    val systemCode: String?,
 )
 
 private data class ClassificationControlsUiState(
@@ -581,6 +556,15 @@ private data class ClassificationControlsUiState(
                 entry.state != OutboxState.CONFLICT &&
                 entry.state != OutboxState.EXPIRED
         }
+
+    /** Shows [detail] while keeping a category selection the user is still editing. */
+    fun showing(detail: LibraryItemDetail): ClassificationControlsUiState = copy(
+        item = detail,
+        categoryIntent = categoryIntent.applyDisplayedSnapshot(
+            version = detail.version,
+            categoryIds = detail.categoryRefs.mapNotNull { it.id },
+        ),
+    )
 }
 
 private class ClassificationControlsViewModel(
@@ -590,7 +574,6 @@ private class ClassificationControlsViewModel(
     private val sessionGeneration: Long,
     initialItem: LibraryItemDetail,
 ) : ViewModel() {
-    private val json = Json { ignoreUnknownKeys = true }
     private val mutableUiState = MutableStateFlow(
         ClassificationControlsUiState(
             item = initialItem,
@@ -652,14 +635,7 @@ private class ClassificationControlsViewModel(
         val currentVersion = current.version
         val incomingVersion = item.version
         if (currentVersion != null && incomingVersion != null && incomingVersion < currentVersion) return
-        val currentState = mutableUiState.value
-        mutableUiState.value = currentState.copy(
-            item = item,
-            categoryIntent = currentState.categoryIntent.applyDisplayedSnapshot(
-                version = item.version,
-                categoryIds = item.categoryRefs.mapNotNull { it.id },
-            ),
-        )
+        mutableUiState.value = mutableUiState.value.showing(item)
         if (item.classificationState == "pending" && visible) startPolling()
     }
 
@@ -676,16 +652,8 @@ private class ClassificationControlsViewModel(
         if (!identityMatches() || mutableUiState.value.categorySelectionLocked) return
         val currentState = mutableUiState.value
         val selected = currentState.selectedCategoryIds
-        if (categoryId in selected) {
+        if (categoryId !in selected && selected.size >= LIBRARY_CATEGORY_MAX_SELECTION) {
             mutableUiState.value = currentState.copy(
-                categoryIntent = currentState.categoryIntent.toggle(categoryId),
-                selectionError = null,
-                message = null,
-            )
-            return
-        }
-        if (selected.size >= LIBRARY_CATEGORY_MAX_SELECTION) {
-            mutableUiState.value = mutableUiState.value.copy(
                 selectionError = "분류는 최대 ${LIBRARY_CATEGORY_MAX_SELECTION}개까지 선택할 수 있어요.",
             )
             return
@@ -725,7 +693,6 @@ private class ClassificationControlsViewModel(
         )
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 val detailResponse = client.libraryRequest(
                     expectedOwnerId = boundOwner,
                     path = "/items/$itemId",
@@ -756,7 +723,6 @@ private class ClassificationControlsViewModel(
                     hasCategorySnapshot = true,
                     categoriesLoading = false,
                     categoriesFromCache = false,
-                    categoriesFetchedAt = System.currentTimeMillis(),
                     categoriesError = null,
                     loadingLatest = false,
                     readyToReconfirmRequestId = entry.requestId,
@@ -831,7 +797,6 @@ private class ClassificationControlsViewModel(
         } ?: return
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 outbox.retry(boundOwner, entry.requestId)
                 mutableUiState.value = mutableUiState.value.copy(actionError = null)
             } catch (error: CancellationException) {
@@ -853,7 +818,6 @@ private class ClassificationControlsViewModel(
         } ?: return
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 outbox.discard(boundOwner, entry.requestId)
                 val currentState = mutableUiState.value
                 val categoryIntent = if (entry.controlKind() == ControlKind.CATEGORIES) {
@@ -883,13 +847,14 @@ private class ClassificationControlsViewModel(
         mutableUiState.value = mutableUiState.value.copy(loadingLatest = true, actionError = null)
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 val response = client.libraryRequest(
                     expectedOwnerId = boundOwner,
                     path = "/items/$itemId",
                 )
                 val latest = parseLibraryDetailResponse(response)
-                if (!identityMatches() || latest.id != itemId || !isCurrentVersion(latest)) {
+                if (!identityMatches()) return@launch
+                if (latest.id != itemId || !isCurrentVersion(latest)) {
+                    mutableUiState.value = mutableUiState.value.copy(loadingLatest = false)
                     return@launch
                 }
                 outbox.cacheDetail(boundOwner, response)
@@ -898,14 +863,9 @@ private class ClassificationControlsViewModel(
                     return@launch
                 }
                 val currentState = mutableUiState.value
-                mutableUiState.value = currentState.copy(
-                    item = latest,
-                    categoryIntent = currentState.categoryIntent.applyDisplayedSnapshot(
-                        version = latest.version,
-                        categoryIds = latest.categoryRefs.mapNotNull { it.id },
-                    ),
+                mutableUiState.value = currentState.showing(latest).copy(
                     loadingLatest = false,
-                    refreshGeneration = mutableUiState.value.refreshGeneration + 1L,
+                    refreshGeneration = currentState.refreshGeneration + 1L,
                 )
             } catch (error: CancellationException) {
                 throw error
@@ -951,7 +911,6 @@ private class ClassificationControlsViewModel(
         )
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 outbox.enqueue(
                     ownerId = operation.ownerId,
                     requestId = operation.requestId,
@@ -993,7 +952,6 @@ private class ClassificationControlsViewModel(
         )
         actionJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 outbox.enqueue(
                     ownerId = owner,
                     requestId = UUID.randomUUID().toString(),
@@ -1061,11 +1019,11 @@ private class ClassificationControlsViewModel(
             return
         }
         try {
-            val response = json.parseToJsonElement(resultJson).jsonObject
+            val response = Json.parseToJsonElement(resultJson).jsonObject
             when (entry.controlKind()) {
                 ControlKind.CATEGORIES -> applyDetailReceipt(boundOwner, entry, response, isCue = false)
                 ControlKind.CUE_DISMISS -> applyDetailReceipt(boundOwner, entry, response, isCue = true)
-                ControlKind.RECLASSIFY -> applyReclassifyReceipt(response)
+                ControlKind.RECLASSIFY -> applyReclassifyReceipt()
                 null -> return
             }
             outbox.acknowledge(boundOwner, entry.requestId)
@@ -1093,7 +1051,7 @@ private class ClassificationControlsViewModel(
         }
         if (isCue) {
             val requestedRevision = runCatching {
-                json.parseToJsonElement(entry.payloadJson).jsonObject["text_revision"]
+                Json.parseToJsonElement(entry.payloadJson).jsonObject["text_revision"]
                     ?.jsonPrimitive?.longOrNull
             }.getOrNull()
             val currentRevision = mutableUiState.value.item.textRevision
@@ -1107,13 +1065,7 @@ private class ClassificationControlsViewModel(
                     detail.textRevision == currentState.item.textRevision &&
                     isCurrentVersion(detail)
                 ) {
-                    mutableUiState.value = currentState.copy(
-                        item = detail,
-                        categoryIntent = currentState.categoryIntent.applyDisplayedSnapshot(
-                            version = detail.version,
-                            categoryIds = detail.categoryRefs.mapNotNull { it.id },
-                        ),
-                    )
+                    mutableUiState.value = currentState.showing(detail)
                 }
             }
         } else {
@@ -1126,7 +1078,7 @@ private class ClassificationControlsViewModel(
             } ?: currentState.item
             mutableUiState.value = currentState.copy(
                 item = acceptedDetail,
-                categoryIntent = currentState.categoryIntent.acknowledgeSaved(
+                categoryIntent = LibraryCategoryIntentState.pristine(
                     version = acceptedDetail.version,
                     categoryIds = acceptedDetail.categoryRefs.mapNotNull { it.id },
                 ),
@@ -1140,12 +1092,8 @@ private class ClassificationControlsViewModel(
         )
     }
 
-    private fun applyReclassifyReceipt(response: JsonObject) {
-        val receiptItemId = (response["item_id"] as? JsonPrimitive)?.contentOrNull
-        val jobId = (response["job_id"] as? JsonPrimitive)?.contentOrNull
-        if (receiptItemId != itemId || jobId.isNullOrBlank() || !identityMatches()) {
-            throw IllegalArgumentException("Invalid reclassification receipt.")
-        }
+    private fun applyReclassifyReceipt() {
+        check(identityMatches()) { "The signed-in account changed." }
         mutableUiState.value = mutableUiState.value.copy(
             message = "자동 분류 요청을 서버가 접수했어요. 처리 결과를 확인하고 있어요.",
             actionError = null,
@@ -1162,7 +1110,6 @@ private class ClassificationControlsViewModel(
         )
         categoriesJob = viewModelScope.launch {
             try {
-                if (!identityMatches()) return@launch
                 val response = client.libraryRequest(
                     expectedOwnerId = boundOwner,
                     path = "/categories",
@@ -1175,7 +1122,6 @@ private class ClassificationControlsViewModel(
                     hasCategorySnapshot = true,
                     categoriesLoading = false,
                     categoriesFromCache = false,
-                    categoriesFetchedAt = System.currentTimeMillis(),
                     categoriesError = null,
                 )
             } catch (error: CancellationException) {
@@ -1183,10 +1129,16 @@ private class ClassificationControlsViewModel(
             } catch (_: AccountAuthenticationRequiredException) {
                 invalidateSession()
             } catch (error: Exception) {
-                val cached = runCatching { outbox.readCachedCategories(boundOwner) }.getOrNull()
+                val cached = try {
+                    outbox.readCachedCategories(boundOwner)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    null
+                }
                 val categories = cached?.let { row ->
                     runCatching {
-                        parseClassificationCategories(json.parseToJsonElement(row.responseJson).jsonObject)
+                        parseClassificationCategories(Json.parseToJsonElement(row.responseJson).jsonObject)
                     }.getOrNull()
                 }
                 if (!identityMatches()) return@launch
@@ -1232,25 +1184,17 @@ private class ClassificationControlsViewModel(
                         )
                     } ?: break
                     val latest = parseLibraryDetailResponse(response)
-                    if (!visible ||
-                        !identityMatches() ||
-                        latest.id != itemId ||
-                        !isCurrentVersion(latest)
-                    ) {
-                        return@launch
-                    }
-                    outbox.cacheDetail(boundOwner, response)
-                    if (!visible || !identityMatches() || !isCurrentVersion(latest)) {
-                        return@launch
+                    if (!visible || !identityMatches() || latest.id != itemId) return@launch
+                    if (isCurrentVersion(latest)) outbox.cacheDetail(boundOwner, response)
+                    if (!visible || !identityMatches()) return@launch
+                    if (!isCurrentVersion(latest)) {
+                        // The screen already moved on; only its own state decides whether to keep polling.
+                        if (mutableUiState.value.item.classificationState != "pending") return@launch
+                        continue
                     }
                     val currentState = mutableUiState.value
-                    mutableUiState.value = currentState.copy(
-                        item = latest,
-                        categoryIntent = currentState.categoryIntent.applyDisplayedSnapshot(
-                            version = latest.version,
-                            categoryIds = latest.categoryRefs.mapNotNull { it.id },
-                        ),
-                        refreshGeneration = mutableUiState.value.refreshGeneration + 1L,
+                    mutableUiState.value = currentState.showing(latest).copy(
+                        refreshGeneration = currentState.refreshGeneration + 1L,
                     )
                     if (latest.classificationState != "pending") return@launch
                 } catch (error: CancellationException) {
@@ -1377,15 +1321,7 @@ private enum class ControlKind {
 
 private fun OutboxEntry.isControlOperationFor(itemId: String): Boolean {
     val itemPath = "/items/$itemId"
-    return when {
-        method == "PATCH" && path == itemPath -> runCatching {
-            Json.parseToJsonElement(payloadJson).jsonObject.containsKey("category_ids")
-        }.getOrDefault(false)
-
-        method == "POST" && path == "$itemPath/cue-dismiss" -> true
-        method == "POST" && path == "$itemPath/reclassify" -> true
-        else -> false
-    }
+    return controlKind() != null && (path == itemPath || path.startsWith("$itemPath/"))
 }
 
 private fun OutboxEntry.controlKind(): ControlKind? = when {
@@ -1425,8 +1361,6 @@ private fun parseClassificationCategories(response: JsonObject): List<Classifica
         ClassificationCategory(
             id = category.getValue("id").jsonPrimitive.content,
             name = category.getValue("name").jsonPrimitive.content,
-            kind = category["kind"]?.jsonPrimitive?.contentOrNull,
-            systemCode = category["system_code"]?.jsonPrimitive?.contentOrNull,
         )
     } ?: throw IllegalArgumentException("Category response is missing categories.")
 
@@ -1442,6 +1376,3 @@ private fun Throwable.classificationMessage(fallback: String): String = when (th
 
     else -> fallback
 }
-
-private fun formatClassificationCacheTime(timestamp: Long): String =
-    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(timestamp))

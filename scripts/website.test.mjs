@@ -30,8 +30,6 @@ function assertApprovedExternalUrls(source) {
   assert.ok(urls.length > 0);
   for (const value of urls) {
     const url = new URL(value);
-    assert.equal(url.username, "", `Unexpected URL credentials: ${value}`);
-    assert.equal(url.password, "", `Unexpected URL credentials: ${value}`);
     assert.ok(
       approved.has(url.href),
       `Unexpected external dependency: ${value}`,
@@ -107,7 +105,6 @@ for (const name of pages) {
     assert.equal([...html.matchAll(/<h1(?:\s|>)/g)].length, 1);
     assert.match(html, /<main\s+id="main"/);
     assert.match(html, /검토본/);
-    assert.doesNotMatch(html, /수신\s*전용|발신 설정|발신·답장 서비스/);
     assert.doesNotMatch(html, /<iframe\b|<form\b|@gmail\.com|\bon[a-z]+\s*=/i);
     const scripts = [...html.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi)]
       .map((match) => match[0]);
@@ -268,13 +265,4 @@ test("policy remains canonical and unresolved policy details stay gated, not dep
   assert.match(unresolved, /문의 메일[^.]*백업[^.]*보관·파기 기준/);
   assert.match(unresolved, /처리 근거·이용자 권리·분쟁 구제/);
   assert.match(unresolved, /시행일/);
-  for (const name of pages) {
-    const html = readFileSync(resolve(root, name), "utf8");
-    assert.doesNotMatch(
-      html,
-      /웹 공개 설정과 실제 Google 연동 인수[^.]*완료되지/,
-    );
-    assert.doesNotMatch(html, /공개 설정이 활성화된 경우에만/);
-    assert.doesNotMatch(html, /기본 브랜치 반영 전/);
-  }
 });

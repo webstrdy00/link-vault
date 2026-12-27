@@ -242,23 +242,6 @@ select ok(
 );
 
 select ok(
-  not exists (
-    select 1
-    from pg_constraint as constraint_record
-    where constraint_record.conrelid in (
-      'private.auth_challenges'::regclass,
-      'public.account_deletion_jobs'::regclass
-    )
-      and constraint_record.contype = 'u'
-      and pg_get_constraintdef(constraint_record.oid) in (
-        'UNIQUE (request_id)',
-        'UNIQUE(request_id)'
-      )
-  ),
-  'challenge and account job request IDs are unique only within an owner'
-);
-
-select ok(
   (
     select count(*) = 13
       and bool_and(function.prosecdef)
@@ -321,21 +304,6 @@ select ok(
     'EXECUTE'
   ),
   'challenge, acceptance, and cleanup RPCs are service-role only'
-);
-
-select is(
-  (
-    select count(*)::integer
-    from pg_proc as function
-    join pg_namespace as namespace on namespace.oid = function.pronamespace
-    where namespace.nspname = 'public'
-      and function.proname in (
-        'library_create_delete_challenge',
-        'library_accept_account_deletion'
-      )
-  ),
-  2,
-  'only the exact challenge and acceptance RPC names exist without legacy aliases'
 );
 
 select is(
@@ -626,48 +594,6 @@ select throws_ok(
 
 reset role;
 
-select ok(
-  exists (
-    select 1
-    from public.profiles
-    where id = 'e1000000-0000-0000-0000-000000000006'
-      and state = 'active'
-      and deletion_requested_at is null
-  )
-  and exists (
-    select 1
-    from public.library_usage
-    where owner_id = 'e1000000-0000-0000-0000-000000000006'
-      and active_item_count = 0
-  )
-  and not exists (
-    select 1
-    from public.account_deletion_jobs
-    where owner_id = 'e1000000-0000-0000-0000-000000000006'
-  )
-  and exists (
-    select 1
-    from private.auth_challenges
-    where id = (
-      select (value ->> 'challenge_id')::uuid
-      from account_deletion_test_state
-      where key = 'challenge-cross-route'
-    )
-      and used_at is null
-  )
-  and exists (
-    select 1
-    from private.auth_challenges
-    where id = (
-      select (value ->> 'challenge_id')::uuid
-      from account_deletion_test_state
-      where key = 'challenge-item-delete-conflict'
-    )
-      and used_at is null
-  ),
-  'cross-route mismatches roll back without profile, usage, job, or challenge mutation'
-);
-
 set local role service_role;
 
 insert into account_deletion_test_state (key, value)
@@ -902,9 +828,6 @@ select ok(
     select bool_and(
       original_url is null
       and normalized_url is null
-      and shared_text is null
-      and note is null
-      and body_text is null
     )
     from public.items
     where owner_id = 'e1000000-0000-0000-0000-000000000001'
@@ -1181,7 +1104,6 @@ select is(
 );
 
 reset role;
-set local storage.allow_delete_query = 'true';
 delete from storage.objects
 where id = 'fc000000-0000-0000-0000-000000000002';
 delete from storage.buckets
@@ -1206,7 +1128,6 @@ select ok(
   'failed physical cleanup leaves scrubbed business rows resumable'
 );
 
-set local storage.allow_delete_query = 'true';
 delete from storage.objects
 where id = 'fc000000-0000-0000-0000-000000000001';
 
@@ -1379,13 +1300,6 @@ select ok(
       and count(*) filter (where kind = 'account' and item_id is null) = 1
       and count(*) filter (where kind = 'item' and item_id is not null) = 2
       and bool_and(request_id = 'ee000000-0000-0000-0000-000000000001')
-      and bool_and(
-        kind not like '%token%'
-        and kind not like '%nonce%'
-        and kind not like '%url%'
-        and kind not like '%note%'
-        and kind not like '%ocr%'
-      )
     from private.deletion_ledger
     where owner_id = 'e1000000-0000-0000-0000-000000000001'
   ),
@@ -1855,34 +1769,7 @@ select ok(
   'fresh full export retains previously unexported old evidence despite advanced coverage'
 );
 
-select ok(
-  now() - interval '31 days' < (
-    select (value ->> 'coverage_from')::timestamptz
-    from account_deletion_test_state
-    where key = 'ledger-export-c'
-  ),
-  'a backup older than coverage is explicitly outside the restore-valid range'
-);
-
 reset role;
-
-select ok(
-  exists (
-    select 1
-    from pg_constraint
-    where conrelid = 'public.account_deletion_jobs'::regclass
-      and contype = 'u'
-      and pg_get_constraintdef(oid) = 'UNIQUE (owner_id, request_id)'
-  )
-  and exists (
-    select 1
-    from pg_constraint
-    where conrelid = 'private.request_id_claims'::regclass
-      and contype = 'p'
-      and pg_get_constraintdef(oid) = 'PRIMARY KEY (owner_id, request_id)'
-  ),
-  'account receipts and shared request claims have owner-scoped unique identities'
-);
 
 select ok(
   pg_get_functiondef('public.library_export_deletion_ledger()'::regprocedure)

@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertMatch } from "@std/assert";
+import { assertEquals, assertMatch } from "@std/assert";
 import {
   type AuthVerification,
   type CategoryLookupCall,
@@ -6,13 +6,11 @@ import {
   type CreateItemCall,
   type MemberGateway,
   type RpcCall,
-  type RpcResult,
   type ServiceRpcCall,
   type UpdateItemCall,
 } from "./handler.ts";
 import {
   type AccountDeletionGateway,
-  type AccountDeletionRpcResult,
   AccountDeletionService,
 } from "./account-deletion.ts";
 import {
@@ -20,23 +18,20 @@ import {
   type CompleteClassificationCall,
   createClassificationHandler,
   type FailClassificationCall,
-  isInternalClassificationPath,
   runClassificationBatch,
-  type WorkerRpcResult,
 } from "./classification-worker.ts";
 import {
   type AssetObjectDownload,
   type ChangeAssetCall,
-  type CleanupAssetCall,
   type CompleteAssetCall,
   type DownloadAssetObjectCall,
-  type FailAssetCleanupCall,
   type LookupAssetCall,
-  type RejectAssetUploadCall,
-  type RemoveAssetObjectCall,
   type ReplayAssetRequestCall,
   type ReserveAssetCall,
 } from "./asset-service.ts";
+import type { RpcResult } from "./shared.ts";
+import { byteStream } from "./test-support.ts";
+import { isInternalPath } from "./shared.ts";
 
 const VALID_REQUEST_ID = "5e51d680-b8d8-4f7a-a29f-d764f2965aa2";
 const VALID_ITEM_ID = "3d8752d2-47bb-4f4c-b2c7-7a3590eb02a9";
@@ -54,7 +49,7 @@ Deno.test("private worker routing matches the configured versioned deployment pa
       "/library-api/v1/internal/classify",
       "/functions/v1/library-api/v1/internal/classify",
     ]
-  ) assertEquals(isInternalClassificationPath(path), true);
+  ) assertEquals(isInternalPath(path, "classify"), true);
   for (
     const path of [
       "/internal/classify",
@@ -63,7 +58,7 @@ Deno.test("private worker routing matches the configured versioned deployment pa
       "/v1/internal/classify/extra",
       "/v1/items",
     ]
-  ) assertEquals(isInternalClassificationPath(path), false);
+  ) assertEquals(isInternalPath(path, "classify"), false);
 });
 
 class FakeGateway implements MemberGateway {
@@ -121,14 +116,6 @@ class FakeGateway implements MemberGateway {
     bytes: new Uint8Array([1, 2, 3, 4]),
     mimeType: "image/png",
   };
-  completeAssetResult: RpcResult = {
-    data: { http_status: 200, item: { id: VALID_ITEM_ID, version: 2 } },
-    error: null,
-  };
-  rejectAssetResult: RpcResult = {
-    data: { http_status: 409, error_code: "ASSET_DECODE_FAILED" },
-    error: null,
-  };
   deleteAssetResult: RpcResult = {
     data: {
       http_status: 202,
@@ -141,30 +128,6 @@ class FakeGateway implements MemberGateway {
     data: { http_status: 200, item: { id: VALID_ITEM_ID, version: 2 } },
     error: null,
   };
-  cleanupClaimResult: RpcResult = {
-    data: { http_status: 200, jobs: [] },
-    error: null,
-  };
-  cleanupFinishResult: RpcResult = {
-    data: {
-      http_status: 200,
-      state: "complete",
-      asset_id: VALID_ASSET_ID,
-      released_reserved_bytes: 0,
-      released_used_bytes: 4,
-    },
-    error: null,
-  };
-  cleanupFailResult: RpcResult = {
-    data: {
-      http_status: 202,
-      state: "retry",
-      asset_id: VALID_ASSET_ID,
-      next_run_at: "2026-09-15T12:01:00Z",
-    },
-    error: null,
-  };
-  removeAssetError: { message?: string } | null = null;
   verifiedTokens: string[] = [];
   rpcCalls: RpcCall[] = [];
   createCalls: CreateItemCall[] = [];
@@ -176,13 +139,8 @@ class FakeGateway implements MemberGateway {
   lookupAssetCalls: LookupAssetCall[] = [];
   downloadAssetCalls: DownloadAssetObjectCall[] = [];
   completeAssetCalls: CompleteAssetCall[] = [];
-  rejectAssetCalls: RejectAssetUploadCall[] = [];
   deleteAssetCalls: ChangeAssetCall[] = [];
   updateAssetOcrCalls: ChangeAssetCall[] = [];
-  cleanupClaimCalls: number[] = [];
-  removeAssetCalls: RemoveAssetObjectCall[] = [];
-  cleanupFinishCalls: CleanupAssetCall[] = [];
-  cleanupFailCalls: FailAssetCleanupCall[] = [];
 
   verifyUser(accessToken: string): Promise<AuthVerification> {
     this.verifiedTokens.push(accessToken);
@@ -238,12 +196,11 @@ class FakeGateway implements MemberGateway {
 
   completeAsset(call: CompleteAssetCall): Promise<RpcResult> {
     this.completeAssetCalls.push(call);
-    return Promise.resolve(this.completeAssetResult);
+    return Promise.reject(new Error("unused"));
   }
 
-  rejectAssetUpload(call: RejectAssetUploadCall): Promise<RpcResult> {
-    this.rejectAssetCalls.push(call);
-    return Promise.resolve(this.rejectAssetResult);
+  rejectAssetUpload(): Promise<RpcResult> {
+    return Promise.reject(new Error("unused"));
   }
 
   deleteAsset(call: ChangeAssetCall): Promise<RpcResult> {
@@ -256,26 +213,20 @@ class FakeGateway implements MemberGateway {
     return Promise.resolve(this.updateAssetOcrResult);
   }
 
-  claimAssetCleanupJobs(limit: number): Promise<RpcResult> {
-    this.cleanupClaimCalls.push(limit);
-    return Promise.resolve(this.cleanupClaimResult);
+  claimAssetCleanupJobs(): Promise<RpcResult> {
+    return Promise.reject(new Error("unused"));
   }
 
-  removeAssetObject(
-    call: RemoveAssetObjectCall,
-  ): Promise<{ error: { message?: string } | null }> {
-    this.removeAssetCalls.push(call);
-    return Promise.resolve({ error: this.removeAssetError });
+  removeAssetObject(): Promise<RpcResult> {
+    return Promise.reject(new Error("unused"));
   }
 
-  finishAssetCleanup(call: CleanupAssetCall): Promise<RpcResult> {
-    this.cleanupFinishCalls.push(call);
-    return Promise.resolve(this.cleanupFinishResult);
+  finishAssetCleanup(): Promise<RpcResult> {
+    return Promise.reject(new Error("unused"));
   }
 
-  failAssetCleanup(call: FailAssetCleanupCall): Promise<RpcResult> {
-    this.cleanupFailCalls.push(call);
-    return Promise.resolve(this.cleanupFailResult);
+  failAssetCleanup(): Promise<RpcResult> {
+    return Promise.reject(new Error("unused"));
   }
 }
 
@@ -377,14 +328,7 @@ Deno.test("bootstrap keeps its 8 KiB streamed body limit", async () => {
 Deno.test("bootstrap requires a valid UUID request id", async () => {
   for (const suppliedId of [null, "not-a-uuid"]) {
     const gateway = new FakeGateway();
-    const headers = new Headers({
-      authorization: "Bearer caller-access-token",
-      "content-type": "application/json",
-    });
-    if (suppliedId !== null) {
-      headers.set("x-request-id", suppliedId);
-    }
-
+    const headers = authenticatedJsonHeaders(suppliedId);
     const response = await createHandler(gateway)(request(
       "/library-api/v1/bootstrap",
       { method: "POST", headers, body: "{}" },
@@ -394,7 +338,6 @@ Deno.test("bootstrap requires a valid UUID request id", async () => {
     assertEquals(response.status, 400);
     assertEquals(payload.error.code, "INVALID_REQUEST_ID");
     assertMatch(payload.request_id, UUID_PATTERN);
-    assert(payload.request_id !== suppliedId);
     assertEquals(gateway.rpcCalls, []);
   }
 });
@@ -1105,7 +1048,7 @@ Deno.test("category routes keep reads on caller JWT and writes on verified owner
     error: null,
   };
   const createResponse = await createHandler(createGateway)(
-    discoveryMutationRequest("/library-api/v1/categories", "POST", {
+    mutationRequest("/library-api/v1/categories", "POST", {
       name: "  ＴＥＳＴ  ",
     }),
   );
@@ -1134,7 +1077,7 @@ Deno.test("category routes keep reads on caller JWT and writes on verified owner
     error: null,
   };
   const renameResponse = await createHandler(renameGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/categories/${VALID_CATEGORY_ID}`,
       "PATCH",
       { name: "업무" },
@@ -1167,7 +1110,7 @@ Deno.test("category mutations strictly validate names, ids, request ids, and emp
   ) {
     const gateway = new FakeGateway();
     const response = await createHandler(gateway)(
-      discoveryMutationRequest("/library-api/v1/categories", "POST", body),
+      mutationRequest("/library-api/v1/categories", "POST", body),
     );
     assertEquals(response.status, 400, JSON.stringify(body));
     assertEquals(await errorCode(response), "INVALID_BODY");
@@ -1191,7 +1134,7 @@ Deno.test("category mutations strictly validate names, ids, request ids, and emp
 
   const invalidIdGateway = new FakeGateway();
   const invalidIdResponse = await createHandler(invalidIdGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       "/library-api/v1/categories/not-a-uuid",
       "DELETE",
       {},
@@ -1206,7 +1149,7 @@ Deno.test("category mutations strictly validate names, ids, request ids, and emp
     error: null,
   };
   const deleteResponse = await createHandler(deleteGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/categories/${VALID_CATEGORY_ID}`,
       "DELETE",
       {},
@@ -1224,7 +1167,7 @@ Deno.test("category mutations strictly validate names, ids, request ids, and emp
 
   const nonEmptyDeleteGateway = new FakeGateway();
   const nonEmptyDeleteResponse = await createHandler(nonEmptyDeleteGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/categories/${VALID_CATEGORY_ID}`,
       "DELETE",
       { unexpected: true },
@@ -1241,7 +1184,7 @@ Deno.test("cue dismissal and reclassification use exact owner-scoped bodies and 
     error: null,
   };
   const cueResponse = await createHandler(cueGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/items/${VALID_ITEM_ID}/cue-dismiss`,
       "POST",
       { expected_version: 4, text_revision: 3 },
@@ -1272,7 +1215,7 @@ Deno.test("cue dismissal and reclassification use exact owner-scoped bodies and 
   const reclassifyResponse = await createHandler(
     reclassifyGateway,
     () => scheduled++,
-  )(discoveryMutationRequest(
+  )(mutationRequest(
     `/library-api/v1/items/${VALID_ITEM_ID}/reclassify`,
     "POST",
     { expected_version: 5 },
@@ -1288,7 +1231,7 @@ Deno.test("cue dismissal and reclassification use exact owner-scoped bodies and 
 
   const unknownFieldGateway = new FakeGateway();
   const unknownFieldResponse = await createHandler(unknownFieldGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/items/${VALID_ITEM_ID}/cue-dismiss`,
       "POST",
       {
@@ -1312,7 +1255,7 @@ Deno.test("metadata retry uses the verified owner, raw request identity, and an 
   let scheduled = 0;
 
   const response = await createHandler(gateway, () => scheduled++)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/functions/v1/library-api/v1/items/${VALID_ITEM_ID}/retry-metadata`,
       "POST",
       { expected_version: 7 },
@@ -1349,7 +1292,7 @@ Deno.test("metadata retry routing, request id, query, and body validation are st
   ) {
     const gateway = new FakeGateway();
     const response = await createHandler(gateway)(
-      discoveryMutationRequest(
+      mutationRequest(
         `/library-api/v1/items/${VALID_ITEM_ID}/retry-metadata`,
         "POST",
         body,
@@ -1362,13 +1305,7 @@ Deno.test("metadata retry routing, request id, query, and body validation are st
 
   for (const requestId of [null, "not-a-uuid"]) {
     const gateway = new FakeGateway();
-    const headers = new Headers({
-      authorization: "Bearer caller-access-token",
-      "content-type": "application/json",
-    });
-    if (requestId !== null) {
-      headers.set("x-request-id", requestId);
-    }
+    const headers = authenticatedJsonHeaders(requestId);
     const response = await createHandler(gateway)(request(
       `/library-api/v1/items/${VALID_ITEM_ID}/retry-metadata`,
       {
@@ -1384,7 +1321,7 @@ Deno.test("metadata retry routing, request id, query, and body validation are st
 
   const queryGateway = new FakeGateway();
   const queryResponse = await createHandler(queryGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/items/${VALID_ITEM_ID}/retry-metadata?force=true`,
       "POST",
       { expected_version: 1 },
@@ -1396,7 +1333,7 @@ Deno.test("metadata retry routing, request id, query, and body validation are st
 
   const invalidIdGateway = new FakeGateway();
   const invalidIdResponse = await createHandler(invalidIdGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       "/library-api/v1/items/not-a-uuid/retry-metadata",
       "POST",
       { expected_version: 1 },
@@ -1420,7 +1357,7 @@ Deno.test("metadata retry routing, request id, query, and body validation are st
 
   const extraPathGateway = new FakeGateway();
   const extraPathResponse = await createHandler(extraPathGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/items/${VALID_ITEM_ID}/retry-metadata/extra`,
       "POST",
       { expected_version: 1 },
@@ -1447,7 +1384,7 @@ Deno.test("metadata retry maps only trusted statuses and sticky conflict sentine
       error: { code: "P0001", message: testCase.message },
     };
     const response = await createHandler(gateway)(
-      discoveryMutationRequest(
+      mutationRequest(
         `/library-api/v1/items/${VALID_ITEM_ID}/retry-metadata`,
         "POST",
         { expected_version: 4 },
@@ -1467,7 +1404,7 @@ Deno.test("metadata retry maps only trusted statuses and sticky conflict sentine
     error: null,
   };
   const conflictResponse = await createHandler(conflictGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/items/${VALID_ITEM_ID}/retry-metadata`,
       "POST",
       { expected_version: 3 },
@@ -1494,7 +1431,7 @@ Deno.test("metadata retry maps only trusted statuses and sticky conflict sentine
     const gateway = new FakeGateway();
     gateway.serviceResult = { data, error: null };
     const response = await createHandler(gateway)(
-      discoveryMutationRequest(
+      mutationRequest(
         `/library-api/v1/items/${VALID_ITEM_ID}/retry-metadata`,
         "POST",
         { expected_version: 3 },
@@ -1513,7 +1450,7 @@ Deno.test("metadata retry maps only trusted statuses and sticky conflict sentine
     },
   };
   const unavailableResponse = await createHandler(unavailableGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/items/${VALID_ITEM_ID}/retry-metadata`,
       "POST",
       { expected_version: 3 },
@@ -1537,7 +1474,7 @@ Deno.test("discovery mutations map exact committed conflicts and category policy
     error: null,
   };
   const conflictResponse = await createHandler(conflictGateway)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/items/${VALID_ITEM_ID}/cue-dismiss`,
       "POST",
       { expected_version: 4, text_revision: 3 },
@@ -1574,7 +1511,7 @@ Deno.test("discovery mutations map exact committed conflicts and category policy
       error: null,
     };
     const response = await createHandler(gateway)(
-      discoveryMutationRequest(
+      mutationRequest(
         testCase.path,
         testCase.method,
         testCase.body,
@@ -1598,7 +1535,7 @@ Deno.test("discovery mutations map exact committed conflicts and category policy
       error: { code: "P0001", message: testCase.code },
     };
     const response = await createHandler(gateway)(
-      discoveryMutationRequest(
+      mutationRequest(
         `/library-api/v1/categories/${VALID_CATEGORY_ID}`,
         "PATCH",
         { name: "새 이름" },
@@ -1646,7 +1583,7 @@ Deno.test("category mutations reject malformed and path-inappropriate committed 
     gateway.serviceResult = { data: testCase.data, error: null };
 
     const response = await createHandler(gateway)(
-      discoveryMutationRequest(
+      mutationRequest(
         testCase.path,
         testCase.method,
         testCase.body,
@@ -1855,22 +1792,57 @@ Deno.test("PATCH item treats an explicit empty category array as a direct clear"
   assertEquals(gateway.updateCalls[0].body.category_ids, []);
 });
 
-Deno.test("PATCH item rejects category ids absent from the owned lookup", async () => {
+Deno.test("PATCH item leaves category ids absent from the owned lookup to the update RPC", async () => {
   const gateway = new FakeGateway();
   gateway.rpcResult = { data: itemSnapshot(), error: null };
   gateway.categoryResult = {
     data: [{ id: VALID_CATEGORY_ID, name: "첫째" }],
     error: null,
   };
-
-  const response = await createHandler(gateway)(updateRequest({
+  const body = {
     expected_version: 4,
     category_ids: [VALID_CATEGORY_ID, SECOND_CATEGORY_ID],
-  }));
+  };
 
-  assertEquals(response.status, 400);
-  assertEquals(await errorCode(response), "INVALID_CATEGORY_IDS");
+  gateway.updateResult = {
+    data: null,
+    error: { code: "P0001", message: "INVALID_CATEGORY_IDS" },
+  };
+  const rejected = await createHandler(gateway)(updateRequest(body));
+  assertEquals(rejected.status, 400);
+  assertEquals(await errorCode(rejected), "INVALID_CATEGORY_IDS");
+  assertEquals(gateway.updateCalls[0].prepared, null);
+
+  // The category was deleted after the first attempt succeeded.
+  gateway.updateResult = {
+    data: { http_status: 200, item: { id: VALID_ITEM_ID, version: 5 } },
+    error: null,
+  };
+  const replayed = await createHandler(gateway)(updateRequest(body));
+  assertEquals(replayed.status, 200);
+  assertEquals(await replayed.json(), { id: VALID_ITEM_ID, version: 5 });
+});
+
+Deno.test("PATCH item rejects NUL and drops byte order marks before preparing text", async () => {
+  const gateway = new FakeGateway();
+  gateway.rpcResult = { data: itemSnapshot(), error: null };
+
+  const rejected = await createHandler(gateway)(updateRequest({
+    expected_version: 4,
+    note: "메모\0",
+  }));
+  assertEquals(rejected.status, 400);
   assertEquals(gateway.updateCalls, []);
+
+  await createHandler(gateway)(updateRequest({
+    expected_version: 4,
+    title: "\uFEFF붙여 넣은\uFEFF제목",
+  }));
+  assertEquals(gateway.updateCalls[0].body.title, "붙여 넣은제목");
+  assertEquals(
+    gateway.updateCalls[0].prepared?.normalized_fields.user_title,
+    "붙여 넣은제목",
+  );
 });
 
 Deno.test("PATCH forwards stale expected versions and missing snapshots to the trusted update RPC", async () => {
@@ -1968,13 +1940,7 @@ Deno.test("PATCH rejects malformed committed conflict results as dependency fail
 Deno.test("PATCH item enforces request ids and its 64 KiB streamed limit", async () => {
   for (const suppliedId of [null, "not-a-uuid"]) {
     const invalidIdGateway = new FakeGateway();
-    const headers = new Headers({
-      authorization: "Bearer caller-access-token",
-      "content-type": "application/json",
-    });
-    if (suppliedId !== null) {
-      headers.set("x-request-id", suppliedId);
-    }
+    const headers = authenticatedJsonHeaders(suppliedId);
     const invalidIdResponse = await createHandler(invalidIdGateway)(request(
       `/library-api/v1/items/${VALID_ITEM_ID}`,
       {
@@ -2007,7 +1973,7 @@ Deno.test("PATCH item enforces request ids and its 64 KiB streamed limit", async
 
 Deno.test("asset reservation uses only verified owner identity and returns flat fields", async () => {
   const gateway = new FakeGateway();
-  const response = await createHandler(gateway)(assetRequest(
+  const response = await createHandler(gateway)(mutationRequest(
     `/library-api/v1/items/${VALID_ITEM_ID}/assets/reserve`,
     "POST",
     { expected_version: 4, mime_type: "image/png" },
@@ -2085,7 +2051,7 @@ Deno.test("asset mutation bodies reject client identity, paths, dimensions, and 
 
   for (const testCase of cases) {
     const gateway = new FakeGateway();
-    const response = await createHandler(gateway)(assetRequest(
+    const response = await createHandler(gateway)(mutationRequest(
       testCase.path,
       testCase.method,
       testCase.body,
@@ -2118,7 +2084,7 @@ Deno.test("complete asset trusts a strict replay before object download and unwr
     ocr_text: "OCR text",
     ocr_truncated: true,
   };
-  const response = await createHandler(gateway)(assetRequest(
+  const response = await createHandler(gateway)(mutationRequest(
     `/library-api/v1/items/${VALID_ITEM_ID}/assets/${VALID_ASSET_ID}/complete`,
     "POST",
     body,
@@ -2132,8 +2098,6 @@ Deno.test("complete asset trusts a strict replay before object download and unwr
   });
   assertEquals(gateway.replayAssetCalls, [{
     ownerId: VERIFIED_USER_ID,
-    itemId: VALID_ITEM_ID,
-    assetId: VALID_ASSET_ID,
     requestId: VALID_REQUEST_ID,
     method: "POST",
     path: `/items/${VALID_ITEM_ID}/assets/${VALID_ASSET_ID}/complete`,
@@ -2150,7 +2114,7 @@ Deno.test("asset sticky conflicts accept only exact route sentinels", async () =
     data: { http_status: 409, error_code: "STORAGE_LIMIT_REACHED" },
     error: null,
   };
-  const stickyResponse = await createHandler(sticky)(assetRequest(
+  const stickyResponse = await createHandler(sticky)(mutationRequest(
     `/library-api/v1/items/${VALID_ITEM_ID}/assets/reserve`,
     "POST",
     { expected_version: 4, mime_type: "image/jpeg" },
@@ -2167,7 +2131,7 @@ Deno.test("asset sticky conflicts accept only exact route sentinels", async () =
     },
     error: null,
   };
-  const malformedResponse = await createHandler(malformed)(assetRequest(
+  const malformedResponse = await createHandler(malformed)(mutationRequest(
     `/library-api/v1/items/${VALID_ITEM_ID}/assets/reserve`,
     "POST",
     { expected_version: 4, mime_type: "image/jpeg" },
@@ -2179,7 +2143,7 @@ Deno.test("asset sticky conflicts accept only exact route sentinels", async () =
 Deno.test("asset OCR and delete rebuild the index and expose only public result shapes", async () => {
   const ocrGateway = new FakeGateway();
   ocrGateway.rpcResult = { data: itemSnapshot(), error: null };
-  const ocrResponse = await createHandler(ocrGateway)(assetRequest(
+  const ocrResponse = await createHandler(ocrGateway)(mutationRequest(
     `/library-api/v1/items/${VALID_ITEM_ID}/assets/${VALID_ASSET_ID}/ocr`,
     "PATCH",
     {
@@ -2202,7 +2166,7 @@ Deno.test("asset OCR and delete rebuild the index and expose only public result 
 
   const deleteGateway = new FakeGateway();
   deleteGateway.rpcResult = { data: itemSnapshot(), error: null };
-  const deleteResponse = await createHandler(deleteGateway)(assetRequest(
+  const deleteResponse = await createHandler(deleteGateway)(mutationRequest(
     `/library-api/v1/items/${VALID_ITEM_ID}/assets/${VALID_ASSET_ID}`,
     "DELETE",
     { expected_version: 4 },
@@ -2226,7 +2190,7 @@ Deno.test("asset mutators let the atomic service transaction distinguish a delet
     data: null,
     error: { code: "P0001", message: "ITEM_DELETED" },
   };
-  const response = await createHandler(gateway)(assetRequest(
+  const response = await createHandler(gateway)(mutationRequest(
     `/library-api/v1/items/${VALID_ITEM_ID}/assets/${VALID_ASSET_ID}`,
     "DELETE",
     { expected_version: 4 },
@@ -2281,13 +2245,13 @@ Deno.test("active asset content is caller-authorized binary with stored MIME and
 
 Deno.test("asset routes enforce UUIDs, exact methods, no query, and the OCR body cap", async () => {
   const handler = createHandler(new FakeGateway());
-  const invalidItem = await handler(assetRequest(
+  const invalidItem = await handler(mutationRequest(
     `/library-api/v1/items/not-a-uuid/assets/reserve`,
     "POST",
     { expected_version: 1, mime_type: "image/png" },
   ));
   assertEquals(invalidItem.status, 400);
-  const invalidAsset = await handler(assetRequest(
+  const invalidAsset = await handler(mutationRequest(
     `/library-api/v1/items/${VALID_ITEM_ID}/assets/not-a-uuid/ocr`,
     "PATCH",
     { expected_version: 1, ocr_state: "failed" },
@@ -2389,15 +2353,15 @@ Deno.test("unexpected RPC failures and malformed successes are dependency failur
 });
 
 class FakeClassificationGateway implements ClassificationGateway {
-  claimResult: WorkerRpcResult = {
+  claimResult: RpcResult = {
     data: { jobs: [classificationJob()] },
     error: null,
   };
-  completeResults: WorkerRpcResult[] = [{
+  completeResults: RpcResult[] = [{
     data: { state: "succeeded" },
     error: null,
   }];
-  failResult: WorkerRpcResult = {
+  failResult: RpcResult = {
     data: { state: "retry" },
     error: null,
   };
@@ -2405,26 +2369,23 @@ class FakeClassificationGateway implements ClassificationGateway {
   completeCalls: CompleteClassificationCall[] = [];
   failCalls: FailClassificationCall[] = [];
 
-  claimClassificationJobs(limit: number): Promise<WorkerRpcResult> {
+  claimClassificationJobs(limit: number): Promise<RpcResult> {
     this.claimedLimits.push(limit);
     return Promise.resolve(this.claimResult);
   }
 
   completeClassificationJob(
     call: CompleteClassificationCall,
-  ): Promise<WorkerRpcResult> {
+  ): Promise<RpcResult> {
     this.completeCalls.push(call);
     return Promise.resolve(
-      this.completeResults.shift() ?? {
-        data: { state: "discarded" },
-        error: null,
-      },
+      this.completeResults.shift()!,
     );
   }
 
   failClassificationJob(
     call: FailClassificationCall,
-  ): Promise<WorkerRpcResult> {
+  ): Promise<RpcResult> {
     this.failCalls.push(call);
     return Promise.resolve(this.failResult);
   }
@@ -2462,6 +2423,32 @@ Deno.test("classification worker claims snapshots and retries version-only confl
     version_conflicts: 1,
     error_codes: [],
   });
+});
+
+Deno.test("classification worker reads OCR text from the active image", async () => {
+  const gateway = new FakeClassificationGateway();
+  const job = classificationJob();
+  gateway.claimResult = {
+    data: {
+      jobs: [{
+        ...job,
+        item: {
+          ...job.item,
+          user_title: null,
+          note: null,
+          active_asset: { ocr_text: "제주 맛집 추천" },
+        },
+      }],
+    },
+    error: null,
+  };
+
+  await runClassificationBatch(gateway, 1);
+
+  assertEquals(
+    gateway.completeCalls[0].result.categories.map(({ code }) => code),
+    ["food"],
+  );
 });
 
 Deno.test("classification worker treats discarded leases as normal and reports transient failures lease-aware", async () => {
@@ -2556,7 +2543,7 @@ Deno.test("category raw character limits do not truncate expanding Unicode norma
       error: null,
     };
     const response = await createHandler(gateway)(
-      discoveryMutationRequest("/library-api/v1/categories", "POST", { name }),
+      mutationRequest("/library-api/v1/categories", "POST", { name }),
     );
     assertEquals(response.status, 201);
     assertEquals(gateway.serviceCalls[0].args.p_body, { name });
@@ -2579,7 +2566,7 @@ Deno.test("item DELETE is versioned, owner-scoped, and returns the frozen receip
   };
   let scheduled = 0;
   const response = await createHandler(gateway, () => scheduled++)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/items/${VALID_ITEM_ID}`,
       "DELETE",
       { expected_version: 4 },
@@ -2648,7 +2635,7 @@ Deno.test("item DELETE preserves sticky conflict and hidden not-found sentinels"
     error: null,
   };
   const conflictResponse = await createHandler(conflict)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/items/${VALID_ITEM_ID}`,
       "DELETE",
       { expected_version: 3 },
@@ -2663,7 +2650,7 @@ Deno.test("item DELETE preserves sticky conflict and hidden not-found sentinels"
     error: { code: "P0001", message: "ITEM_NOT_FOUND" },
   };
   const hiddenResponse = await createHandler(hidden)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/items/${VALID_ITEM_ID}`,
       "DELETE",
       { expected_version: 4 },
@@ -2682,7 +2669,7 @@ Deno.test("item DELETE preserves sticky conflict and hidden not-found sentinels"
     error: null,
   };
   const mismatchedResponse = await createHandler(mismatchedReceipt)(
-    discoveryMutationRequest(
+    mutationRequest(
       `/library-api/v1/items/${VALID_ITEM_ID}`,
       "DELETE",
       { expected_version: 4 },
@@ -2853,7 +2840,7 @@ class FakeAccountDeletionGateway implements AccountDeletionGateway {
 
   createDeleteChallenge(
     call: { ownerId: string; requestId: string; nonceHash: string },
-  ): Promise<AccountDeletionRpcResult> {
+  ): Promise<RpcResult> {
     this.createCalls.push(call);
     return Promise.resolve({
       data: {
@@ -2865,11 +2852,11 @@ class FakeAccountDeletionGateway implements AccountDeletionGateway {
     });
   }
 
-  replayAccountDeletion(): Promise<AccountDeletionRpcResult> {
+  replayAccountDeletion(): Promise<RpcResult> {
     return Promise.resolve({ data: null, error: null });
   }
 
-  checkDeleteChallengeBinding(): Promise<AccountDeletionRpcResult> {
+  checkDeleteChallengeBinding(): Promise<RpcResult> {
     return Promise.resolve({
       data: {
         http_status: 200,
@@ -2886,7 +2873,7 @@ class FakeAccountDeletionGateway implements AccountDeletionGateway {
       requestHash: string;
       challengeId: string;
     },
-  ): Promise<AccountDeletionRpcResult> {
+  ): Promise<RpcResult> {
     this.acceptCalls.push(call);
     return Promise.resolve({
       data: { http_status: 202, state: "deleting" },
@@ -2960,19 +2947,7 @@ function updateRequest(body: unknown): Request {
   });
 }
 
-function discoveryMutationRequest(
-  path: string,
-  method: "POST" | "PATCH" | "DELETE",
-  body: unknown,
-): Request {
-  return request(path, {
-    method,
-    headers: authenticatedJsonHeaders(),
-    body: JSON.stringify(body),
-  });
-}
-
-function assetRequest(
+function mutationRequest(
   path: string,
   method: "POST" | "PATCH" | "DELETE",
   body: unknown,
@@ -2999,7 +2974,7 @@ function classificationJob() {
       shared_text: null,
       description: null,
       body_text: null,
-      ocr_text: null,
+      active_asset: null,
     },
   };
 }
@@ -3037,28 +3012,22 @@ function itemSnapshot(): Record<string, unknown> {
   };
 }
 
-function authenticatedJsonHeaders(): Headers {
-  return new Headers({
+function authenticatedJsonHeaders(
+  requestId: string | null = VALID_REQUEST_ID,
+): Headers {
+  const headers = new Headers({
     authorization: "Bearer caller-access-token",
     "content-type": "application/json",
-    "x-request-id": VALID_REQUEST_ID,
   });
+  if (requestId !== null) {
+    headers.set("x-request-id", requestId);
+  }
+  return headers;
 }
 
 function authenticatedMeRequest(): Request {
   return request("/library-api/v1/me", {
     headers: { authorization: "Bearer caller-access-token" },
-  });
-}
-
-function byteStream(...sizes: number[]): ReadableStream<Uint8Array> {
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const size of sizes) {
-        controller.enqueue(new Uint8Array(size));
-      }
-      controller.close();
-    },
   });
 }
 

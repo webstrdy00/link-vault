@@ -37,13 +37,12 @@ object ImagePreparation {
         destinationFile: File,
     ): PreparedImage = withContext(Dispatchers.IO) {
         coroutineContext.ensureActive()
-        val destination = validateDestination(context, destinationFile)
-        val directory = destination.parentFile
+        val directory = destinationFile.parentFile
             ?: throw ImagePreparationException(ImagePreparationFailure.INVALID_DESTINATION)
         if (!directory.exists() && !directory.mkdirs()) {
             throw ImagePreparationException(ImagePreparationFailure.OUTPUT_WRITE_FAILED)
         }
-        if (!directory.isDirectory || destination.exists()) {
+        if (!directory.isDirectory || destinationFile.exists()) {
             throw ImagePreparationException(ImagePreparationFailure.INVALID_DESTINATION)
         }
 
@@ -64,11 +63,6 @@ object ImagePreparation {
 
             val bounds = decodeBounds(sourceFile)
             validateDimensions(bounds)
-            detected.headerDimensions?.let { header ->
-                if (header.width != bounds.width || header.height != bounds.height) {
-                    throw ImagePreparationException(ImagePreparationFailure.INVALID_IMAGE)
-                }
-            }
 
             val orientation = readOrientation(sourceFile)
             val decoded = decodeImage(sourceFile, bounds)
@@ -83,44 +77,20 @@ object ImagePreparation {
 
             val encoded = encodeWithinLimit(bitmap, detected.format, encodedFile)
             coroutineContext.ensureActive()
-            movePreparedFile(encodedFile, destination)
+            movePreparedFile(encodedFile, destinationFile)
 
             PreparedImage(
-                file = destination,
+                file = destinationFile,
                 mimeType = detected.format.mimeType,
                 width = encoded.width,
                 height = encoded.height,
-                bytes = destination.length(),
+                bytes = destinationFile.length(),
             )
         } finally {
             bitmap?.recycle()
             sourceFile.delete()
             encodedFile.delete()
         }
-    }
-
-    private fun validateDestination(context: Context, destinationFile: File): File {
-        val destination = try {
-            destinationFile.canonicalFile
-        } catch (_: IOException) {
-            throw ImagePreparationException(ImagePreparationFailure.INVALID_DESTINATION)
-        }
-        val privateRoots = listOf(
-            context.filesDir,
-            context.cacheDir,
-            context.noBackupFilesDir,
-            context.codeCacheDir,
-        ).mapNotNull {
-            try {
-                it.canonicalFile
-            } catch (_: IOException) {
-                null
-            }
-        }
-        if (privateRoots.none { destination.isStrictDescendantOf(it) }) {
-            throw ImagePreparationException(ImagePreparationFailure.INVALID_DESTINATION)
-        }
-        return destination
     }
 
     private fun createPrivateTempFile(prefix: String, directory: File): File = try {
@@ -130,9 +100,6 @@ object ImagePreparation {
     } catch (_: SecurityException) {
         throw ImagePreparationException(ImagePreparationFailure.OUTPUT_WRITE_FAILED)
     }
-
-    private fun File.isStrictDescendantOf(directory: File): Boolean =
-        path.startsWith(directory.path + File.separator)
 
     private suspend fun copySource(context: Context, uri: Uri, destination: File) {
         val input = try {
@@ -183,7 +150,6 @@ object ImagePreparation {
         RandomAccessFile(file, "r").use { it.readFully(header) }
 
         return when {
-            header.size >= 3 &&
                 header[0].unsigned() == 0xff &&
                 header[1].unsigned() == 0xd8 &&
                 header[2].unsigned() == 0xff -> DetectedImage(ImageFormat.JPEG)
@@ -372,8 +338,6 @@ object ImagePreparation {
         return try {
             BitmapFactory.decodeFile(file.absolutePath, options)
                 ?: throw ImagePreparationException(ImagePreparationFailure.INVALID_IMAGE)
-        } catch (error: ImagePreparationException) {
-            throw error
         } catch (_: RuntimeException) {
             throw ImagePreparationException(ImagePreparationFailure.INVALID_IMAGE)
         }

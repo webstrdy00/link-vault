@@ -2,7 +2,6 @@ package com.linkvault.app.storage
 
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
-import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -27,7 +26,6 @@ class VaultMigrationTest {
     @Test
     fun migration1To2PreservesVersion1DataAndCreatesCategoryCache() {
         helper.createDatabase(DATABASE_NAME, 1).apply {
-            assertIdentityHashSetup(V1_IDENTITY_HASH)
             execSQL(
                 """
                 INSERT INTO outbox (
@@ -199,27 +197,6 @@ class VaultMigrationTest {
                 assertFalse(cursor.moveToNext())
             }
 
-            execSQL(
-                """
-                INSERT INTO cached_categories (owner_id, response_json, fetched_at)
-                VALUES (?, ?, ?)
-                """.trimIndent(),
-                arrayOf<Any?>("owner-a", "{\"categories\":[],\"count\":0,\"unclassified_count\":1}", 6_000L),
-            )
-            query(
-                """
-                SELECT response_json, fetched_at FROM cached_categories
-                WHERE owner_id = 'owner-a'
-                """.trimIndent(),
-            ).use { cursor ->
-                assertTrue(cursor.moveToFirst())
-                assertEquals(
-                    "{\"categories\":[],\"count\":0,\"unclassified_count\":1}",
-                    cursor.getString(0),
-                )
-                assertEquals(6_000L, cursor.getLong(1))
-                assertFalse(cursor.moveToNext())
-            }
             close()
         }
     }
@@ -317,7 +294,6 @@ class VaultMigrationTest {
 
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         var reopened = Room.databaseBuilder(context, VaultDatabase::class.java, databaseName)
-            .addMigrations(MIGRATION_3_4)
             .build()
         try {
             assertTrue(
@@ -336,10 +312,9 @@ class VaultMigrationTest {
         }
 
         reopened = Room.databaseBuilder(context, VaultDatabase::class.java, databaseName)
-            .addMigrations(MIGRATION_3_4)
             .build()
         try {
-            assertTrue(reopened.isItemDeleted(OWNER_A, ITEM_ID))
+            assertTrue(reopened.deletedItems().isDeleted(OWNER_A, ITEM_ID))
             val cache = reopened.cachedItemDao()
             cache.upsert(cachedItem(OWNER_A, ITEM_ID, version = 1L, isDetail = true))
             cache.upsert(cachedItem(OWNER_A, ITEM_ID, version = 999L, isDetail = true))
@@ -357,7 +332,7 @@ class VaultMigrationTest {
                 listOf(OTHER_ITEM_ID),
                 cache.observeList(OWNER_A).first().map(CachedItem::itemId),
             )
-            assertTrue(reopened.isItemDeleted(OWNER_A, ITEM_ID))
+            assertTrue(reopened.deletedItems().isDeleted(OWNER_A, ITEM_ID))
             reopened.openHelper.writableDatabase.query(
                 """
                 SELECT COUNT(*) FROM cached_items
@@ -388,16 +363,8 @@ class VaultMigrationTest {
                 assertTrue(cursor.moveToFirst())
                 assertEquals(5_000L, cursor.getLong(0))
             }
-
-            reopened.markItemDeleted(
-                ownerId = OWNER_B,
-                itemId = ITEM_ID,
-                observedDeletedAt = 6_000L,
-                preservedRequestId = UUID.randomUUID().toString(),
-            )
-            reopened.clearOwner(OWNER_A)
-            assertFalse(reopened.isItemDeleted(OWNER_A, ITEM_ID))
-            assertTrue(reopened.isItemDeleted(OWNER_B, ITEM_ID))
+            assertTrue(reopened.deletedItems().isDeleted(OWNER_A, ITEM_ID))
+            assertFalse(reopened.deletedItems().isDeleted(OWNER_B, ITEM_ID))
         } finally {
             reopened.close()
             context.deleteDatabase(databaseName)
@@ -419,17 +386,8 @@ class VaultMigrationTest {
         isDetail = isDetail,
     )
 
-    private fun SupportSQLiteDatabase.assertIdentityHashSetup(expected: String) {
-        query("SELECT identity_hash FROM room_master_table WHERE id = 42").use { cursor ->
-            assertTrue(cursor.moveToFirst())
-            assertEquals(expected, cursor.getString(0))
-            assertFalse(cursor.moveToNext())
-        }
-    }
-
     private companion object {
         const val DATABASE_NAME = "vault-migration-test.db"
-        const val V1_IDENTITY_HASH = "d0fd3289d4630ecc35b0b20f94efc29f"
         const val ITEM_ID = "10000000-0000-4000-8000-000000000001"
         const val SAVED_REQUEST_ID = "40000000-0000-4000-8000-000000000004"
         const val RETRY_REQUEST_ID = "50000000-0000-4000-8000-000000000005"

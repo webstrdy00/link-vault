@@ -1,6 +1,6 @@
 package com.linkvault.app.library
 
-import java.net.URI
+import com.linkvault.app.capture.CaptureInput
 import java.util.UUID
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -46,25 +46,11 @@ sealed interface LibrarySavePreparation {
     data class Invalid(val issues: List<LibraryFormIssue>) : LibrarySavePreparation
 }
 
-data class LibraryRequestArguments(
-    val path: String,
-    val method: String,
-    val body: String?,
-    val requestId: String?,
-)
-
 data class LibrarySaveOperation(
     val ownerId: String,
     val requestId: String,
     val body: String,
-) {
-    fun requestArguments() = LibraryRequestArguments(
-        path = "/items",
-        method = "POST",
-        body = body,
-        requestId = requestId,
-    )
-}
+)
 
 data class LibraryEditForm(
     val title: String,
@@ -80,19 +66,8 @@ data class LibraryEditOperation(
     val ownerId: String,
     val itemId: String,
     val requestId: String,
-    val expectedVersion: Long,
-    val originalTitle: String?,
-    val originalNote: String?,
-    val form: LibraryEditForm,
     val body: String,
-) {
-    fun requestArguments() = LibraryRequestArguments(
-        path = "/items/$itemId",
-        method = "PATCH",
-        body = body,
-        requestId = requestId,
-    )
-}
+)
 
 data class LibraryEditPatch(
     val expectedVersion: Long,
@@ -111,17 +86,8 @@ data class LibraryCategoryEditOperation(
     val ownerId: String,
     val itemId: String,
     val requestId: String,
-    val expectedVersion: Long,
-    val categoryIds: List<String>,
     val body: String,
-) {
-    fun requestArguments() = LibraryRequestArguments(
-        path = "/items/$itemId",
-        method = "PATCH",
-        body = body,
-        requestId = requestId,
-    )
-}
+)
 
 data class LibraryCategoryPatch(
     val expectedVersion: Long,
@@ -180,11 +146,6 @@ internal data class LibraryCategoryIntentState(
         reviewedVersion = null,
     )
 
-    fun acknowledgeSaved(
-        version: Long?,
-        categoryIds: List<String>,
-    ): LibraryCategoryIntentState = pristine(version, categoryIds)
-
     companion object {
         fun pristine(
             version: Long?,
@@ -216,7 +177,7 @@ fun validateLibrarySaveForm(form: LibrarySaveForm): List<LibraryFormIssue> = bui
             ),
         )
 
-        !url.isValidLibraryUrl() -> add(
+        CaptureInput.webUrlIssue(url) != null -> add(
             LibraryFormIssue(
                 LibraryFormField.URL,
                 "HTTP 또는 HTTPS 원문 URL을 다시 확인해 주세요.",
@@ -224,22 +185,7 @@ fun validateLibrarySaveForm(form: LibrarySaveForm): List<LibraryFormIssue> = bui
         )
     }
 
-    if (form.title.codePointLength() > LIBRARY_TITLE_MAX_CODE_POINTS) {
-        add(
-            LibraryFormIssue(
-                LibraryFormField.TITLE,
-                "제목은 최대 ${LIBRARY_TITLE_MAX_CODE_POINTS}자까지 입력할 수 있어요.",
-            ),
-        )
-    }
-    if (form.note.codePointLength() > LIBRARY_NOTE_MAX_CODE_POINTS) {
-        add(
-            LibraryFormIssue(
-                LibraryFormField.NOTE,
-                "메모는 최대 ${LIBRARY_NOTE_MAX_CODE_POINTS}자까지 입력할 수 있어요.",
-            ),
-        )
-    }
+    addAll(validateLibraryEditForm(LibraryEditForm(form.title, form.note)))
     if (form.sharedText.codePointLength() > LIBRARY_SHARED_TEXT_MAX_CODE_POINTS) {
         add(
             LibraryFormIssue(
@@ -255,19 +201,7 @@ fun prepareLibrarySave(
     ownerId: String,
     requestId: String,
 ): LibrarySavePreparation {
-    val issues = validateLibrarySaveForm(form).toMutableList()
-    if (ownerId.isBlank()) {
-        issues += LibraryFormIssue(
-            LibraryFormField.URL,
-            "로그인 계정을 확인하지 못했어요. 다시 로그인해 주세요.",
-        )
-    }
-    if (!requestId.isCanonicalUuid()) {
-        issues += LibraryFormIssue(
-            LibraryFormField.URL,
-            "저장 요청을 만들지 못했어요. 다시 시도해 주세요.",
-        )
-    }
+    val issues = validateLibrarySaveForm(form)
     if (issues.isNotEmpty()) return LibrarySavePreparation.Invalid(issues)
 
     val body = buildJsonObject {
@@ -314,18 +248,6 @@ fun prepareLibraryEdit(
     form: LibraryEditForm,
 ): LibraryEditPreparation {
     val issues = validateLibraryEditForm(form).toMutableList()
-    if (ownerId.isBlank()) {
-        issues += LibraryFormIssue(
-            LibraryFormField.TITLE,
-            "로그인 계정을 확인하지 못했어요. 다시 로그인해 주세요.",
-        )
-    }
-    if (itemId.isBlank() || expectedVersion < 0L || !requestId.isCanonicalUuid()) {
-        issues += LibraryFormIssue(
-            LibraryFormField.TITLE,
-            "수정 요청을 만들지 못했어요. 최신 내용을 다시 확인해 주세요.",
-        )
-    }
 
     val desiredTitle = form.title.takeUnless(String::isEmpty)
     val desiredNote = form.note.takeUnless(String::isEmpty)
@@ -353,10 +275,6 @@ fun prepareLibraryEdit(
             ownerId = ownerId,
             itemId = itemId,
             requestId = requestId,
-            expectedVersion = expectedVersion,
-            originalTitle = originalTitle,
-            originalNote = originalNote,
-            form = form,
             body = body,
         ),
     )
@@ -386,10 +304,6 @@ fun prepareLibraryCategoryEdit(
     categoryIds: List<String>,
 ): LibraryCategoryEditPreparation {
     val messages = buildList {
-        if (ownerId.isBlank()) add("로그인 계정을 확인하지 못했어요. 다시 로그인해 주세요.")
-        if (!itemId.isCanonicalUuid() || expectedVersion < 0L || !requestId.isCanonicalUuid()) {
-            add("분류 요청을 만들지 못했어요. 최신 내용을 다시 확인해 주세요.")
-        }
         if (categoryIds.size > LIBRARY_CATEGORY_MAX_SELECTION) {
             add("분류는 최대 ${LIBRARY_CATEGORY_MAX_SELECTION}개까지 선택할 수 있어요.")
         }
@@ -410,8 +324,6 @@ fun prepareLibraryCategoryEdit(
             ownerId = ownerId,
             itemId = itemId,
             requestId = requestId,
-            expectedVersion = expectedVersion,
-            categoryIds = categoryIds,
             body = body,
         ),
     )
@@ -542,6 +454,30 @@ data class LibraryItemDetail(
     @SerialName("active_asset") val activeAsset: LibraryActiveAsset? = null,
 )
 
+/** Refreshes the card of [detail] while keeping its search match and a newer row untouched. */
+internal fun List<LibraryItemSummary>.withDetail(detail: LibraryItemDetail): List<LibraryItemSummary> =
+    map { summary ->
+        if (summary.id != detail.id || (detail.version ?: 0L) < (summary.version ?: 0L)) {
+            summary
+        } else {
+            summary.copy(
+                version = detail.version,
+                url = detail.url,
+                displayTitle = detail.displayTitle,
+                source = detail.source,
+                noteExcerpt = detail.noteExcerpt,
+                categoryRefs = detail.categoryRefs,
+                hasAttachment = detail.hasAttachment,
+                metadataState = detail.metadataState,
+                ocrState = detail.ocrState,
+                classificationState = detail.classificationState,
+                cueState = detail.cueState,
+                cueFlags = detail.cueFlags,
+                updatedAt = detail.updatedAt,
+            )
+        }
+    }
+
 fun LibraryItemDetail.currentClassificationExplanations(
     category: LibraryCategoryRef,
 ): List<LibraryClassificationExplanation> {
@@ -563,36 +499,22 @@ fun LibraryItemDetail.currentClassificationExplanations(
 }
 
 @Serializable
-private data class LibraryListResponse(
+data class LibraryListPage(
     val items: List<LibraryItemSummary>,
     @SerialName("has_more") val hasMore: Boolean,
 )
 
-data class LibraryListPage(
-    val items: List<LibraryItemSummary>,
-    val hasMore: Boolean,
-)
-
 @Serializable
-private data class LibrarySaveResponse(
-    val duplicate: Boolean,
-    val item: LibraryItemSummary,
-)
-
 data class LibrarySaveResult(
     val duplicate: Boolean,
     val item: LibraryItemSummary,
 )
 
-internal fun parseLibraryListResponse(response: JsonObject): LibraryListPage {
-    val parsed = libraryJson.decodeFromJsonElement<LibraryListResponse>(response)
-    return LibraryListPage(parsed.items, parsed.hasMore)
-}
+internal fun parseLibraryListResponse(response: JsonObject): LibraryListPage =
+    libraryJson.decodeFromJsonElement(response)
 
-internal fun parseLibrarySaveResponse(response: JsonObject): LibrarySaveResult {
-    val parsed = libraryJson.decodeFromJsonElement<LibrarySaveResponse>(response)
-    return LibrarySaveResult(parsed.duplicate, parsed.item)
-}
+internal fun parseLibrarySaveResponse(response: JsonObject): LibrarySaveResult =
+    libraryJson.decodeFromJsonElement(response)
 
 internal fun parseLibraryDetailResponse(response: JsonObject): LibraryItemDetail =
     libraryJson.decodeFromJsonElement(response)
@@ -601,22 +523,6 @@ internal fun parseLibrarySummaryResponse(response: JsonObject): LibraryItemSumma
     libraryJson.decodeFromJsonElement(response)
 
 internal fun String.codePointLength(): Int = codePointCount(0, length)
-
-private fun String.isValidLibraryUrl(): Boolean {
-    if (any(Char::isWhitespace)) return false
-    val uri = try {
-        URI(this)
-    } catch (_: Exception) {
-        return false
-    }
-    val schemeIsAllowed = uri.scheme.equals("http", ignoreCase = true) ||
-        uri.scheme.equals("https", ignoreCase = true)
-    return schemeIsAllowed &&
-        !uri.isOpaque &&
-        !uri.host.isNullOrBlank() &&
-        uri.rawUserInfo == null &&
-        uri.port in -1..65_535
-}
 
 private fun String.isCanonicalUuid(): Boolean = try {
     UUID.fromString(this).toString().equals(this, ignoreCase = true)

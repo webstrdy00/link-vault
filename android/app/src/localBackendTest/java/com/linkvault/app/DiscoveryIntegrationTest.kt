@@ -32,7 +32,6 @@ import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.booleanOrNull
@@ -82,11 +81,6 @@ class DiscoveryIntegrationTest {
         val node = compose.onNodeWithTag(tag, useUnmergedTree = true)
         if (scrollTo) node.performScrollTo()
         node.performClick()
-    }
-
-    private fun clickRoot(tag: String) {
-        awaitTag(tag)
-        compose.onNodeWithTag(tag, useUnmergedTree = true).performClick()
     }
 
     private fun expandProcessingDetails() {
@@ -188,16 +182,14 @@ class DiscoveryIntegrationTest {
                 addCategory(Intent.CATEGORY_LAUNCHER)
             }
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
-                clickRoot("root-account")
+                clickTag("root-account", scrollTo = false)
                 awaitText("로그인했어요")
-                clickRoot("root-library")
-                clickRoot("root-discovery")
+                clickTag("root-library", scrollTo = false)
+                clickTag("root-discovery", scrollTo = false)
 
                 awaitTag("search-query")
                 compose.onNodeWithTag("search-query").performTextReplacement("카톡 프사")
                 clickTag("search-submit")
-                awaitTag("search-item-$literalItemId")
-                awaitTag("search-item-$aliasItemId")
                 assertLiteralBeforeAlias(literalItemId, aliasItemId)
                 awaitText("별칭으로 찾음")
 
@@ -216,7 +208,7 @@ class DiscoveryIntegrationTest {
                 compose.onNodeWithText("신뢰도", substring = true).assertDoesNotExist()
                 compose.onNodeWithText("점수", substring = true).assertDoesNotExist()
 
-                clickRoot("root-discovery")
+                clickTag("root-discovery", scrollTo = false)
                 openCategoryManagement()
                 compose.onNodeWithTag("category-name-field")
                     .performScrollTo()
@@ -281,7 +273,7 @@ class DiscoveryIntegrationTest {
                 clickTag("current-category-$workCategoryId")
                 awaitText(EXCEL_REASON)
 
-                clickRoot("root-discovery")
+                clickTag("root-discovery", scrollTo = false)
                 awaitTag("search-query")
                 compose.onNodeWithTag("search-query").performTextReplacement("")
                 applyNeedsCuesFilter()
@@ -414,7 +406,7 @@ class DiscoveryIntegrationTest {
     }
 
     private fun Throwable.fixedDiagnosticCode(): String =
-        (this as? AccountClientException)?.code.fixedDiagnosticCode()
+        (this as? AccountClientException)?.code?.fixedDiagnosticCode() ?: "OTHER"
 
     private fun String?.fixedDiagnosticCode(): String = when (this) {
         null -> "NONE"

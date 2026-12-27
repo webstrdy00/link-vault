@@ -264,7 +264,7 @@ class VaultDatabaseTest {
             "POST" to "/items/$itemId/cue-dismiss",
             "POST" to "/items/$itemId/reclassify",
         ).forEach { (method, path) ->
-            requireValidOutboxRoute(method, path)
+            requireOutboxRoute(method, path)
         }
 
         listOf(
@@ -278,7 +278,7 @@ class VaultDatabaseTest {
             "POST" to "/items/$itemId?unexpected=true",
             "GET" to "/items",
         ).forEach { (method, path) ->
-            assertRejected { requireValidOutboxRoute(method, path) }
+            assertRejected { requireOutboxRoute(method, path) }
         }
     }
 
@@ -516,7 +516,6 @@ class VaultDatabaseTest {
         val reopened = database.outboxDao().findByRequestId(entry.requestId)
         assertEquals(OutboxState.SAVED, reopened?.state)
         assertEquals("{\"item\":{}}", reopened?.resultJson)
-        assertEquals(0, database.outboxDao().pendingCount("owner-a"))
         assertEquals(0, database.outboxDao().retainedCount())
     }
 
@@ -620,34 +619,11 @@ class VaultDatabaseTest {
 
         pending.deleteExpired(2L)
 
-        assertNull(pending.read("expired"))
-        val remaining = pending.read("active")
+        assertNull(pending.readActive("expired", 0L))
+        val remaining = pending.readActive("active", 0L)
         assertEquals("edited", remaining?.text)
         assertEquals(20L, remaining?.createdAt)
         assertEquals(2_000L, remaining?.expiresAt)
-    }
-
-    @Test
-    fun clearOwnerDeletesOnlyThatOwnersOutboxAndCacheButClearsUnboundDrafts() = runBlocking {
-        val ownerARequest = outboxEntry(UUID.randomUUID().toString(), "owner-a", "{}")
-        val ownerBRequest = outboxEntry(UUID.randomUUID().toString(), "owner-b", "{}")
-        database.outboxDao().insertImmutable(ownerARequest)
-        database.outboxDao().insertImmutable(ownerBRequest)
-        database.cachedItemDao().upsert(cachedItem("owner-a", "item-a", false, "{\"id\":\"item-a\"}"))
-        database.cachedItemDao().upsert(cachedItem("owner-b", "item-b", false, "{\"id\":\"item-b\"}"))
-        database.cachedCategoriesDao().upsert(CachedCategories("owner-a", "{\"count\":1}", 1L))
-        database.cachedCategoriesDao().upsert(CachedCategories("owner-b", "{\"count\":2}", 2L))
-        database.pendingInputDao().saveDraft(PendingInput("draft", "private", null, 1L, 100L))
-
-        database.clearOwner("owner-a")
-
-        assertNull(database.outboxDao().findByRequestId(ownerARequest.requestId))
-        assertNotNull(database.outboxDao().findByRequestId(ownerBRequest.requestId))
-        assertTrue(database.cachedItemDao().observeList("owner-a").first().isEmpty())
-        assertEquals("item-b", database.cachedItemDao().observeList("owner-b").first().single().itemId)
-        assertNull(database.cachedCategoriesDao().read("owner-a"))
-        assertEquals("{\"count\":2}", database.cachedCategoriesDao().read("owner-b")?.responseJson)
-        assertNull(database.pendingInputDao().read("draft"))
     }
 
     @Test
@@ -676,7 +652,7 @@ class VaultDatabaseTest {
         assertTrue(database.cachedItemDao().observeList("owner-b").first().isEmpty())
         assertNull(database.cachedCategoriesDao().read("owner-a"))
         assertNull(database.cachedCategoriesDao().read("owner-b"))
-        assertNull(database.pendingInputDao().read("draft"))
+        assertNull(database.pendingInputDao().readActive("draft", 0L))
         assertEquals(0, database.outboxDao().retainedCount())
     }
 

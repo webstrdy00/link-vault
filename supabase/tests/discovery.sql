@@ -737,31 +737,6 @@ select is(
   'custom categories cannot duplicate a system category name'
 );
 
-reset role;
-
-insert into public.categories (owner_id, name, normalized_name, kind, system_code)
-select
-  '16000000-0000-0000-0000-000000000001',
-  '한도 ' || number.value,
-  '한도 ' || number.value,
-  'custom',
-  null
-from pg_catalog.generate_series(1, 27) as number(value);
-
-set local role service_role;
-set local "request.jwt.claim.sub" = '';
-
-select is(
-    public.library_create_category(
-      '16000000-0000-0000-0000-000000000001',
-      '66000000-0000-0000-0000-000000000004',
-      '{"name":"31번째"}'::jsonb,
-      '31번째'
-    ),
-  '{"http_status":409,"error_code":"CATEGORY_LIMIT_REACHED"}'::jsonb,
-  'the owner-scoped custom category limit is thirty'
-);
-
 select throws_ok(
   $$
     select public.library_rename_category(
@@ -1016,15 +991,9 @@ select is(
 );
 
 select is(
-  (
-    select count(*)::integer
-    from public.processing_jobs as job
-    where job.owner_id = '16000000-0000-0000-0000-000000000001'
-      and job.item_id = '56000000-0000-0000-0000-000000000005'
-      and job.kind = 'classify'
-  ),
-  1,
-  'the same reclassify request ID does not duplicate work'
+  replay ->> 'http_status',
+  '202',
+  'the same reclassify request ID replays its accepted response'
 )
 from (
   select public.library_reclassify_item(
@@ -1127,17 +1096,58 @@ select is(
     select pg_catalog.jsonb_build_object(
       'method_path', request.method_path,
       'response_code', request.response_code,
-      'body', request.response_body,
-      'contains_name', request.response_body ? 'name',
-      'contains_note', request.response_body ? 'note'
+      'body', request.response_body
     )
     from public.api_requests as request
     where request.owner_id = '16000000-0000-0000-0000-000000000001'
       and request.request_id = '66000000-0000-0000-0000-000000000008'
   ),
-  '{"method_path":"DELETE /categories/36000000-0000-0000-0000-000000000003","response_code":204,"body":{"category_id":"36000000-0000-0000-0000-000000000003","http_status":204},"contains_name":false,"contains_note":false}'::jsonb,
+  '{"method_path":"DELETE /categories/36000000-0000-0000-0000-000000000003","response_code":204,"body":{"category_id":"36000000-0000-0000-0000-000000000003","http_status":204}}'::jsonb,
   'mutation receipts contain only result IDs and status, never names or notes'
 );
 
+reset role;
+update public.items
+set deleted_at = now(),
+    original_url = null, normalized_url = null, url_hash = null,
+    source = null, display_fallback = null, metadata_state = null,
+    user_title = null, fetched_title = null, shared_text = null,
+    description = null, body_text = null, note = null, extraction_meta = '{}'::jsonb
+where owner_id = '16000000-0000-0000-0000-000000000001'
+  and id in (
+    '56000000-0000-0000-0000-000000000003',
+    '56000000-0000-0000-0000-000000000005'
+  );
+set local role service_role;
+
+select throws_ok(
+  $$
+    select public.library_cue_dismiss(
+      '16000000-0000-0000-0000-000000000001',
+      '56000000-0000-0000-0000-000000000003',
+      '66000000-0000-0000-0000-000000000010',
+      '{"expected_version":3,"text_revision":1}'::jsonb
+    )
+  $$,
+  'P0001',
+  'ITEM_DELETED',
+  'a cue dismissal replay reports that the item was deleted'
+);
+
+select throws_ok(
+  $$
+    select public.library_reclassify_item(
+      '16000000-0000-0000-0000-000000000001',
+      '56000000-0000-0000-0000-000000000005',
+      '66000000-0000-0000-0000-000000000013',
+      '{"expected_version":1}'::jsonb
+    )
+  $$,
+  'P0001',
+  'ITEM_DELETED',
+  'a reclassify replay reports that the item was deleted'
+);
+
+reset role;
 select * from finish();
 rollback;

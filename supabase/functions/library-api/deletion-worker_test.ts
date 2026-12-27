@@ -1,7 +1,6 @@
 import { assertEquals, assertRejects } from "@std/assert";
 import type {
   AssetObjectDownload,
-  AssetRpcResult,
   ChangeAssetCall,
   CleanupAssetCall,
   CompleteAssetCall,
@@ -18,13 +17,13 @@ import {
   type AccountStorageObject,
   createMaintenanceHandler,
   type DeletionGateway,
-  type DeletionRpcResult,
   type FailAccountDeletionCall,
-  isInternalMaintenancePath,
   type MaintenanceGateway,
   runDeletionBatch,
   runMaintenanceBatch,
 } from "./deletion-worker.ts";
+import type { RpcResult } from "./shared.ts";
+import { isInternalPath } from "./shared.ts";
 
 const OWNER_ONE = "0a6c0d3a-0f92-4608-9a32-dad06348d885";
 const OWNER_TWO = "3d8752d2-47bb-4f4c-b2c7-7a3590eb02a9";
@@ -156,15 +155,16 @@ Deno.test("deletion batch validates its bounded limit", async () => {
 });
 
 Deno.test("maintenance path and handler require exact service authentication and body", async () => {
-  assertEquals(isInternalMaintenancePath("/v1/internal/maintenance"), true);
+  assertEquals(isInternalPath("/v1/internal/maintenance", "maintenance"), true);
   assertEquals(
-    isInternalMaintenancePath(
+    isInternalPath(
       "/functions/v1/library-api/v1/internal/maintenance",
+      "maintenance",
     ),
     true,
   );
   assertEquals(
-    isInternalMaintenancePath("/v1/internal/maintenance/extra"),
+    isInternalPath("/v1/internal/maintenance/extra", "maintenance"),
     false,
   );
 
@@ -226,12 +226,11 @@ Deno.test("maintenance runs account, asset, item purge, then retention with one 
 
 class FakeDeletionGateway implements DeletionGateway {
   jobs: unknown[] = [];
-  prepareResults: DeletionRpcResult[] = [];
-  prepareByOwner = new Map<string, DeletionRpcResult>();
+  prepareResults: RpcResult[] = [];
+  prepareByOwner = new Map<string, RpcResult>();
   storageFailures = new Set<string>();
   authStatuses = new Map<string, "deleted" | "already_absent" | "failed">();
   claimedLimits: number[] = [];
-  prepareCalls: AccountDeletionJobCall[] = [];
   storageCalls: AccountStorageObject[] = [];
   purgeCalls: AccountDeletionJobCall[] = [];
   authCalls: string[] = [];
@@ -239,7 +238,7 @@ class FakeDeletionGateway implements DeletionGateway {
   failCalls: FailAccountDeletionCall[] = [];
   events: string[] = [];
 
-  claimAccountDeletionJobs(limit: number): Promise<DeletionRpcResult> {
+  claimAccountDeletionJobs(limit: number): Promise<RpcResult> {
     this.claimedLimits.push(limit);
     this.events.push(`claim:${limit}`);
     return Promise.resolve({
@@ -250,8 +249,7 @@ class FakeDeletionGateway implements DeletionGateway {
 
   prepareAccountDeletion(
     call: AccountDeletionJobCall,
-  ): Promise<DeletionRpcResult> {
-    this.prepareCalls.push(call);
+  ): Promise<RpcResult> {
     this.events.push(`prepare:${call.ownerId}`);
     return Promise.resolve(
       this.prepareResults.shift() ?? this.prepareByOwner.get(call.ownerId) ??
@@ -271,7 +269,7 @@ class FakeDeletionGateway implements DeletionGateway {
 
   purgeAccountDeletion(
     call: AccountDeletionJobCall,
-  ): Promise<DeletionRpcResult> {
+  ): Promise<RpcResult> {
     this.purgeCalls.push(call);
     this.events.push(`purge:${call.ownerId}`);
     return Promise.resolve({
@@ -297,7 +295,7 @@ class FakeDeletionGateway implements DeletionGateway {
 
   finalizeAccountDeletion(
     call: AccountDeletionJobCall,
-  ): Promise<DeletionRpcResult> {
+  ): Promise<RpcResult> {
     this.finalizeCalls.push(call);
     this.events.push(`finalize:${call.ownerId}`);
     return Promise.resolve({
@@ -308,7 +306,7 @@ class FakeDeletionGateway implements DeletionGateway {
 
   failAccountDeletion(
     call: FailAccountDeletionCall,
-  ): Promise<DeletionRpcResult> {
+  ): Promise<RpcResult> {
     this.failCalls.push(call);
     this.events.push(`fail:${call.ownerId}:${call.errorCode}`);
     return Promise.resolve({
@@ -326,13 +324,13 @@ class FakeDeletionGateway implements DeletionGateway {
 
 class FakeMaintenanceGateway extends FakeDeletionGateway
   implements MaintenanceGateway {
-  replayAssetRequest(_call: ReplayAssetRequestCall): Promise<AssetRpcResult> {
+  replayAssetRequest(_call: ReplayAssetRequestCall): Promise<RpcResult> {
     return Promise.resolve({ data: null, error: null });
   }
-  reserveAsset(_call: ReserveAssetCall): Promise<AssetRpcResult> {
+  reserveAsset(_call: ReserveAssetCall): Promise<RpcResult> {
     return Promise.resolve({ data: null, error: null });
   }
-  lookupAsset(_call: LookupAssetCall): Promise<AssetRpcResult> {
+  lookupAsset(_call: LookupAssetCall): Promise<RpcResult> {
     return Promise.resolve({ data: null, error: null });
   }
   downloadAssetObject(
@@ -340,19 +338,19 @@ class FakeMaintenanceGateway extends FakeDeletionGateway
   ): Promise<AssetObjectDownload> {
     return Promise.resolve({ status: "missing" });
   }
-  completeAsset(_call: CompleteAssetCall): Promise<AssetRpcResult> {
+  completeAsset(_call: CompleteAssetCall): Promise<RpcResult> {
     return Promise.resolve({ data: null, error: null });
   }
-  rejectAssetUpload(_call: RejectAssetUploadCall): Promise<AssetRpcResult> {
+  rejectAssetUpload(_call: RejectAssetUploadCall): Promise<RpcResult> {
     return Promise.resolve({ data: null, error: null });
   }
-  deleteAsset(_call: ChangeAssetCall): Promise<AssetRpcResult> {
+  deleteAsset(_call: ChangeAssetCall): Promise<RpcResult> {
     return Promise.resolve({ data: null, error: null });
   }
-  updateAssetOcr(_call: ChangeAssetCall): Promise<AssetRpcResult> {
+  updateAssetOcr(_call: ChangeAssetCall): Promise<RpcResult> {
     return Promise.resolve({ data: null, error: null });
   }
-  claimAssetCleanupJobs(limit: number): Promise<AssetRpcResult> {
+  claimAssetCleanupJobs(limit: number): Promise<RpcResult> {
     this.events.push(`asset-claim:${limit}`);
     return Promise.resolve({
       data: { http_status: 200, jobs: [] },
@@ -364,20 +362,20 @@ class FakeMaintenanceGateway extends FakeDeletionGateway
   ): Promise<{ error: { code?: string; message?: string } | null }> {
     return Promise.resolve({ error: null });
   }
-  finishAssetCleanup(_call: CleanupAssetCall): Promise<AssetRpcResult> {
+  finishAssetCleanup(_call: CleanupAssetCall): Promise<RpcResult> {
     return Promise.resolve({ data: null, error: null });
   }
-  failAssetCleanup(_call: FailAssetCleanupCall): Promise<AssetRpcResult> {
+  failAssetCleanup(_call: FailAssetCleanupCall): Promise<RpcResult> {
     return Promise.resolve({ data: null, error: null });
   }
-  purgeDeletedItems(limit: number): Promise<DeletionRpcResult> {
+  purgeDeletedItems(limit: number): Promise<RpcResult> {
     this.events.push(`item-purge:${limit}`);
     return Promise.resolve({
       data: { purged_items: 2 },
       error: null,
     });
   }
-  runRetention(): Promise<DeletionRpcResult> {
+  runRetention(): Promise<RpcResult> {
     this.events.push("retention");
     return Promise.resolve({
       data: {
@@ -414,7 +412,7 @@ function job(
 function prepareResult(
   objects: { object_id: string; bucket_id: string; object_path: string }[],
   ownershipConflictCount = 0,
-): DeletionRpcResult {
+): RpcResult {
   return {
     data: {
       http_status: 200,

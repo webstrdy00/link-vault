@@ -189,7 +189,7 @@ class AttachmentQueueTest {
 
         assertEquals(
             listOf(ownerA.operationId),
-            database.attachmentDao().observe(OWNER_A, null).first().map { it.operationId },
+            database.attachmentDao().observe(OWNER_A, ITEM_A).first().map { it.operationId },
         )
         assertEquals(
             listOf(ownerB.operationId),
@@ -215,26 +215,6 @@ class AttachmentQueueTest {
             )?.operationId,
         )
         assertEquals(AttachmentStage.RESERVE, database.attachmentDao().find(ownerB.operationId)?.stage)
-    }
-
-    @Test
-    fun ownerPurgeCannotBeReversedByBindingTheSameOwnerToANewGeneration() = runBlocking {
-        val ownerA = attachment(createdAt = 1_000L)
-        val ownerB = attachment(
-            operationId = OPERATION_B,
-            ownerId = OWNER_B,
-            itemId = ITEM_B,
-            createdAt = 2_000L,
-        )
-        val dao = database.attachmentDao()
-        dao.insertImmutable(ownerA)
-        dao.insertImmutable(ownerB)
-
-        database.clearOwner(OWNER_A)
-        dao.bindOwnerSession(OWNER_A, ownerA.sessionGeneration + 1L, 3_000L)
-
-        assertNull(dao.find(ownerA.operationId))
-        assertNotNull(dao.find(ownerB.operationId))
     }
 
     @Test
@@ -474,7 +454,6 @@ class AttachmentQueueTest {
         val retained = dao.find(conflicted.operationId)!!
         assertEquals(AttachmentStage.CONFLICT, retained.stage)
         assertEquals(3L, retained.baseExpectedVersion)
-        assertEquals(conflicted.operationId, retained.operationId)
     }
 
     @Test

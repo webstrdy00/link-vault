@@ -97,7 +97,6 @@ with input_specs(
   note,
   shared_text,
   category_ids,
-  normalized_categories,
   metadata_allowed
 ) as (
   values
@@ -109,7 +108,6 @@ with input_specs(
       '원본 메모',
       '원본 공유문',
       '[]'::jsonb,
-      '',
       true
     ),
     (
@@ -120,7 +118,6 @@ with input_specs(
       '덮어쓰면 안 되는 메모',
       '덮어쓰면 안 되는 공유문',
       '[]'::jsonb,
-      '',
       true
     ),
     (
@@ -131,7 +128,6 @@ with input_specs(
       '직접 분류 메모',
       '직접 분류 공유문',
       '["31000000-0000-0000-0000-000000000001"]'::jsonb,
-      '',
       false
     ),
     (
@@ -142,7 +138,6 @@ with input_specs(
       '중복 메모',
       '중복 공유문',
       '[]'::jsonb,
-      '',
       false
     ),
     (
@@ -153,7 +148,6 @@ with input_specs(
       '타인 분류 메모',
       '타인 분류 공유문',
       '["32000000-0000-0000-0000-000000000001"]'::jsonb,
-      '상대분류',
       false
     ),
     (
@@ -164,7 +158,6 @@ with input_specs(
       '분류 초과 메모',
       '분류 초과 공유문',
       '["31000000-0000-0000-0000-000000000001","31000000-0000-0000-0000-000000000002","31000000-0000-0000-0000-000000000003","31000000-0000-0000-0000-000000000004","31000000-0000-0000-0000-000000000005","31000000-0000-0000-0000-000000000006"]'::jsonb,
-      '여행 음식 업무 쇼핑 도구 생활',
       false
     ),
     (
@@ -175,7 +168,6 @@ with input_specs(
       '회원 B 메모',
       '회원 B 공유문',
       '[]'::jsonb,
-      '',
       false
     ),
     (
@@ -185,8 +177,7 @@ with input_specs(
       '페이지 하나',
       '페이지 하나 메모',
       '페이지 하나 공유문',
-      '[]'::jsonb,
-      '',
+      '["31000000-0000-0000-0000-000000000002","31000000-0000-0000-0000-000000000001"]'::jsonb,
       false
     ),
     (
@@ -197,7 +188,6 @@ with input_specs(
       '페이지 둘 메모',
       '페이지 둘 공유문',
       '[]'::jsonb,
-      '',
       false
     ),
     (
@@ -208,7 +198,6 @@ with input_specs(
       '페이지 셋 메모',
       '페이지 셋 공유문',
       '[]'::jsonb,
-      '',
       false
     ),
     (
@@ -219,7 +208,6 @@ with input_specs(
       '한도 메모',
       '한도 공유문',
       '[]'::jsonb,
-      '',
       false
     ),
     (
@@ -230,7 +218,6 @@ with input_specs(
       '속도 메모',
       '속도 공유문',
       '[]'::jsonb,
-      '',
       false
     )
 )
@@ -260,7 +247,7 @@ select
       'shared', pg_catalog.lower(normalize(input.shared_text, NFKC)),
       'description', '',
       'body', '',
-      'categories', input.normalized_categories,
+      'categories', '',
       'url', pg_catalog.lower(normalize(input.raw_url, NFKC))
     ),
     'alias_concepts', pg_catalog.jsonb_build_object(
@@ -1017,8 +1004,6 @@ select throws_ok(
   'an authenticated database role cannot invoke service-only creation'
 );
 
-reset role;
-set local role authenticated;
 set local "request.jwt.claim.sub" = '11000000-0000-0000-0000-000000000002';
 
 select is(
@@ -1212,16 +1197,6 @@ reset role;
 set local role authenticated;
 set local "request.jwt.claim.sub" = '11000000-0000-0000-0000-000000000001';
 
-select is(
-  (
-    select count(*)::integer
-    from public.items
-    where id = (select item_id from item_test_inputs where input_name = 'first')
-  ),
-  0,
-  'RLS hides an admin-simulated deleted item immediately'
-);
-
 select throws_ok(
   format(
     'select public.library_get_item(%L::uuid)',
@@ -1351,6 +1326,33 @@ select is(
   ),
   0,
   'no idempotency response body copies raw user text'
+);
+
+reset role;
+
+select is(
+  (
+    select pg_catalog.count(*)::integer
+    from public.item_search as search_record
+    where search_record.normalized_fields ->> 'categories' <> coalesce(
+      (
+        select pg_catalog.string_agg(
+          category.normalized_name,
+          ' '
+          order by selected.created_at, selected.category_id
+        )
+        from public.item_categories as selected
+        join public.categories as category
+          on category.owner_id = selected.owner_id
+          and category.id = selected.category_id
+        where selected.owner_id = search_record.owner_id
+          and selected.item_id = search_record.item_id
+      ),
+      ''
+    )
+  ),
+  0,
+  'created items index category names in the order later reads rebuild them'
 );
 
 select * from finish();

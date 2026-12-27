@@ -1,7 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { Parser } from "htmlparser2";
-import { genericTitle, norm } from "./item-preparation.ts";
+import { genericTitle, norm, truncateRawField } from "./item-preparation.ts";
 import {
   hasInvalidMetadataUrlCharacters,
   isMetadataParsedUrlEligible,
@@ -12,6 +12,7 @@ import {
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 3;
 const MAX_BODY_BYTES = 2_000_000;
+const META_CHARSET_SCAN_BYTES = 8_192;
 const REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_RETRY_AFTER_SECONDS = 60;
 const MAX_RETRY_AFTER_SECONDS = 86_400;
@@ -26,7 +27,6 @@ export type MetadataErrorCode =
   | "ACCESS_DENIED"
   | "INVALID_CONTENT"
   | "RESPONSE_TOO_LARGE"
-  | "METADATA_BUDGET_EXHAUSTED"
   | "INVALID_RESULT"
   | "INTERNAL_ERROR";
 
@@ -82,10 +82,6 @@ export interface MetadataAdapters {
 }
 
 export class MetadataFetchFailure extends Error {
-  get retryable(): boolean {
-    return this.code !== "RETRY_AFTER_EXCEEDED";
-  }
-
   constructor(
     readonly code:
       | "METADATA_TIMEOUT"
@@ -192,12 +188,10 @@ export async function fetchMetadataWithAdapters(
   adapters: MetadataAdapters,
 ): Promise<MetadataResult> {
   const now = adapters.now ?? (() => new Date());
-  let current: URL;
-  try {
-    current = validateFetchUrl(originalUrl);
-  } catch {
+  if (!isMetadataUrlEligible(originalUrl)) {
     return emptyResult("unsupported", "INVALID_CONTENT", null, now());
   }
+  let current = new URL(originalUrl);
 
   const controller = new AbortController();
   const timeoutFailure = new MetadataFetchFailure("METADATA_TIMEOUT");
@@ -230,7 +224,7 @@ export async function fetchMetadataWithAdapters(
         { url: current, addresses, signal: controller.signal },
       );
       if (REDIRECT_STATUSES.has(response.status)) {
-        const location = headerValue(response.headers, "location");
+        const location = response.headers["location"] ?? null;
         response.cancel?.();
         if (location === null || redirects >= MAX_REDIRECTS) {
           return emptyResult(
@@ -273,7 +267,7 @@ export async function fetchMetadataWithAdapters(
       if (response.status === 429) {
         response.cancel?.();
         const retryAfter = parseRetryAfter(
-          headerValue(response.headers, "retry-after"),
+          response.headers["retry-after"] ?? null,
           now(),
         ) ?? DEFAULT_RETRY_AFTER_SECONDS;
         if (retryAfter > MAX_RETRY_AFTER_SECONDS) {
@@ -292,7 +286,11 @@ export async function fetchMetadataWithAdapters(
         response.cancel?.();
         throw new MetadataFetchFailure("NETWORK_ERROR");
       }
-      if (response.status === 401 || response.status === 403) {
+      // Codes above 599 are non-standard refusals such as LinkedIn's 999.
+      if (
+        response.status === 401 || response.status === 403 ||
+        response.status > 599
+      ) {
         response.cancel?.();
         return emptyResult(
           "partial",
@@ -311,11 +309,10 @@ export async function fetchMetadataWithAdapters(
         );
       }
 
-      const contentType = headerValue(response.headers, "content-type");
-      const contentEncoding = headerValue(response.headers, "content-encoding");
-      const charset = htmlCharset(contentType);
+      const contentType = response.headers["content-type"] ?? null;
+      const contentEncoding = response.headers["content-encoding"] ?? null;
       if (
-        charset === null ||
+        !isHtmlContentType(contentType) ||
         (contentEncoding !== null && norm(contentEncoding) !== "identity")
       ) {
         response.cancel?.();
@@ -366,7 +363,7 @@ export async function fetchMetadataWithAdapters(
 
       let html: string;
       try {
-        html = new TextDecoder(charset).decode(bytes);
+        html = new TextDecoder(htmlCharset(contentType, bytes)).decode(bytes);
       } catch {
         return emptyResult(
           "failed",
@@ -410,17 +407,7 @@ export function parseRetryAfter(
     }
     seconds = Math.ceil((timestamp - now.getTime()) / 1000);
   }
-  if (!Number.isSafeInteger(seconds)) {
-    return null;
-  }
   return Math.max(DEFAULT_RETRY_AFTER_SECONDS, seconds);
-}
-
-function validateFetchUrl(rawUrl: string): URL {
-  if (!isMetadataUrlEligible(rawUrl)) {
-    throw new Error("Unsupported metadata URL.");
-  }
-  return new URL(rawUrl);
 }
 
 async function resolvePublicAddresses(
@@ -460,7 +447,7 @@ async function requestOnce(
     const response = await abortable(transport.request(input), input.signal);
     if (
       !Number.isInteger(response.status) || response.status < 100 ||
-      response.status > 599
+      response.status > 999
     ) {
       throw new MetadataFetchFailure("INTERNAL_ERROR");
     }
@@ -542,9 +529,6 @@ async function readBoundedBody(
       if (part.done) {
         break;
       }
-      if (!(part.value instanceof Uint8Array)) {
-        throw new Error("Metadata transport returned a non-byte body chunk.");
-      }
       total += part.value.byteLength;
       if (total > MAX_BODY_BYTES) {
         throw new ResponseTooLargeError();
@@ -613,12 +597,12 @@ function extractPageMetadata(
   ) ?? null;
   const descriptionTitle = rawDescription?.split("\n")[0];
   const title = rawTitle !== null
-    ? truncateMetadataField(cleanText(rawTitle), 300)
-    : truncateMetadataField(
+    ? truncateRawField(cleanText(rawTitle), 300)
+    : truncateRawField(
       isMeaningfulTitle(descriptionTitle) ? cleanText(descriptionTitle) : null,
       120,
     );
-  const description = truncateMetadataField(cleanText(rawDescription), 4000);
+  const description = truncateRawField(cleanText(rawDescription), 4000);
   const metadataState: MetadataState = title.value === null ||
       description.value === null
     ? "partial"
@@ -652,6 +636,7 @@ interface ParsedMetadataHtml {
   hasPasswordInput: boolean;
   hasLoginForm: boolean;
   hasChallengeMarker: boolean;
+  isArticle: boolean;
 }
 
 function parseMetadataHtml(html: string): ParsedMetadataHtml {
@@ -668,6 +653,7 @@ function parseMetadataHtml(html: string): ParsedMetadataHtml {
   let hasPasswordInput = false;
   let hasLoginForm = false;
   let hasChallengeMarker = false;
+  let isArticle = false;
   const ignoredTags = new Set([
     "script",
     "style",
@@ -690,6 +676,9 @@ function parseMetadataHtml(html: string): ParsedMetadataHtml {
       if (name === "meta") {
         const key = norm(attributes.property ?? attributes.name);
         const content = cleanMetadataText(attributes.content);
+        if (key === "og:type" && norm(content) === "article") {
+          isArticle = true;
+        }
         if (
           content !== null &&
           (key === "og:title" || key === "og:description" ||
@@ -702,6 +691,9 @@ function parseMetadataHtml(html: string): ParsedMetadataHtml {
       }
       if (name === "body") {
         bodyStarted = true;
+      }
+      if (name === "article") {
+        isArticle = true;
       }
       if (name === "title" && !documentTitleSeen && !bodyStarted) {
         documentTitleSeen = true;
@@ -779,6 +771,7 @@ function parseMetadataHtml(html: string): ParsedMetadataHtml {
     hasPasswordInput,
     hasLoginForm,
     hasChallengeMarker,
+    isArticle,
   };
 }
 
@@ -811,7 +804,8 @@ function isAccessDeniedDocument(parsed: ParsedMetadataHtml): boolean {
       .test(norm(description))
   );
   return accessDescription || parsed.hasChallengeMarker ||
-    (parsed.hasPasswordInput && parsed.hasLoginForm) ||
+    // Public posts often carry a login box in the header or sidebar.
+    (parsed.hasPasswordInput && parsed.hasLoginForm && !parsed.isArticle) ||
     documentLabels(parsed).some((label) =>
       /^(?:(?:네이버|naver)\s*)?(로그인|log\s?in|sign\s?in)(?:[.…!]*|\s*[:|•·–—-].*|\s+(?:to|into|on)\s+.*)$/u
         .test(label) ||
@@ -858,24 +852,11 @@ function isMeaningfulDescription(value: string | null | undefined): boolean {
       .test(norm(value));
 }
 
-function truncateMetadataField(
-  value: string | null,
-  maximum: number,
-): { value: string | null; truncated: boolean } {
-  if (value === null) {
-    return { value: null, truncated: false };
-  }
-  const characters = [...value];
-  return characters.length > maximum
-    ? { value: characters.slice(0, maximum).join(""), truncated: true }
-    : { value, truncated: false };
-}
-
 function cleanMetadataText(value: string | undefined): string | null {
   if (value === undefined) {
     return null;
   }
-  const cleaned = value.replace(/\r\n?/gu, "\n").split("\n")
+  const cleaned = withoutNul(value).replace(/\r\n?/gu, "\n").split("\n")
     .map((line) => line.replace(/\s+/gu, " ").trim()).filter(Boolean).join(
       "\n",
     );
@@ -886,42 +867,76 @@ function cleanText(value: string | null | undefined): string | null {
   if (value === null || value === undefined) {
     return null;
   }
-  const cleaned = value.replace(/\s+/gu, " ").trim();
+  const cleaned = withoutNul(value).replace(/\s+/gu, " ").trim();
   return cleaned.length === 0 ? null : cleaned;
 }
 
-function htmlCharset(contentType: string | null): string | null {
-  if (contentType === null) {
-    return null;
+// PostgreSQL text cannot store NUL.
+function withoutNul(value: string): string {
+  return value.replaceAll("\0", "");
+}
+
+function isHtmlContentType(
+  contentType: string | null,
+): contentType is string {
+  const mediaType = norm(contentType?.split(";", 1)[0]);
+  return mediaType === "text/html" || mediaType === "application/xhtml+xml";
+}
+
+// Same order as browsers: byte order mark, HTTP header, <meta>, then UTF-8.
+function htmlCharset(contentType: string, bytes: Uint8Array): string {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return "utf-8";
   }
-  const [rawMediaType] = contentType.split(";", 1);
-  const mediaType = norm(rawMediaType);
-  if (mediaType !== "text/html" && mediaType !== "application/xhtml+xml") {
-    return null;
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return "utf-16be";
   }
-  const charsetMatch = /(?:^|;)\s*charset\s*=\s*["']?([^;\s"']+)/iu.exec(
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return "utf-16le";
+  }
+  const headerCharset = /(?:^|;)\s*charset\s*=\s*["']?([^;\s"']+)/iu.exec(
     contentType,
   );
-  if (charsetMatch === null) {
-    return "utf-8";
+  return headerCharset === null
+    ? metaCharset(bytes) ?? "utf-8"
+    : decoderLabel(headerCharset[1]);
+}
+
+function metaCharset(bytes: Uint8Array): string | null {
+  // Charset declarations are ASCII, so a single-byte decoding finds them.
+  const head = new TextDecoder("windows-1252")
+    .decode(bytes.subarray(0, META_CHARSET_SCAN_BYTES))
+    .replace(/<!--[\s\S]*?-->/gu, "");
+  for (const [tag] of head.matchAll(/<meta\s[^>]*>/giu)) {
+    const declared = /[\s;"']charset\s*=\s*["']?\s*([^\s"'/>;]+)/iu.exec(tag);
+    if (declared === null) {
+      continue;
+    }
+    const label = decoderLabel(declared[1]);
+    // The tag was readable as ASCII, so the page cannot really be UTF-16.
+    if (label.startsWith("utf-16")) {
+      return "utf-8";
+    }
+    try {
+      new TextDecoder(label);
+      return label;
+    } catch {
+      continue;
+    }
   }
-  const charset = norm(charsetMatch[1]);
-  if (charset === "utf-8" || charset === "utf8") {
-    return "utf-8";
-  }
-  if (
-    charset === "euc-kr" || charset === "cp949" ||
-    charset === "windows-949" || charset === "ks_c_5601-1987"
-  ) {
-    return "euc-kr";
-  }
-  return charset;
+  return null;
+}
+
+function decoderLabel(rawCharset: string): string {
+  const charset = norm(rawCharset);
+  // TextDecoder knows every other name of this encoding.
+  return charset === "cp949" ? "euc-kr" : charset;
 }
 
 function contentLength(
   headers: Readonly<Record<string, string | undefined>>,
 ): number | null | "invalid" {
-  const value = headerValue(headers, "content-length");
+  const value = headers["content-length"] ?? null;
   if (value === null) {
     return null;
   }
@@ -930,18 +945,6 @@ function contentLength(
   }
   const length = Number(value);
   return Number.isSafeInteger(length) ? length : "invalid";
-}
-
-function headerValue(
-  headers: Readonly<Record<string, string | undefined>>,
-  name: string,
-): string | null {
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === name && value !== undefined) {
-      return value;
-    }
-  }
-  return null;
 }
 
 interface UndiciResponseOwner {
@@ -977,7 +980,7 @@ export function ownUndiciMetadataResponse(
         new Error("Metadata response intentionally cancelled.");
       intentionallyCancelled = true;
       response.body.destroy(error);
-      observeClientDestroy(owner, error);
+      void destroyClient(owner, error);
     },
   };
 }
@@ -1006,19 +1009,6 @@ async function destroyClient(
 ): Promise<void> {
   try {
     await owner.destroy(error ?? null);
-  } catch (destroyError) {
-    reportNetworkFailure("HTTP", destroyError);
-  }
-}
-
-function observeClientDestroy(
-  owner: UndiciResponseOwner,
-  error: Error,
-): void {
-  try {
-    owner.destroy(error).catch((destroyError) => {
-      reportNetworkFailure("HTTP", destroyError);
-    });
   } catch (destroyError) {
     reportNetworkFailure("HTTP", destroyError);
   }

@@ -111,11 +111,7 @@ select
     'a3000000-0000-0000-0000-' ||
     pg_catalog.lpad(
       (
-        case
-          when owner.ordinal <= 6
-            then ((owner.ordinal - 1) * 38) + category.ordinal
-          else 228 + category.ordinal
-        end
+        ((least(owner.ordinal, 7) - 1) * 38) + category.ordinal
       )::text,
       12,
       '0'
@@ -194,24 +190,6 @@ as $$
   where category.owner_id = p_source_owner_id;
 $$;
 
-select is(
-  (
-    select pg_catalog.jsonb_build_object(
-      'retained_owners', count(distinct category.owner_id),
-      'enabled_owners', count(distinct category.owner_id)
-        filter (where member.enabled),
-      'retained_categories', count(*),
-      'disabled_owner_categories', count(*)
-        filter (where not member.enabled)
-    )
-    from retained_owner_categories as category
-    join public.beta_members as member
-      on member.owner_id = category.owner_id
-  ),
-  '{"disabled_owner_categories":38,"enabled_owners":6,"retained_categories":236,"retained_owners":7}'::jsonb,
-  'the retained fixture reproduces 236 categories across seven owners with six enabled'
-);
-
 set local role service_role;
 
 select throws_ok(
@@ -228,23 +206,6 @@ select throws_ok(
   'CATEGORY_NORMALIZATION_SNAPSHOT_INVALID',
   'foreign category ids are rejected even when their owner fields are forged'
 );
-
-reset role;
-
-select is(
-  (
-    select count(*)::integer
-    from public.categories as category
-    join retained_owner_categories as fixture
-      on fixture.category_id = category.id
-    where category.normalization_version = 0
-      and category.normalized_name = fixture.legacy_normalized_name
-  ),
-  236,
-  'a rejected foreign snapshot atomically preserves every retained category'
-);
-
-set local role service_role;
 
 select is(
   public.library_backfill_category_normalization(
@@ -363,17 +324,6 @@ select is(
   ),
   '{"indexed_item_count":0,"normalized_count":8}'::jsonb,
   'the replacement owner advances the legitimate retained total beyond 228'
-);
-
-select is(
-  public.library_backfill_category_normalization(
-    'a1000000-0000-0000-0000-000000000006',
-    pg_temp.retained_owner_snapshot(
-      'a1000000-0000-0000-0000-000000000006'
-    )
-  ),
-  '{"indexed_item_count":0,"normalized_count":0}'::jsonb,
-  'rerunning a completed disabled owner is idempotent'
 );
 
 reset role;

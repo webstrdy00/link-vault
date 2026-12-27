@@ -1,5 +1,6 @@
 package com.linkvault.app.attachment
 
+import com.linkvault.app.library.LibraryActiveAsset
 import com.linkvault.app.library.LibraryExtractionMeta
 import com.linkvault.app.library.LibraryItemDetail
 import com.linkvault.app.library.parseLibraryDetailResponse
@@ -253,6 +254,40 @@ class AttachmentRetryPolicyTest {
         )
     }
 
+    @Test
+    fun attachUsesTheLatestVersionUnlessTheImageItselfChanged() {
+        val selectedOn = item("queued").copy(version = 1L)
+        val enriched = selectedOn.copy(version = 3L, metadataState = "ready")
+        val replaced = enriched.copy(
+            activeAsset = LibraryActiveAsset(
+                id = "asset-b",
+                objectPath = "owner/item/asset-b",
+                mimeType = "image/png",
+                byteSize = 1L,
+                width = 1,
+                height = 1,
+            ),
+        )
+
+        assertEquals(3L, attachmentExpectedVersion(selectedOn, enriched))
+        assertEquals(1L, attachmentExpectedVersion(selectedOn, replaced))
+    }
+
+    @Test
+    fun stoppedPreparationIsNotReportedAsStillAttaching() {
+        val state = retryState("ready", null)
+        listOf(AttachmentLocalStage.IDLE, AttachmentLocalStage.FAILED).forEach { stage ->
+            assertFalse("$stage", state.copy(localStage = stage).isAttachingImage)
+        }
+        listOf(
+            AttachmentLocalStage.PREPARING,
+            AttachmentLocalStage.OCR_RUNNING,
+            AttachmentLocalStage.QUEUED,
+        ).forEach { stage ->
+            assertTrue("$stage", state.copy(localStage = stage).isAttachingImage)
+        }
+    }
+
     private fun retryState(metadataState: String?, errorCode: String?): AttachmentUiState =
         AttachmentUiState(
             item = item(metadataState).copy(
@@ -268,4 +303,12 @@ class AttachmentRetryPolicyTest {
         url = "https://example.com/item",
         metadataState = metadataState,
     )
+
+    @Test
+    fun previewSampleSizeAllowsForSidesRoundedUpByTheDecoder() {
+        assertEquals(1, previewSampleSize(1_600, 1_200))
+        assertEquals(2, previewSampleSize(3_264, 2_448))
+        // Rounded down this fits at 2, but the decoder returns 1634 x 1225.
+        assertEquals(4, previewSampleSize(3_267, 2_449))
+    }
 }

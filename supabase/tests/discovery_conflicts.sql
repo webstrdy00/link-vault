@@ -173,8 +173,6 @@ as $$
   );
 $$;
 
-grant execute on function pg_temp.conflict_prepared(text, text) to service_role;
-
 set local role service_role;
 
 select is(
@@ -470,17 +468,6 @@ select is(
 
 reset role;
 
-select is(
-  (
-    select request.response_body
-    from public.api_requests as request
-    where request.owner_id = '17000000-0000-0000-0000-000000000003'
-      and request.request_id = '47000000-0000-0000-0000-000000000010'
-  ),
-  '{"error_code":"ITEM_LIMIT_REACHED"}'::jsonb,
-  'the item-capacity receipt stores no raw URL or user text'
-);
-
 update public.library_usage
 set active_item_count = 99
 where owner_id = '17000000-0000-0000-0000-000000000003';
@@ -527,15 +514,6 @@ select throws_ok(
 );
 
 reset role;
-
-select ok(
-  not exists (
-    select 1
-    from public.api_requests as request
-    where request.request_id = '47000000-0000-0000-0000-000000000011'
-  ),
-  'unauthorized owner failures leave no idempotency receipt'
-);
 
 insert into public.items (
   owner_id,

@@ -8,7 +8,6 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
 import java.util.UUID
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -42,9 +41,7 @@ class OutboxRepository(
     ) {
         val normalizedOwnerId = ownerId.requireOwnerId()
         val normalizedRequestId = requestId.requireCanonicalUuid()
-        val normalizedMethod = method.trim().uppercase()
-        requireValidOutboxRoute(normalizedMethod, path)
-        val route = checkNotNull(parseOutboxRoute(normalizedMethod, path))
+        val route = requireOutboxRoute(method, path)
         val payload = json.decodeFromString<JsonObject>(payloadJson)
         val deleteExpectedVersion = if (route is OutboxRoute.DeleteItem) {
             requireItemDeleteExpectedVersion(payload)
@@ -56,7 +53,7 @@ class OutboxRepository(
         val entry = OutboxEntry(
             requestId = normalizedRequestId,
             ownerId = normalizedOwnerId,
-            method = normalizedMethod,
+            method = method,
             path = path,
             payloadJson = payloadJson,
             state = OutboxState.PENDING,
@@ -116,19 +113,6 @@ class OutboxRepository(
             outbox.retry(normalizedOwnerId, requestId, System.currentTimeMillis())
         }
         UploadWorker.enqueue(applicationContext, normalizedOwnerId)
-    }
-
-    suspend fun pendingCount(ownerId: String): Int {
-        val normalizedOwnerId = ownerId.requireOwnerId()
-        return client.withSessionOwner(normalizedOwnerId) {
-            outbox.pendingCount(normalizedOwnerId)
-        }
-    }
-
-    suspend fun clearOwner(ownerId: String) {
-        val normalizedOwnerId = ownerId.requireOwnerId()
-        UploadWorker.cancel(applicationContext, normalizedOwnerId)
-        database.clearOwner(normalizedOwnerId)
     }
 
     suspend fun clearAllOwners() {
@@ -216,7 +200,6 @@ class OutboxRepository(
         categoryCache.read(ownerId.requireOwnerId())
 
     suspend fun saveDraft(localId: String, text: String, selectedUrl: String?) {
-        require(localId.isNotBlank()) { "Draft ID must not be blank." }
         val now = System.currentTimeMillis()
         drafts.saveDraft(
             PendingInput(
@@ -230,7 +213,6 @@ class OutboxRepository(
     }
 
     suspend fun readDraft(localId: String): PendingInput? {
-        require(localId.isNotBlank()) { "Draft ID must not be blank." }
         val now = System.currentTimeMillis()
         return database.withTransaction {
             drafts.readActive(localId, now) ?: run {
@@ -241,7 +223,6 @@ class OutboxRepository(
     }
 
     suspend fun deleteDraft(localId: String) {
-        require(localId.isNotBlank()) { "Draft ID must not be blank." }
         drafts.delete(localId)
     }
 
@@ -328,7 +309,6 @@ class OutboxRepository(
                             )
                         }
                         responseEffect.invalidatesItemIds
-                            .filterNot { it == responseEffect.deletedItemId }
                             .forEach { cache.deleteItem(entry.ownerId, it) }
                         responseEffect.cachedItems.forEach { cache.upsert(it) }
                         if (responseEffect.invalidatesCategories) {
@@ -339,8 +319,6 @@ class OutboxRepository(
                 }
             }
             if (persisted) UploadOutcome.Continue else UploadOutcome.Pause
-        } catch (error: CancellationException) {
-            throw error
         } catch (error: AccountClientException) {
             completeFailure(entry, leaseUntil, error)
         } catch (error: InvalidServerResponseException) {
@@ -401,16 +379,7 @@ class OutboxRepository(
         }
         if (discarded == 1) UploadOutcome.Continue else UploadOutcome.Pause
     } catch (_: AccountClientException) {
-        outbox.completeFailure(
-            entry.ownerId,
-            entry.requestId,
-            leaseUntil,
-            OutboxState.WAITING_LOGIN,
-            System.currentTimeMillis(),
-            "SESSION_CHANGED",
-            "The signed-in account changed before the result could be stored.",
-        )
-        UploadOutcome.Pause
+        pauseForSessionChange(entry, leaseUntil)
     }
 
     private suspend fun completeKnownMissingItem(
@@ -421,11 +390,9 @@ class OutboxRepository(
         val result = knownMissingItemDeleteReceipt(itemId)
         val completed = client.withSessionOwner(entry.ownerId) {
             database.withTransaction {
-                val expectedVersion = runCatching {
-                    requireItemDeleteExpectedVersion(
-                        json.decodeFromString<JsonObject>(entry.payloadJson),
-                    )
-                }.getOrNull() ?: return@withTransaction false
+                val expectedVersion = requireItemDeleteExpectedVersion(
+                    json.decodeFromString<JsonObject>(entry.payloadJson),
+                )
                 val knownItem = cache.readDetail(entry.ownerId, itemId)
                 if (knownItem?.serverVersion != expectedVersion) {
                     return@withTransaction false
@@ -456,21 +423,12 @@ class OutboxRepository(
                 leaseUntil = leaseUntil,
                 retryable = false,
                 errorCode = "ITEM_NOT_FOUND",
-                errorMessage = "The requested item was not found.",
+                errorMessage = "보관한 링크를 찾지 못했어요.",
                 retryAfterSeconds = null,
             )
         }
     } catch (_: AccountClientException) {
-        outbox.completeFailure(
-            entry.ownerId,
-            entry.requestId,
-            leaseUntil,
-            OutboxState.WAITING_LOGIN,
-            System.currentTimeMillis(),
-            "SESSION_CHANGED",
-            "The signed-in account changed before the result could be stored.",
-        )
-        UploadOutcome.Pause
+        pauseForSessionChange(entry, leaseUntil)
     }
 
     private suspend fun reconcileDeletedItem(
@@ -497,16 +455,7 @@ class OutboxRepository(
         }
         if (reconciled) UploadOutcome.Continue else UploadOutcome.Pause
     } catch (_: AccountClientException) {
-        outbox.completeFailure(
-            entry.ownerId,
-            entry.requestId,
-            leaseUntil,
-            OutboxState.WAITING_LOGIN,
-            System.currentTimeMillis(),
-            "SESSION_CHANGED",
-            "The signed-in account changed before the result could be stored.",
-        )
-        UploadOutcome.Pause
+        pauseForSessionChange(entry, leaseUntil)
     }
 
     private suspend fun completeFailure(
@@ -559,7 +508,7 @@ class OutboxRepository(
                     action.nextAttemptAt,
                     errorCode,
                     errorMessage,
-                    UploadOutcome.Retry,
+                    if (OutboxPolicy.stopsBatch(errorCode)) UploadOutcome.Retry else UploadOutcome.Continue,
                 )
             }
             FailureAction.Fail -> {
@@ -609,6 +558,11 @@ class OutboxRepository(
         }
         successOutcome
     } catch (_: AccountClientException) {
+        pauseForSessionChange(entry, leaseUntil)
+    }
+
+    /** The account changed before the outcome could be stored, so the request waits for its owner. */
+    private suspend fun pauseForSessionChange(entry: OutboxEntry, leaseUntil: Long): UploadOutcome {
         outbox.completeFailure(
             entry.ownerId,
             entry.requestId,
@@ -618,7 +572,7 @@ class OutboxRepository(
             "SESSION_CHANGED",
             "The signed-in account changed before the result could be stored.",
         )
-        UploadOutcome.Pause
+        return UploadOutcome.Pause
     }
 
     private suspend fun nextBatchResult(ownerId: String): BatchResult {
@@ -628,13 +582,7 @@ class OutboxRepository(
 
     private fun OutboxEntry.pendingCaptureText(): String? {
         if (method != "POST" || path != "/items") return null
-        return try {
-            json.decodeFromString<JsonObject>(payloadJson)["shared_text"]
-                ?.jsonPrimitive
-                ?.contentOrNull
-        } catch (_: Exception) {
-            null
-        }
+        return json.decodeFromString<JsonObject>(payloadJson)["shared_text"]?.jsonPrimitive?.contentOrNull
     }
 
     private companion object {
@@ -655,9 +603,8 @@ internal data class OutboxResponseEffect(
     val deletedItemId: String? = null,
 )
 
-internal fun requireValidOutboxRoute(method: String, path: String) {
-    require(parseOutboxRoute(method, path) != null) { "Unsupported outbox route." }
-}
+internal fun requireOutboxRoute(method: String, path: String): OutboxRoute =
+    requireNotNull(parseOutboxRoute(method, path)) { "Unsupported outbox route." }
 
 internal fun mapOutboxResponse(
     entry: OutboxEntry,
@@ -692,15 +639,7 @@ internal fun mapOutboxResponse(
                     "The item deletion response has an invalid envelope.",
                 )
             }
-            val itemId = response.requireUuid(
-                "item_id",
-                "The item deletion response has an invalid item ID.",
-            )
-            if (!itemId.equals(route.itemId, ignoreCase = true)) {
-                throw InvalidServerResponseException(
-                    "The item deletion response has a different item ID.",
-                )
-            }
+            response.requireMatchingId(route.itemId, "item deletion", field = "item_id")
             if (response.requireString("state", "The item deletion response has an invalid state.") !=
                 "deleting"
             ) {
@@ -740,15 +679,7 @@ internal fun mapOutboxResponse(
         }
         is OutboxRoute.Reclassify -> {
             response.requireUuid("job_id", "The reclassification response has an invalid job ID.")
-            val itemId = response.requireUuid(
-                "item_id",
-                "The reclassification response has an invalid item ID.",
-            )
-            if (!itemId.equals(route.itemId, ignoreCase = true)) {
-                throw InvalidServerResponseException(
-                    "The reclassification response has a different item ID.",
-                )
-            }
+            response.requireMatchingId(route.itemId, "reclassification", field = "item_id")
             OutboxResponseEffect(emptyList(), invalidatesCategories = true)
         }
         is OutboxRoute.RetryMetadata -> {
@@ -756,10 +687,7 @@ internal fun mapOutboxResponse(
             OutboxResponseEffect(emptyList(), invalidatesCategories = false)
         }
         is OutboxRoute.DeleteAsset -> {
-            val assetId = response.requireUuid("asset_id", "The deleted asset response has an invalid ID.")
-            if (!assetId.equals(route.assetId, ignoreCase = true)) {
-                throw InvalidServerResponseException("The deleted asset response has a different ID.")
-            }
+            response.requireMatchingId(route.assetId, "deleted asset", field = "asset_id")
             OutboxResponseEffect(
                 emptyList(),
                 invalidatesCategories = true,
@@ -784,8 +712,9 @@ internal fun validateCategoriesResponse(response: JsonObject) {
         ?: throw InvalidServerResponseException(
             "The category response is missing its category list.",
         )
-    val count = response.requireNonNegativeLong(
+    val count = response.requireLong(
         "count",
+        minimum = 0L,
         "The category response has an invalid count.",
     )
     if (count != categories.size.toLong()) {
@@ -793,8 +722,9 @@ internal fun validateCategoriesResponse(response: JsonObject) {
             "The category response count does not match its category list.",
         )
     }
-    response.requireNonNegativeLong(
+    response.requireLong(
         "unclassified_count",
+        minimum = 0L,
         "The category response has an invalid unclassified count.",
     )
 
@@ -833,8 +763,9 @@ internal fun validateCategoriesResponse(response: JsonObject) {
         ) {
             throw InvalidServerResponseException("A category has an invalid system code.")
         }
-        category.requireNonNegativeLong(
+        category.requireLong(
             "item_count",
+            minimum = 0L,
             "A category has an invalid item count.",
         )
     }
@@ -852,7 +783,7 @@ private enum class UploadOutcome {
     Pause,
 }
 
-private sealed interface OutboxRoute {
+internal sealed interface OutboxRoute {
     data object CreateItem : OutboxRoute
     data class PatchItem(val itemId: String) : OutboxRoute
     data class DeleteItem(val itemId: String) : OutboxRoute
@@ -930,14 +861,13 @@ private fun JsonObject.toCachedItem(
     fetchedAt: Long,
 ): CachedItem {
     val itemId = requireUuid("id", "The server item has an invalid ID.")
-    val serverVersion = requirePositiveLong(
+    val serverVersion = requireLong(
         "version",
+        minimum = 1L,
         "The server item has an invalid version.",
     )
-    val rawCreatedAt = (this["created_at"] as? JsonPrimitive)
-        ?.takeIf { it.isString }
-        ?.contentOrNull
-        ?: throw InvalidServerResponseException("The server item is missing its creation time.")
+    val rawCreatedAt =
+        requireString("created_at", "The server item is missing its creation time.")
     val serverCreatedAt = try {
         FIXED_INSTANT_FORMAT.format(Instant.from(DateTimeFormatter.ISO_DATE_TIME.parse(rawCreatedAt)))
     } catch (error: Exception) {
@@ -954,8 +884,12 @@ private fun JsonObject.toCachedItem(
     )
 }
 
-private fun JsonObject.requireMatchingId(expectedId: String, responseName: String) {
-    val actualId = requireUuid("id", "The $responseName response has an invalid ID.")
+private fun JsonObject.requireMatchingId(
+    expectedId: String,
+    responseName: String,
+    field: String = "id",
+) {
+    val actualId = requireUuid(field, "The $responseName response has an invalid ID.")
     if (!actualId.equals(expectedId, ignoreCase = true)) {
         throw InvalidServerResponseException(
             "The $responseName response has a different ID.",
@@ -966,32 +900,22 @@ private fun JsonObject.requireMatchingId(expectedId: String, responseName: Strin
 private fun JsonObject.requireString(field: String, errorMessage: String): String {
     val value = this[field] as? JsonPrimitive
     if (value == null || !value.isString) throw InvalidServerResponseException(errorMessage)
-    return value.contentOrNull ?: throw InvalidServerResponseException(errorMessage)
+    return value.content
 }
 
 private fun JsonObject.requireUuid(field: String, errorMessage: String): String =
     requireString(field, errorMessage).takeIf(String::isCanonicalUuid)
         ?: throw InvalidServerResponseException(errorMessage)
 
-private fun JsonObject.requirePositiveLong(field: String, errorMessage: String): Long {
+private fun JsonObject.requireLong(field: String, minimum: Long, errorMessage: String): Long {
     val value = this[field] as? JsonPrimitive
     if (value == null || value.isString) throw InvalidServerResponseException(errorMessage)
-    return value.longOrNull?.takeIf { it > 0L }
+    return value.longOrNull?.takeIf { it >= minimum }
         ?: throw InvalidServerResponseException(errorMessage)
 }
 
-private fun JsonObject.requireNonNegativeLong(field: String, errorMessage: String): Long {
-    val value = this[field] as? JsonPrimitive
-    if (value == null || value.isString) throw InvalidServerResponseException(errorMessage)
-    return value.longOrNull?.takeIf { it >= 0L }
-        ?: throw InvalidServerResponseException(errorMessage)
-}
-
-private fun OutboxEntry.payloadContains(field: String): Boolean = try {
+private fun OutboxEntry.payloadContains(field: String): Boolean =
     Json.decodeFromString<JsonObject>(payloadJson).containsKey(field)
-} catch (error: Exception) {
-    throw InvalidServerResponseException("The stored request body is invalid.")
-}
 
 internal fun requireItemDeleteExpectedVersion(payload: JsonObject): Long {
     require(payload.keys == setOf("expected_version")) {
@@ -1007,7 +931,6 @@ internal fun requireItemDeleteExpectedVersion(payload: JsonObject): Long {
 }
 
 internal fun knownMissingItemDeleteReceipt(itemId: String): JsonObject {
-    require(itemId.isCanonicalUuid()) { "Item ID must be a UUID." }
     return JsonObject(
         mapOf(
             "item_id" to JsonPrimitive(itemId),

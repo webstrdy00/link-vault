@@ -1,7 +1,62 @@
 import assert from "node:assert/strict";
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
+import { deflateSync } from "node:zlib";
+
+let checks = 0;
+
+export function check(condition, label) {
+  assert.ok(condition, label);
+  checks++;
+  console.log(`PASS ${label}`);
+}
+
+export function checkCount() {
+  return checks;
+}
+
+export function encodedObjectPath(objectPath) {
+  return objectPath.split("/").map(encodeURIComponent).join("/");
+}
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc >>> 1) ^ ((crc & 1) === 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const typeBytes = Buffer.from(type, "ascii");
+  const payload = Buffer.concat([typeBytes, Buffer.from(data)]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.byteLength);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(crc32(payload));
+  return Buffer.concat([length, payload, checksum]);
+}
+
+export function smallPng(red, green, blue) {
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(2, 0);
+  header.writeUInt32BE(2, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const pixel = [red, green, blue, 255];
+  const scanlines = Buffer.from([0, ...pixel, ...pixel, 0, ...pixel, ...pixel]);
+  return new Uint8Array(Buffer.concat([
+    signature,
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(scanlines)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]));
+}
 
 // Status includes credentials. Keep it in memory and never print it.
 export function localBackendConfig() {
@@ -24,10 +79,26 @@ export function localBackendConfig() {
   return config;
 }
 
+// Emulator runs build the debug APK for the local address. Rebuild it from the
+// caller's environment so that nobody installs an APK that cannot reach the server.
+export function restoreDefaultDebugApk() {
+  const args = ["-p", "android", ":app:assembleDebug", "--console=plain"];
+  const options = { env: process.env, stdio: "inherit", timeout: 8 * 60_000 };
+  const restored = process.platform === "win32"
+    ? spawnSync(process.env.ComSpec || "cmd.exe", [
+      "/d",
+      "/s",
+      "/c",
+      ["android\\gradlew.bat", ...args].join(" "),
+    ], options)
+    : spawnSync("./android/gradlew", args, options);
+  assert.equal(restored.status, 0, "restore the default debug APK");
+}
+
 export function localBackendFixture(prefix = "member") {
   assert.match(prefix, /^[a-z-]+$/);
   const config = localBackendConfig();
-  const createdUsers = [];
+  const createdUsers = new Set();
   const serviceKey = config.SERVICE_ROLE_KEY;
   const anonKey = config.ANON_KEY;
   let checkedEmptyDatabase = false;
@@ -87,14 +158,29 @@ export function localBackendFixture(prefix = "member") {
       body: { email, password, email_confirm: true },
     });
     assert.equal(created.status, 200, "create local fixture user");
-    createdUsers.push(created.body.id);
-    // Real GoTrue email sessions exercise plumbing, never the Google provider.
-    const session = await request("/auth/v1/token?grant_type=password", {
-      method: "POST",
-      body: { email, password },
+    createdUsers.add(created.body.id);
+    try {
+      // Real GoTrue email sessions exercise plumbing, never the Google provider.
+      const session = await request("/auth/v1/token?grant_type=password", {
+        method: "POST",
+        body: { email, password },
+      });
+      assert.equal(session.status, 200, "issue real local fixture session");
+      return { id: created.body.id, token: session.body.access_token, email, password };
+    } catch (error) {
+      // The caller never learns this ID, so only this function can remove the user.
+      await removeUser(created.body.id).catch(() => {});
+      throw error;
+    }
+  }
+
+  async function removeUser(id) {
+    const result = await request(`/auth/v1/admin/users/${id}`, {
+      token: serviceKey,
+      method: "DELETE",
     });
-    assert.equal(session.status, 200, "issue real local fixture session");
-    return { id: created.body.id, token: session.body.access_token, email, password };
+    assert.equal(result.status, 200, "remove only this run fixture account");
+    createdUsers.delete(id);
   }
 
   async function approve(account) {
@@ -125,7 +211,9 @@ export function localBackendFixture(prefix = "member") {
         token: account.token,
       });
       assert.equal(detail.status, 200, "Read the current classification snapshot");
-      if (detail.body.classification_state !== "pending") return detail;
+      // Saving also collects page details in the background, which raises the version.
+      const collecting = ["queued", "running"].includes(detail.body.metadata_state);
+      if (!collecting && detail.body.classification_state !== "pending") return detail;
       const batch = await request("/functions/v1/library-api/v1/internal/classify", {
         token: serviceKey,
         method: "POST",
@@ -141,11 +229,7 @@ export function localBackendFixture(prefix = "member") {
     const failures = [];
     for (const id of createdUsers) {
       try {
-        const result = await request(`/auth/v1/admin/users/${id}`, {
-          token: serviceKey,
-          method: "DELETE",
-        });
-        assert.equal(result.status, 200, "remove only this run fixture account");
+        await removeUser(id);
       } catch (error) {
         failures.push(error);
       }

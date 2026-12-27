@@ -44,25 +44,16 @@ export async function startLocalBackend({
   const args = process.platform === "win32"
     ? ["/d", "/s", "/c", `supabase start -x ${excluded}`]
     : ["start", "-x", excluded];
-  let result;
-  try {
-    result = execute(command, args, {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 240_000,
-      maxBuffer: 4 * 1024 * 1024,
-    });
-  } catch {
-    return { ok: false, code: "LOCAL_BACKEND_START_FAILED" };
-  }
+  const result = execute(command, args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 240_000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
   if (result.status !== 0 || result.error) {
     return { ok: false, code: "LOCAL_BACKEND_START_FAILED" };
   }
-  try {
-    if (await health()) return { ok: true };
-  } catch {
-    // Keep injected or unexpected health-check errors content-free as well.
-  }
+  if (await health()) return { ok: true };
   return { ok: false, code: "LOCAL_BACKEND_HEALTH_UNAVAILABLE" };
 }
 

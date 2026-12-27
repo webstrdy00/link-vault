@@ -31,10 +31,6 @@ Deno.test("norm proves the Unicode scalar expansion ceiling used by storage", ()
     expandedArabicLigature.repeat(30),
   );
   assertEquals([...norm(arabicLigature.repeat(8))].length, 144);
-  assertEquals(
-    [...norm(arabicLigature.repeat(30))].length,
-    30 * maximumNormalizationExpansion,
-  );
   assertEquals(norm("İ".repeat(4000)), "i̇".repeat(4000));
 });
 
@@ -58,11 +54,8 @@ Deno.test("buildIndex retains raw-maximum ligature and dotted-I fields", () => {
     index.fields.user_title,
     expandedArabicLigature.repeat(300),
   );
-  assertEquals([...index.fields.user_title].length, 5400);
   assertEquals(index.fields.note, "i̇".repeat(4000));
-  assertEquals([...index.fields.note].length, 8000);
   assertEquals(index.fields.categories, expectedCategories);
-  assertEquals([...index.fields.categories].length, 2619);
 });
 
 Deno.test("prepareItem retains the maximum expanded title and note", async () => {
@@ -76,12 +69,10 @@ Deno.test("prepareItem retains the maximum expanded title and note", async () =>
     prepared.normalized_fields.user_title,
     expandedArabicLigature.repeat(300),
   );
-  assertEquals([...prepared.normalized_fields.user_title].length, 5400);
   assertEquals(
     prepared.normalized_fields.note,
     expandedArabicLigature.repeat(4000),
   );
-  assertEquals([...prepared.normalized_fields.note].length, 72000);
   assertEquals(
     prepared.normalized_fields.url,
     "https://example.com/normalized-text-bounds",

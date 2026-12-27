@@ -142,11 +142,6 @@ class AccountClient(
                         ?: throw invalidSdkSession()
                     prepareLocalOwner(ownerId)
                     val origin = currentOrigin() ?: commitIdentity(ownerId)
-                    if (origin.ownerId != ownerId) {
-                        auth.clearSession()
-                        clear(origin)
-                        throw AccountAuthenticationRequiredException()
-                    }
                     confirmAuthenticated(origin, ownerId)
                     origin
                 }
@@ -225,21 +220,31 @@ class AccountClient(
         try {
             sessionBoundary.locked {
                 requireGeneration(expectedGeneration)
-                auth.signInWith(IDToken) {
-                    provider = Google
-                    this.idToken = idToken
-                    nonce = rawNonce
+                val previousToken = auth.currentSessionOrNull()?.accessToken
+                var accepted = false
+                try {
+                    auth.signInWith(IDToken) {
+                        provider = Google
+                        this.idToken = idToken
+                        nonce = rawNonce
+                    }
+                    val ownerId = auth.currentUserOrNull()?.id ?: throw invalidSdkSession()
+                    prepareLocalOwner(ownerId)
+                    commitIdentity(ownerId)
+                    accepted = true
+                } finally {
+                    // The SDK has already stored the session; keeping it would sign the member in
+                    // on the next launch even though this attempt was cancelled or failed.
+                    if (!accepted && auth.currentSessionOrNull()?.accessToken != previousToken) {
+                        withContext(NonCancellable) { auth.clearSession() }
+                        clearCurrent()
+                    }
                 }
-                val ownerId = auth.currentUserOrNull()?.id ?: run {
-                    auth.clearSession()
-                    clearCurrent()
-                    throw invalidSdkSession()
-                }
-                prepareLocalOwner(ownerId)
-                commitIdentity(ownerId)
             }
         } catch (error: SessionBoundaryChangedException) {
             throw sessionChanged()
+        } catch (error: AccountClientException) {
+            throw error
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             throw AccountClientException(
@@ -406,10 +411,11 @@ class AccountClient(
         expectedOwnerId: String,
         expectedGeneration: Long,
     ): AccountAccess {
-        requireDeletionOrigin(expectedOwnerId, expectedGeneration)
+        val origin = SessionOrigin(generation = expectedGeneration, ownerId = expectedOwnerId)
+        requireUsableDeletionOrigin(origin)
         val access = getAccount(expectedOwnerId, expectedGeneration)
         if (access is AccountAccess.Deleting) return access
-        requireDeletionOrigin(expectedOwnerId, expectedGeneration)
+        requireUsableDeletionOrigin(origin)
         return access
     }
 
@@ -439,21 +445,7 @@ class AccountClient(
         val safePath = validateLibraryPath(path)
         val httpMethod = parseLibraryMethod(method)
         validateLibraryRouteMethod(safePath, httpMethod)
-        if (safePath.endsWith("/content")) {
-            throw AccountClientException(
-                message = "이미지는 이미지 다운로드 요청으로 받아야 해요.",
-                retryable = false,
-                code = "BINARY_RESPONSE_REQUIRED",
-            )
-        }
         val safeRequestId = requestId?.let(::validateRequestId)
-        if (httpMethod != HttpMethod.Get && safeRequestId == null) {
-            throw AccountClientException(
-                message = "변경 요청에는 UUID 요청 ID가 필요해요.",
-                retryable = false,
-                code = INVALID_REQUEST_ID,
-            )
-        }
         validateLibraryRequestBody(safePath, httpMethod, body)
 
         val response = authorizedRequest(expectedOwnerId) { accessToken ->
@@ -483,19 +475,10 @@ class AccountClient(
             ) {
                 return@acceptResponse JsonObject(emptyMap())
             }
-            try {
-                if (isItemDeleteRoute(safePath, httpMethod)) {
-                    validateItemDeleteResponse(safePath, rawResponse.status, rawResponse.body)
-                } else {
-                    json.decodeFromString<JsonObject>(rawResponse.body)
-                }
-            } catch (error: Exception) {
-                if (error is AccountClientException) throw error
-                throw AccountClientException(
-                    message = "서버 응답을 읽지 못했어요. 잠시 후 다시 시도해 주세요.",
-                    retryable = true,
-                    cause = error,
-                )
+            if (isItemDeleteRoute(safePath, httpMethod)) {
+                validateItemDeleteResponse(safePath, rawResponse.status, rawResponse.body)
+            } else {
+                decodeOrThrow<JsonObject>(rawResponse.body)
             }
         }
     }
@@ -555,13 +538,9 @@ class AccountClient(
             itemId = itemId,
             assetId = assetId,
         )
-        val safePath = validateLibraryPath(
-            "/items/${asset.itemId}/assets/${asset.assetId}/content",
-        )
-
         val response = authorizedRequest(asset.expectedOwnerId) { accessToken ->
             val httpResponse = requireHttpClient().get(
-                "${requireConfig().url}$FUNCTIONS_PATH$safePath",
+                "${requireConfig().url}$FUNCTIONS_PATH/items/${asset.itemId}/assets/${asset.assetId}/content",
             ) {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
                 header(API_KEY_HEADER, requireConfig().key)
@@ -608,56 +587,43 @@ class AccountClient(
                     code = ASSET_TOO_LARGE,
                 )
             }
-            rawResponse.bytes ?: throw AccountClientException(
-                message = "서버가 이미지 데이터를 반환하지 않았어요.",
-                retryable = true,
-                code = "INVALID_ASSET_RESPONSE",
-            )
+            checkNotNull(rawResponse.bytes)
         }
     }
 
     suspend fun signOut() {
-        signOutBound(null)
-    }
-
-    private suspend fun signOutBound(expectedOrigin: SessionOrigin?) {
         val auth = requireSupabase().auth
         var localAuthFailure: Exception? = null
         var remoteFailure: Exception? = null
-        try {
-            withContext(NonCancellable) {
-                sessionBoundary.locked {
-                    expectedOrigin?.let(::requireCurrent)
-                    try {
-                        beforeSignOut()
-                    } catch (error: Exception) {
-                        throw AccountClientException(
-                            message = "기기 대기 자료를 정리하지 못해 로그아웃하지 않았어요. 다시 시도해 주세요.",
-                            retryable = true,
-                            code = LOCAL_DATA_CLEAR_FAILED,
-                            cause = error,
-                        )
-                    }
-                    try {
-                        auth.signOut()
-                    } catch (error: Exception) {
-                        remoteFailure = error
-                    }
-                    try {
-                        auth.clearSession()
-                    } catch (error: Exception) {
-                        localAuthFailure = error
-                    }
-                    if (localAuthFailure == null) clearCurrent()
-                    try {
-                        credentialManager.clearCredentialState(ClearCredentialStateRequest())
-                    } catch (error: Exception) {
-                        if (remoteFailure == null) remoteFailure = error
-                    }
+        withContext(NonCancellable) {
+            sessionBoundary.locked {
+                try {
+                    beforeSignOut()
+                } catch (error: Exception) {
+                    throw AccountClientException(
+                        message = "기기 대기 자료를 정리하지 못해 로그아웃하지 않았어요. 다시 시도해 주세요.",
+                        retryable = true,
+                        code = LOCAL_DATA_CLEAR_FAILED,
+                        cause = error,
+                    )
+                }
+                try {
+                    auth.signOut()
+                } catch (error: Exception) {
+                    remoteFailure = error
+                }
+                try {
+                    auth.clearSession()
+                } catch (error: Exception) {
+                    localAuthFailure = error
+                }
+                if (localAuthFailure == null) clearCurrent()
+                try {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                } catch (error: Exception) {
+                    if (remoteFailure == null) remoteFailure = error
                 }
             }
-        } catch (error: SessionBoundaryChangedException) {
-            throw sessionChanged()
         }
 
         localAuthFailure?.let { error ->
@@ -753,13 +719,6 @@ class AccountClient(
         } catch (error: Exception) {
             throw invalidDeletionResponse("삭제 재인증 만료 시간을 확인하지 못했어요.", error)
         }
-        if (!expiresAt.isAfter(Instant.now())) {
-            throw AccountClientException(
-                message = "삭제 재인증 시간이 만료됐어요. 다시 확인해 주세요.",
-                retryable = false,
-                code = DELETE_CHALLENGE_EXPIRED,
-            )
-        }
         return DeletionChallenge(
             challengeId = body.challengeId,
             nonce = body.nonce,
@@ -784,11 +743,7 @@ class AccountClient(
         origin: SessionOrigin,
         expiresAt: Instant,
     ) {
-        try {
-            sessionBoundary.locked { requireCurrent(origin) }
-        } catch (error: SessionBoundaryChangedException) {
-            throw sessionChanged()
-        }
+        requireUsableDeletionOrigin(origin)
         if (!expiresAt.isAfter(Instant.now())) {
             throw AccountClientException(
                 message = "삭제 재인증 시간이 만료됐어요. 다시 확인해 주세요.",
@@ -823,25 +778,6 @@ class AccountClient(
         }
     }
 
-    private suspend fun requireDeletionOrigin(
-        expectedOwnerId: String,
-        expectedGeneration: Long,
-    ) {
-        try {
-            sessionBoundary.locked {
-                val current = currentOrigin() ?: throw SessionBoundaryChangedException()
-                if (
-                    current.ownerId != expectedOwnerId ||
-                    current.generation != expectedGeneration
-                ) {
-                    throw SessionBoundaryChangedException()
-                }
-            }
-        } catch (error: SessionBoundaryChangedException) {
-            throw sessionChanged()
-        }
-    }
-
     private suspend fun finishAcceptedDeletion(
         origin: SessionOrigin,
     ): AccountDeletionAcceptance = finishAcceptedDeletion(
@@ -861,13 +797,7 @@ class AccountClient(
             val localDataCleared = withContext(NonCancellable) {
                 sessionBoundary.locked {
                     expectedOrigin?.let(::requireCurrent)
-                    val acceptedReceipt = expectedOrigin?.let {
-                        acceptedDeletionReceipts.current(
-                            ownerId = it.ownerId,
-                            acceptanceGeneration = it.generation,
-                            presentationGeneration = generation(),
-                        )
-                    } ?: acceptedDeletionReceipts.currentForPresentation(
+                    val acceptedReceipt = acceptedDeletionReceipts.currentForPresentation(
                         ownerId = expectedOwnerId,
                         presentationGeneration = generation(),
                     )
@@ -1085,24 +1015,12 @@ class AccountClient(
     private suspend fun acceptAccountAccessResponse(
         response: BoundResponse,
         accept: (RawResponse, SessionOrigin) -> AccountAccess,
-    ): AccountAccess = try {
-        sessionBoundary.locked {
-            requireCurrent(response.origin)
-            accept(response.raw, response.origin)
-        }
-    } catch (error: SessionBoundaryChangedException) {
-        throw sessionChanged()
-    }
+    ): AccountAccess = acceptResponse(response) { accept(it, response.origin) }
 
     private suspend fun acceptDeletionResponse(response: BoundResponse) {
-        try {
-            sessionBoundary.locked {
-                requireCurrent(response.origin)
-                parseDeletionAcceptance(response.raw)
-                acceptedDeletionReceipts.recordServerAcceptance(response.origin)
-            }
-        } catch (error: SessionBoundaryChangedException) {
-            throw sessionChanged()
+        acceptResponse(response) {
+            parseDeletionAcceptance(it)
+            acceptedDeletionReceipts.recordServerAcceptance(response.origin)
         }
     }
 
@@ -1111,7 +1029,6 @@ class AccountClient(
         error: AccountClientException,
     ): AccountAccess? = sessionBoundary.locked {
         resolveAcceptedDeletionSessionRace(
-            expectedOrigin = expectedOrigin,
             error = error,
             receipt = acceptedDeletionReceipts.current(
                 ownerId = expectedOrigin.ownerId,
@@ -1131,13 +1048,7 @@ class AccountClient(
         credential: BoundCredential,
         request: suspend (accessToken: String) -> RawResponse,
     ): RawResponse = try {
-        val response = request(credential.accessToken)
-        sessionBoundary.locked {
-            requireCurrent(credential.origin)
-            response
-        }
-    } catch (error: SessionBoundaryChangedException) {
-        throw sessionChanged()
+        request(credential.accessToken)
     } catch (error: Exception) {
         if (error is CancellationException) throw error
         sessionBoundary.locked {
@@ -1168,7 +1079,6 @@ class AccountClient(
             when (val status = auth.sessionStatus.value) {
                 is SessionStatus.Authenticated -> {
                     val ownerId = status.session.user?.id ?: throw invalidSdkSession()
-                    requireCurrent(origin)
                     if (ownerId != origin.ownerId) throw SessionBoundaryChangedException()
                     BoundCredential(
                         origin = origin,
@@ -1231,7 +1141,6 @@ class AccountClient(
                 auth.refreshCurrentSession()
             } catch (error: RestException) {
                 if (error.isDefinitiveRefreshFailure()) {
-                    requireCurrent(rejectedCredential.origin)
                     auth.clearSession()
                     clear(rejectedCredential.origin)
                     throw AccountAuthenticationRequiredException(error)
@@ -1244,7 +1153,6 @@ class AccountClient(
                 throw refreshUnavailable(error)
             }
 
-            requireCurrent(rejectedCredential.origin)
             val refreshedSession = auth.currentSessionOrNull() ?: run {
                 auth.clearSession()
                 clear(rejectedCredential.origin)
@@ -1268,7 +1176,7 @@ class AccountClient(
 
     private fun SessionBoundary.commitIdentity(ownerId: String): SessionOrigin {
         val origin = commitLogin(ownerId)
-        acceptedDeletionReceipts.invalidateForNewIdentity(origin)
+        acceptedDeletionReceipts.clear()
         return origin
     }
 
@@ -1276,13 +1184,12 @@ class AccountClient(
         val previous = currentOrigin()
         val origin = beginRestore(ownerId)
         if (previous != origin) {
-            acceptedDeletionReceipts.invalidateForNewIdentity(origin)
+            acceptedDeletionReceipts.clear()
         }
         return origin
     }
 
     private suspend fun SessionBoundary.prepareLocalOwner(ownerId: String) {
-        acceptedDeletionReceipts.invalidateForOwner(ownerId)
         if (currentOrigin()?.ownerId?.let { it != ownerId } == true) {
             clearCurrent()
         }
@@ -1377,7 +1284,6 @@ class AccountClient(
         return accountAccess(
             state = body.profile.state,
             summary = AccountSummary(
-                profileId = body.profile.id,
                 limits = body.limits.toAccountLimits(),
                 usage = body.usage.toAccountUsage(),
             ),
@@ -1392,7 +1298,6 @@ class AccountClient(
             state = body.state,
             summary = if (body.id != null || body.limits != null || body.usage != null) {
                 AccountSummary(
-                    profileId = body.id,
                     limits = body.limits?.toAccountLimits(),
                     usage = body.usage?.toAccountUsage(),
                 )
@@ -1418,13 +1323,10 @@ class AccountClient(
         response: RawResponse,
         envelope: ApiErrorEnvelope? = decodeApiError(response.body),
     ) = AccountClientException(
-        message = envelope?.error?.message
-            ?.takeIf(String::isNotBlank)
-            ?.take(MAX_ERROR_MESSAGE_LENGTH)
-            ?: "요청을 처리하지 못했어요. (HTTP ${response.status.value})",
+        // The server explains errors in English for developers; screens word known codes themselves.
+        message = "요청을 처리하지 못했어요. (HTTP ${response.status.value})",
         retryable = envelope?.error?.retryable ?: (response.status.value >= 500),
         code = envelope?.error?.code,
-        requestId = envelope?.requestId,
         retryAfterSeconds = response.retryAfterSeconds,
     )
 
@@ -1513,22 +1415,18 @@ class AccountClient(
     }
 
     private fun requireConfig(): ValidatedAccountConfig = configured
-        ?: throw AccountClientException(
-            message = configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
-            retryable = false,
-        )
+        ?: throw signInUnavailable()
 
     private fun requireSupabase(): SupabaseClient = supabase
-        ?: throw AccountClientException(
-            message = configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
-            retryable = false,
-        )
+        ?: throw signInUnavailable()
 
     private fun requireHttpClient(): HttpClient = httpClient
-        ?: throw AccountClientException(
-            message = configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
-            retryable = false,
-        )
+        ?: throw signInUnavailable()
+
+    private fun signInUnavailable() = AccountClientException(
+        message = configurationMessage ?: SIGN_IN_UNAVAILABLE_MESSAGE,
+        retryable = false,
+    )
 
     private companion object {
         const val FUNCTIONS_PATH = "/functions/v1/library-api/v1"
@@ -1538,7 +1436,6 @@ class AccountClient(
         const val EMPTY_JSON_OBJECT = "{}"
         const val BETA_ACCESS_REQUIRED = "BETA_ACCESS_REQUIRED"
         const val ACCOUNT_DELETING = "ACCOUNT_DELETING"
-        const val INVALID_REQUEST_ID = "INVALID_REQUEST_ID"
         const val DELETE_CHALLENGE_EXPIRED = "DELETE_CHALLENGE_EXPIRED"
         const val LOCAL_DATA_CLEAR_FAILED = "LOCAL_DATA_CLEAR_FAILED"
         const val SESSION_CHANGED = "SESSION_CHANGED"
@@ -1547,7 +1444,6 @@ class AccountClient(
         const val PROFILE_ACTIVE = "active"
         const val PROFILE_PENDING = "pending_approval"
         const val PROFILE_DELETING = "deleting"
-        const val MAX_ERROR_MESSAGE_LENGTH = 300
         const val MAX_ERROR_BODY_BYTES = 64 * 1024
         const val AUTH_REQUEST_TIMEOUT_SECONDS = 15
         const val AUTH_SESSION_OPERATION_TIMEOUT_MILLIS = 16_000L
@@ -1630,40 +1526,19 @@ internal class AcceptedDeletionReceiptStore {
     fun currentForPresentation(presentationGeneration: Long): AccountDeletionReceipt? =
         receipt?.takeIf { it.presentationGeneration == presentationGeneration }
 
-    fun invalidateForNewIdentity(origin: SessionOrigin) {
-        if (
-            receipt?.let {
-                it.ownerId != origin.ownerId ||
-                    it.presentationGeneration != origin.generation
-            } == true
-        ) {
-            receipt = null
-        }
-    }
-
-    fun invalidateForOwner(ownerId: String) {
-        if (receipt?.ownerId?.let { it != ownerId } == true) {
-            receipt = null
-        }
+    fun clear() {
+        receipt = null
     }
 }
 
 internal fun resolveAcceptedDeletionSessionRace(
-    expectedOrigin: SessionOrigin,
     error: AccountClientException,
     receipt: AccountDeletionReceipt?,
 ): AccountAccess? {
     if (error !is AccountAuthenticationRequiredException && error.code != "SESSION_CHANGED") {
         return null
     }
-    val current = receipt ?: return null
-    if (
-        current.ownerId != expectedOrigin.ownerId ||
-        current.acceptanceGeneration != expectedOrigin.generation
-    ) {
-        return null
-    }
-    return AccountAccess.Deleting(current)
+    return receipt?.let { AccountAccess.Deleting(it) }
 }
 
 internal enum class AcceptedDeletionCleanupAction {
@@ -1709,7 +1584,6 @@ internal class AcceptedDeletionCleanupTracker {
 }
 
 data class AccountSummary(
-    val profileId: String?,
     val limits: AccountLimits?,
     val usage: AccountUsage?,
 )
@@ -1722,7 +1596,6 @@ data class AccountLimits(
 data class AccountUsage(
     val activeItemCount: Long,
     val usedImageBytes: Long,
-    val reservedImageBytes: Long,
 )
 
 open class AccountClientException(
@@ -1730,7 +1603,6 @@ open class AccountClientException(
     val retryable: Boolean,
     val code: String? = null,
     val retryAfterSeconds: Int? = null,
-    val requestId: String? = null,
     cause: Throwable? = null,
 ) : Exception(message, cause)
 
@@ -1777,9 +1649,7 @@ internal suspend fun guardAmbiguousAccountDeletionRetry(
     try {
         validateRetry()
     } catch (validationError: AccountClientException) {
-        if (validationError !== ambiguousFailure) {
-            validationError.addSuppressed(ambiguousFailure)
-        }
+        validationError.addSuppressed(ambiguousFailure)
         throw AccountDeletionStatusUnknownException(
             expectedOwnerId = expectedOwnerId,
             expectedGeneration = expectedGeneration,
@@ -1948,7 +1818,6 @@ private fun validateLibraryQuery(rawPath: String, rawQuery: String?) {
             rawPath.removePrefix("/items/").isCanonicalUuid() -> ITEM_DETAIL_QUERY_NAMES
         else -> throw invalidLibraryPath()
     }
-    if (rawQuery.isEmpty()) throw invalidLibraryPath()
     val seenNames = mutableSetOf<String>()
     rawQuery.split('&').forEach { parameter ->
         val equalsIndex = parameter.indexOf('=')
@@ -1959,20 +1828,9 @@ private fun validateLibraryQuery(rawPath: String, rawQuery: String?) {
 }
 
 internal fun validateLibraryRouteMethod(path: String, method: HttpMethod) {
-    val uri = try {
-        URI(path)
-    } catch (error: Exception) {
-        throw invalidLibraryPath(error)
-    }
+    val uri = URI(path)
     val rawPath = uri.rawPath
-    val parts = rawPath?.split('/')?.drop(1) ?: throw invalidLibraryPath()
-    if (method != HttpMethod.Get && uri.rawQuery != null) {
-        throw AccountClientException(
-            message = "이 보관함 경로에서 지원하지 않는 요청 방식이에요.",
-            retryable = false,
-            code = "INVALID_METHOD",
-        )
-    }
+    val parts = rawPath.split('/').drop(1)
     val allowedMethods = when {
         rawPath == "/items" -> setOf(HttpMethod.Get, HttpMethod.Post)
         rawPath == "/categories" -> setOf(HttpMethod.Get, HttpMethod.Post)
@@ -1980,11 +1838,7 @@ internal fun validateLibraryRouteMethod(path: String, method: HttpMethod) {
             setOf(HttpMethod.Get, HttpMethod.Patch, HttpMethod.Delete)
         parts.size == 2 && parts[0] == "categories" ->
             setOf(HttpMethod.Patch, HttpMethod.Delete)
-        parts.size == 3 && parts[0] == "items" && parts[2] == "retry-metadata" ->
-            setOf(HttpMethod.Post)
-        parts.size == 3 && parts[0] == "items" &&
-            (parts[2] == "reclassify" || parts[2] == "cue-dismiss") ->
-            setOf(HttpMethod.Post)
+        parts.size == 3 && parts[0] == "items" -> setOf(HttpMethod.Post)
         parts.size == 4 && parts[0] == "items" && parts[2] == "assets" &&
             parts[3] == "reserve" -> setOf(HttpMethod.Post)
         parts.size == 4 && parts[0] == "items" && parts[2] == "assets" ->
@@ -1997,7 +1851,7 @@ internal fun validateLibraryRouteMethod(path: String, method: HttpMethod) {
             parts[4] == "content" -> setOf(HttpMethod.Get)
         else -> emptySet()
     }
-    if (method !in allowedMethods) {
+    if (method !in allowedMethods || (method != HttpMethod.Get && uri.rawQuery != null)) {
         throw AccountClientException(
             message = "이 보관함 경로에서 지원하지 않는 요청 방식이에요.",
             retryable = false,
@@ -2066,14 +1920,7 @@ internal fun validateItemDeleteResponse(
 
 private fun isItemDeleteRoute(path: String, method: HttpMethod): Boolean {
     if (method != HttpMethod.Delete) return false
-    val rawPath = try {
-        val uri = URI(path)
-        if (uri.rawQuery != null) return false
-        uri.rawPath
-    } catch (_: Exception) {
-        return false
-    }
-    val parts = rawPath?.split('/')?.drop(1) ?: return false
+    val parts = URI(path).rawPath.split('/').drop(1)
     return parts.size == 2 && parts[0] == "items" && parts[1].isCanonicalUuid()
 }
 
@@ -2260,7 +2107,6 @@ private suspend fun HttpResponse.toBoundedTextResponse(maxBytes: Int): RawRespon
         status = status,
         body = boundedBody.bytes?.toString(StandardCharsets.UTF_8).orEmpty(),
         retryAfterSeconds = parseRetryAfter(headers[HttpHeaders.RetryAfter]),
-        bodyOverflow = boundedBody.overflow,
     )
 }
 
@@ -2294,12 +2140,10 @@ private data class BootstrapResponse(
     val profile: ProfileResponse,
     val limits: LimitsResponse,
     val usage: UsageResponse,
-    val categories: List<JsonObject>,
 )
 
 @Serializable
 private data class ProfileResponse(
-    val id: String,
     val state: String,
 )
 
@@ -2347,25 +2191,21 @@ private data class LimitsResponse(
 private data class UsageResponse(
     @SerialName("active_item_count") val activeItemCount: Long,
     @SerialName("used_image_bytes") val usedImageBytes: Long,
-    @SerialName("reserved_image_bytes") val reservedImageBytes: Long,
 ) {
     fun toAccountUsage() = AccountUsage(
         activeItemCount = activeItemCount,
         usedImageBytes = usedImageBytes,
-        reservedImageBytes = reservedImageBytes,
     )
 }
 
 @Serializable
 private data class ApiErrorEnvelope(
     val error: ApiErrorResponse,
-    @SerialName("request_id") val requestId: String? = null,
 )
 
 @Serializable
 private data class ApiErrorResponse(
     val code: String,
-    val message: String,
     val retryable: Boolean,
 )
 
@@ -2379,7 +2219,7 @@ private data class StorageErrorResponse(
 internal const val MAX_ASSET_BYTES = 2_000_000
 internal const val ASSET_TOO_LARGE = "ASSET_TOO_LARGE"
 internal const val ASSET_TOO_LARGE_MESSAGE = "이미지는 2MB 이하여야 해요."
-private val ALLOWED_ASSET_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
+internal val ALLOWED_ASSET_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
 private val ITEM_LIST_QUERY_NAMES = setOf(
     "q",
     "category_id",

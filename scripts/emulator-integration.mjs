@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { restoreDefaultDebugApk } from "./local-backend-fixture.mjs";
 
 const config = JSON.parse(execSync("npx --no-install supabase status -o json", {
   encoding: "utf8",
@@ -35,7 +36,6 @@ const fixtures = {
     metadata: "ready",
     classification: "automatic",
   },
-  // Photo post.
   "instagram-photo": {
     url: "https://www.instagram.com/p/DYkt640kyfV/",
     title: "Stopped by Mars, took some photos",
@@ -81,6 +81,7 @@ assert.ok(Object.hasOwn(fixtures, fixtureKind), "Unknown device test fixture");
 const fixture = fixtures[fixtureKind];
 const fixtureUrl = fixture.url;
 let userId;
+let debugApkReplaced = false;
 let accessToken;
 const devices = execFileSync("adb", ["devices"], { encoding: "utf8" });
 // Physical-device testing is explicitly opt-in; never select a user's tablet
@@ -280,6 +281,7 @@ try {
         }
       }, 10000)
       : null;
+  debugApkReplaced = true;
   const child = process.platform === "win32"
     ? spawn(process.env.ComSpec || "cmd.exe", [
       "/d",
@@ -367,7 +369,6 @@ try {
   }
   if (fixture.cue !== undefined) {
     assert.equal(detail.data.cue_state, fixture.cue, "finished processing settled the cue");
-    if (fixture.cue !== "available") {
       const needsCues = await api(
         `/functions/v1/library-api/v1/items?${
           new URLSearchParams({ limit: "50", needs_cues: "true" })
@@ -379,7 +380,6 @@ try {
         needsCues.data.items.some((item) => item.id === detail.data.id),
         "the item is listed by the needs-cues search filter",
       );
-    }
   }
   console.log(
     "PASS device UI -> real Auth session -> Edge API -> PostgreSQL -> reload",
@@ -388,10 +388,14 @@ try {
     "Google Credential Manager/provider exchange remains a separate verification.",
   );
 } finally {
-  if (userId) {
-    const deleted = await api(`/auth/v1/admin/users/${userId}`, {
-      method: "DELETE",
-    });
-    assert.equal(deleted.status, 200, "remove only this runner fixture user");
+  try {
+    if (userId) {
+      const deleted = await api(`/auth/v1/admin/users/${userId}`, {
+        method: "DELETE",
+      });
+      assert.equal(deleted.status, 200, "remove only this runner fixture user");
+    }
+  } finally {
+    if (debugApkReplaced) restoreDefaultDebugApk();
   }
 }

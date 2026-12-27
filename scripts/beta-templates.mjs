@@ -6,8 +6,9 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { isInsideWorktree } from "./backup-format.mjs";
 import { CAPTURE_HEADERS, RETRIEVAL_TASK_HEADERS } from "./beta-acceptance.mjs";
 
 class BetaTemplatesError extends Error {
@@ -36,15 +37,7 @@ function outputDirectory(args) {
     throw new BetaTemplatesError("BETA_TEMPLATES_OUTPUT_DIRECTORY_INVALID");
   }
 
-  const repository = realpathSync(
-    fileURLToPath(new URL("../", import.meta.url)),
-  );
-  const fromRepository = relative(repository, directory);
-  if (
-    fromRepository === "" ||
-    (!isAbsolute(fromRepository) && fromRepository !== ".." &&
-      !fromRepository.startsWith(`..${sep}`))
-  ) {
+  if (isInsideWorktree(directory)) {
     throw new BetaTemplatesError(
       "BETA_TEMPLATES_OUTPUT_DIRECTORY_IN_REPOSITORY",
     );

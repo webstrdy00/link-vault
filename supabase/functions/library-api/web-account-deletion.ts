@@ -1,17 +1,16 @@
 import { decodeJwt } from "jose";
 import {
   type AccountDeletionNonceDeriver,
-  type AccountDeletionRpcResult,
+  base64Url,
   createProductionGoogleIdTokenVerifier,
   GoogleIdTokenVerificationUnavailableError,
   type GoogleIdTokenVerifier,
   MAX_ACCOUNT_DELETE_BODY_BYTES,
   parseAccountDeletionBody,
 } from "./account-deletion.ts";
+import { isUuid, type RpcResult, sha256Hex } from "./shared.ts";
 
 export const WEB_ACCOUNT_ORIGIN = "https://linkfilebox.com";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const NONCE = /^[A-Za-z0-9_-]{43}$/;
 const encoder = new TextEncoder();
 const ALLOWED_HEADERS = ["content-type", "x-request-id", "apikey"];
 export type WebAccountPurpose = "delete" | "status";
@@ -23,7 +22,7 @@ export interface WebAccountGateway {
   rpc(
     name: WebAccountRpcName,
     args: Record<string, unknown>,
-  ): Promise<AccountDeletionRpcResult>;
+  ): Promise<RpcResult>;
 }
 interface WebReply {
   http_status: number;
@@ -113,17 +112,16 @@ export class WebAccountDeletionService {
     requestId: string,
   ): Promise<WebReply> {
     const nonce = await this.nonces[purpose].derive(requestId, requestId);
-    if (!NONCE.test(nonce)) throw unavailable();
     const result = await this.call("library_web_account_challenge", {
       p_request_id: requestId,
       p_purpose: purpose,
-      p_nonce_hash: await sha256(nonce),
+      p_nonce_hash: await sha256Hex(nonce),
     });
     if (
       result.http_status !== 201 ||
       !exactKeys(result, ["http_status", "challenge_id", "expires_at"]) ||
       typeof result.challenge_id !== "string" ||
-      !UUID.test(result.challenge_id) || !timestamp(result.expires_at)
+      !isUuid(result.challenge_id) || !timestamp(result.expires_at)
     ) {
       throw unavailable();
     }
@@ -144,7 +142,7 @@ export class WebAccountDeletionService {
       );
     }
     // Digest the token, never persist it. The purpose prevents cross-endpoint replay.
-    const requestHash = await sha256(JSON.stringify({
+    const requestHash = await sha256Hex(JSON.stringify({
       purpose,
       challenge_id: body.challenge_id.toLowerCase(),
       google_id_token: body.google_id_token,
@@ -184,20 +182,11 @@ export class WebAccountDeletionService {
         "The Google identity proof is invalid. Obtain a fresh proof.",
       );
     }
-    if (
-      !NONCE.test(proof.nonce) || !/^[\x21-\x7e]{1,255}$/.test(proof.subject)
-    ) {
-      throw new WebAccountError(
-        401,
-        "GOOGLE_PROOF_INVALID",
-        "The Google identity proof is invalid. Obtain a fresh proof.",
-      );
-    }
     return validateProofReply(
       await this.call("library_web_account_finish", {
         ...args,
         p_google_subject: proof.subject,
-        p_nonce_hash: await sha256(proof.nonce),
+        p_nonce_hash: await sha256Hex(proof.nonce),
       }),
       purpose,
     );
@@ -278,8 +267,7 @@ export function createWebAccountNonceDerivers(
             encoder.encode(requestId),
           ),
         );
-        return btoa(String.fromCharCode(...signature)).replaceAll("+", "-")
-          .replaceAll("/", "_").replace(/=+$/, "");
+        return base64Url(signature);
       },
     };
   }
@@ -296,7 +284,7 @@ export function createWebAccountDeletionHandler(
   return async (request: Request): Promise<Response> => {
     const approved = request.headers.get("origin") === WEB_ACCOUNT_ORIGIN;
     const givenId = request.headers.get("x-request-id");
-    const requestId = givenId !== null && UUID.test(givenId)
+    const requestId = givenId !== null && isUuid(givenId)
       ? givenId.toLowerCase()
       : crypto.randomUUID();
     const headers = new Headers({
@@ -330,7 +318,6 @@ export function createWebAccountDeletionHandler(
         : url.pathname;
       const action = path.slice("/library-api/v1/web-account/".length);
       if (
-        !isWebAccountDeletionPath(url.pathname) ||
         !["challenge", "delete", "status"].includes(action)
       ) {
         throw new WebAccountError(404, "NOT_FOUND", "Route not found.");
@@ -361,7 +348,7 @@ export function createWebAccountDeletionHandler(
           "Only POST is allowed.",
         );
       }
-      if (givenId === null || !UUID.test(givenId)) {
+      if (givenId === null || !isUuid(givenId)) {
         throw invalid("X-Request-Id must be a UUID.");
       }
       // Browser credentials never participate in authorization, including accidental cookies.
@@ -550,12 +537,4 @@ function unavailable(): WebAccountError {
     RPC_ERRORS.DEPENDENCY_UNAVAILABLE[1],
     true,
   );
-}
-async function sha256(value: string): Promise<string> {
-  return Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", encoder.encode(value)),
-    ),
-    (v) => v.toString(16).padStart(2, "0"),
-  ).join("");
 }

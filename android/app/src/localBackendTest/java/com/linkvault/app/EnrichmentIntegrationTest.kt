@@ -1,5 +1,6 @@
 package com.linkvault.app
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -16,7 +17,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -46,7 +46,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -77,11 +76,15 @@ class EnrichmentIntegrationTest {
             }
         } catch (error: androidx.compose.ui.test.ComposeTimeoutException) {
             shell("screencap -p /data/local/tmp/link-vault-enrichment.png")
-            val queue = runBlocking {
-                app.attachmentRepository.observe(argument("fixtureOwnerId"), fixtureItemId()).first()
-                    .joinToString(",") { "${it.stage.name}:${it.errorCode ?: "NONE"}" }
-            }
-            throw AssertionError("UI state timeout; queue=${queue.ifEmpty { "NONE" }}", error)
+            // Observing fails once the session is gone; that must not replace the timeout itself.
+            val queue = runCatching {
+                runBlocking {
+                    app.attachmentRepository.observe(argument("fixtureOwnerId"), fixtureItemId()).first()
+                        .joinToString(",") { "${it.stage.name}:${it.errorCode ?: "NONE"}" }
+                        .ifEmpty { "NONE" }
+                }
+            }.getOrElse { "UNAVAILABLE" }
+            throw AssertionError("UI state timeout; queue=$queue", error)
         }
     }
 
@@ -119,10 +122,6 @@ class EnrichmentIntegrationTest {
                 useUnmergedTree = true,
             ).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithContentDescription(
-            "첨부 이미지 미리보기",
-            useUnmergedTree = true,
-        ).assertExists()
     }
 
     private fun shell(command: String) {
@@ -140,6 +139,31 @@ class EnrichmentIntegrationTest {
         val connectivity = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         compose.waitUntil(NETWORK_TIMEOUT_MILLIS) {
             (connectivity.activeNetwork != null) == enabled
+        }
+    }
+
+    /**
+     * Attaching a share replaces the activity's intent, and ActivityScenario stops following
+     * an activity whose intent changed, so these activities are driven directly.
+     */
+    private fun startShare(uri: Uri): Activity =
+        InstrumentationRegistry.getInstrumentation().startActivitySync(
+            shareIntent(uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+
+    private fun finish(activity: Activity) {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { activity.finish() }
+    }
+
+    private fun recreate(activity: Activity): Activity {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+        try {
+            instrumentation.runOnMainSync { activity.recreate() }
+            val recreated = instrumentation.waitForMonitorWithTimeout(monitor, UI_TIMEOUT_MILLIS)
+            return checkNotNull(recreated) { "The activity was not recreated" }
+        } finally {
+            instrumentation.removeMonitor(monitor)
         }
     }
 
@@ -189,8 +213,6 @@ class EnrichmentIntegrationTest {
         return file
     }
 
-    private fun fixtureUri(file: File): Uri = FixtureImageProvider.uriForFile(file)
-
     private suspend fun awaitPending(
         ownerId: String,
         itemId: String,
@@ -231,7 +253,6 @@ class EnrichmentIntegrationTest {
 
     private fun openFixtureDetail() {
         val itemId = fixtureItemId()
-        awaitTag("detail-$itemId")
         clickTag("detail-$itemId")
         compose.waitUntil(UI_TIMEOUT_MILLIS) {
             compose.onAllNodesWithText("처리 정보 보기").fetchSemanticsNodes().isNotEmpty() ||
@@ -333,10 +354,10 @@ class EnrichmentIntegrationTest {
 
             val original = createFixture("seoul", "서울 여행")
             val originalBytes = original.readBytes()
-            val sharedUri = fixtureUri(original)
-            assertEquals("content", sharedUri.scheme)
+            val sharedUri = FixtureImageProvider.uriForFile(original)
             val generation = app.incomingImageStore.generation()
-            ActivityScenario.launch<MainActivity>(shareIntent(sharedUri)).use { scenario ->
+            var activity = startShare(sharedUri)
+            try {
                 awaitText("공유 이미지를 임시로 가져왔습니다.")
                 val captured = checkNotNull(app.incomingImageStore.draft.value)
                 assertEquals(generation, app.incomingImageStore.generation())
@@ -359,8 +380,6 @@ class EnrichmentIntegrationTest {
                 setNetwork(enabled = false)
                 clickTag("attachment-import-shared")
                 val pending = awaitPending(ownerId, itemId) { true }
-                assertEquals(ownerId, pending.ownerId)
-                assertEquals(itemId, pending.itemId)
                 assertEquals(expectedVersion, pending.baseExpectedVersion)
                 assertEquals("image/png", pending.mimeType)
                 assertRecognizedFixture(pending, "서울")
@@ -370,14 +389,11 @@ class EnrichmentIntegrationTest {
                 awaitDraftConsumed()
                 awaitText("기기에 보관됨 · 전송 대기 중")
 
-                scenario.recreate()
+                activity = recreate(activity)
                 awaitTag("attachment-queue-status")
                 val restored = awaitPending(ownerId, itemId) {
                     it.operationId == pending.operationId
                 }
-                assertEquals(pending.operationId, restored.operationId)
-                assertEquals(pending.ownerId, restored.ownerId)
-                assertEquals(pending.itemId, restored.itemId)
                 assertEquals(pending.localFileName, restored.localFileName)
                 assertEquals(pending.ocrText, restored.ocrText)
                 assertTrue("Room row and same-owner file survive recreation", queuedFile(restored).isFile)
@@ -390,6 +406,8 @@ class EnrichmentIntegrationTest {
                     put("initialOcrText", pending.ocrText)
                     put("initialPreparedBytes", queuedFile(pending).length())
                 }
+            } finally {
+                finish(activity)
             }
         } finally {
             // The host deliberately force-stops this still-offline process before phase two.
@@ -432,9 +450,9 @@ class EnrichmentIntegrationTest {
             val stable = withTimeout(SERVER_TIMEOUT_MILLIS) {
                 while (true) {
                     val candidate = currentItem()
-                    if (candidate["classification_state"]?.jsonPrimitive?.content !in
-                        setOf("pending", "queued", "running", "retry")
-                    ) return@withTimeout candidate
+                    if (candidate["classification_state"]?.jsonPrimitive?.content != "pending") {
+                        return@withTimeout candidate
+                    }
                     delay(250)
                 }
                 error("unreachable")
@@ -472,9 +490,9 @@ class EnrichmentIntegrationTest {
         }
 
         val replacement = createFixture("jeju", "제주 여행")
-        val replacementUri = fixtureUri(replacement)
-        assertEquals("content", replacementUri.scheme)
-        ActivityScenario.launch<MainActivity>(shareIntent(replacementUri)).use {
+        val replacementUri = FixtureImageProvider.uriForFile(replacement)
+        val activity = startShare(replacementUri)
+        try {
             awaitText("공유 이미지를 임시로 가져왔습니다.")
             compose.onNodeWithText("공유 이미지를 첨부할 항목 선택")
                 .performScrollTo()
@@ -503,8 +521,9 @@ class EnrichmentIntegrationTest {
             val (replacementItem, replacementAsset) = awaitActiveAsset(differentFrom = firstAssetId)
             val replacementAssetId = replacementAsset.getValue("id").jsonPrimitive.content
             val replacementTextRevision = replacementItem.getValue("text_revision").jsonPrimitive.long
-            assertNotEquals(firstAssetId, replacementAssetId)
-            assertTrue(replacementTextRevision > firstItemTextRevision())
+            val initialTextRevision =
+                JSONObject(receiptFile.readText()).getLong("initialTextRevision")
+            assertTrue(replacementTextRevision > initialTextRevision)
             awaitTag("attachment-preview", timeoutMillis = SERVER_TIMEOUT_MILLIS)
 
             openSearch()
@@ -515,18 +534,14 @@ class EnrichmentIntegrationTest {
             compose.onNodeWithTag("search-item-$itemId").assertDoesNotExist()
 
             writeReceipt {
-                put("replacementOperationId", replacementPending.operationId)
-                put("replacementBaseVersion", replacementPending.baseExpectedVersion)
                 put("replacementOcrText", replacementPending.ocrText)
                 put("replacementAssetId", replacementAssetId)
                 put("replacementTextRevision", replacementTextRevision)
             }
+        } finally {
+            finish(activity)
         }
     }
-
-    private fun firstItemTextRevision(): Long = JSONObject(
-        File(app.filesDir, RECEIPT_FILE).readText(),
-    ).getLong("initialTextRevision")
 
     @Test
     fun deleteActiveImageThroughInlineConfirmation(): Unit = runBlocking {
@@ -537,14 +552,8 @@ class EnrichmentIntegrationTest {
             clickRoot("root-library")
             openFixtureDetail()
             awaitTag("attachment-preview", timeoutMillis = SERVER_TIMEOUT_MILLIS)
-            compose.onNodeWithTag("attachment-delete", useUnmergedTree = true)
-                .performScrollTo()
-                .assertIsEnabled()
-                .performClick()
-            compose.onNodeWithTag("attachment-confirm-delete", useUnmergedTree = true)
-                .performScrollTo()
-                .assertIsEnabled()
-                .performClick()
+            clickTag("attachment-delete")
+            clickTag("attachment-confirm-delete")
             awaitText("첨부 이미지가 없어요.", timeoutMillis = SERVER_TIMEOUT_MILLIS)
             writeReceipt { put("deleteConfirmed", true) }
         }

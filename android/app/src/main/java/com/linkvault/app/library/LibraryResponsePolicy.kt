@@ -21,7 +21,6 @@ internal class LibraryEditRequestOwnershipRegistry {
     val revision: StateFlow<Long> = mutableRevision.asStateFlow()
 
     fun acquire(ownerId: String, requestId: String, viewModelToken: String) {
-        require(ownerId.isNotBlank() && requestId.isNotBlank() && viewModelToken.isNotBlank())
         synchronized(lock) {
             val changed = ownersByRequest
                 .getOrPut(RequestKey(ownerId, requestId)) { mutableSetOf() }
@@ -67,9 +66,7 @@ internal fun shouldApplyLibraryEditReceipt(
     ownedRequestId: String?,
     ownedItemId: String?,
 ): Boolean =
-    receiptRequestId.isNotBlank() &&
         receiptRequestId == ownedRequestId &&
-        receiptItemId != null &&
         receiptItemId == ownedItemId
 
 internal fun shouldAcknowledgeLibraryEditReceipt(
@@ -94,7 +91,6 @@ internal fun shouldPublishLibraryDetail(
 ): Boolean {
     val candidateVersion = candidate.version ?: return false
     if (
-        requestedItemId.isBlank() ||
         candidate.itemId != requestedItemId ||
         candidateVersion <= 0
     ) {
@@ -104,6 +100,5 @@ internal fun shouldPublishLibraryDetail(
         .asSequence()
         .filter { it.itemId == requestedItemId }
         .mapNotNull(LibraryDetailVersion::version)
-        .filter { it > 0 }
         .all { candidateVersion >= it }
 }

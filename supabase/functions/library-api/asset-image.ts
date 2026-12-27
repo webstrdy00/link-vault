@@ -180,7 +180,6 @@ function inspectJpeg(bytes: Uint8Array): InspectedImage {
     }
     if (
       marker === 0xd8 ||
-      marker === 0x00 ||
       (marker >= 0xd0 && marker <= 0xd7)
     ) {
       throw new AssetImageError("INVALID_IMAGE");
@@ -357,7 +356,6 @@ function inspectWebp(bytes: Uint8Array): InspectedImage {
     if (type === "VP8X") {
       if (
         cursor !== 12 ||
-        extended ||
         length !== 10 ||
         (bytes[dataStart] & 0xc1) !== 0 ||
         bytes[dataStart + 1] !== 0 ||
@@ -370,22 +368,13 @@ function inspectWebp(bytes: Uint8Array): InspectedImage {
       animated ||= (bytes[dataStart] & 0x02) !== 0;
       width = readU24Le(bytes, dataStart + 4) + 1;
       height = readU24Le(bytes, dataStart + 7) + 1;
-    } else if (type === "VP8 ") {
+    } else if (type === "VP8 " || type === "VP8L") {
       if (sawImagePayload) {
         throw new AssetImageError("INVALID_IMAGE");
       }
-      const dimensions = inspectVp8Dimensions(bytes, dataStart, length);
-      if (extended) {
-        requireMatchingDimensions(width, height, dimensions);
-      } else {
-        ({ width, height } = dimensions);
-      }
-      sawImagePayload = true;
-    } else if (type === "VP8L") {
-      if (sawImagePayload) {
-        throw new AssetImageError("INVALID_IMAGE");
-      }
-      const dimensions = inspectVp8lDimensions(bytes, dataStart, length);
+      const dimensions = type === "VP8 "
+        ? inspectVp8Dimensions(bytes, dataStart, length)
+        : inspectVp8lDimensions(bytes, dataStart, length);
       if (extended) {
         requireMatchingDimensions(width, height, dimensions);
       } else {
@@ -405,9 +394,6 @@ function inspectWebp(bytes: Uint8Array): InspectedImage {
   }
 
   if (
-    firstChunk ||
-    width === 0 ||
-    height === 0 ||
     (!animated && !sawImagePayload) ||
     (animated && sawImagePayload)
   ) {
@@ -488,10 +474,7 @@ function fullyDecodePng(bytes: Uint8Array, inspected: InspectedImage): void {
     ) {
       throw new Error("Decoded PNG metadata differs from its IHDR");
     }
-  } catch (error) {
-    if (error instanceof AssetImageError) {
-      throw error;
-    }
+  } catch {
     throw new AssetImageError("INVALID_IMAGE");
   }
 }
@@ -527,6 +510,8 @@ function initializeWebpDecoder(): Promise<void> {
       ) => Promise<void>;
       await initializeModule(module);
     } catch {
+      // The next request retries instead of reusing this rejection.
+      webpInitialization = undefined;
       throw new Error("WebP decoder is unavailable.");
     }
   })();

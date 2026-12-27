@@ -4,6 +4,7 @@ export const API_BASE =
 export const GOOGLE_CLIENT_ID =
   "486032328491-4sv6bg4ukablou6d2btfnhon30e10rsb.apps.googleusercontent.com";
 export const GIS_URL = "https://accounts.google.com/gsi/client";
+export const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000;
 export const RETRY_WINDOW_MS = 5 * 60 * 1000;
 export const MAX_MANUAL_RETRIES = 2;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -61,15 +62,14 @@ export function validConfig(value) {
     value.googleClientId === GOOGLE_CLIENT_ID &&
     publicKey(value.publishableKey);
 }
-function validChallenge(value, purpose, now) {
+function validChallenge(value, purpose) {
   return exact(value, ["challenge_id", "nonce", "expires_at", "purpose"]) &&
     typeof value.challenge_id === "string" && UUID.test(value.challenge_id) &&
     typeof value.nonce === "string" && NONCE.test(value.nonce) &&
     value.purpose === purpose &&
-    timestamp(value.expires_at) && Date.parse(value.expires_at) > now &&
-    Date.parse(value.expires_at) <= now + RETRY_WINDOW_MS + 30000;
+    timestamp(value.expires_at);
 }
-function validStatus(value, now) {
+function validStatus(value) {
   if (
     !exact(value, [
       "state",
@@ -89,8 +89,7 @@ function validStatus(value, now) {
   return value.state === "deleted" && timestamp(value.completed_at) &&
     timestamp(value.status_available_until) &&
     Date.parse(value.completed_at) >= Date.parse(value.requested_at) &&
-    Date.parse(value.status_available_until) > Date.parse(value.completed_at) &&
-    Date.parse(value.status_available_until) > now;
+    Date.parse(value.status_available_until) > Date.parse(value.completed_at);
 }
 function failureMessage(status, purpose) {
   if (status === 401) {
@@ -111,6 +110,8 @@ function failureMessage(status, purpose) {
 }
 
 // Proofs and exact replay bodies stay in this closure, never in observable UI state.
+// The device clock can be wrong, so it only measures elapsed time. The server
+// decides whether a challenge or a retained status has expired.
 export function createAccountDeletionController({
   fetch: fetchRequest,
   clock = Date.now,
@@ -122,22 +123,19 @@ export function createAccountDeletionController({
   let config = null;
   let generation = 0;
   let challenge = null;
+  let challengeDeadline = 0;
   let token = null;
   let pending = null;
   let activeAbort = null;
-  let initialized = null;
   let deleteWasSent = false;
-  const usedRequestIds = new Set();
   const state = {
     phase: "disabled",
     purpose: null,
     consent: false,
     generation,
-    expiresAt: null,
     message: MESSAGES.disabled,
     error: false,
     result: null,
-    canRetry: false,
   };
   function snapshot() {
     return { ...state, result: state.result ? { ...state.result } : null };
@@ -159,21 +157,8 @@ export function createAccountDeletionController({
       phase: "error",
       error: true,
       message,
-      expiresAt: null,
-      canRetry: false,
       result: null,
     });
-  }
-  function nextId() {
-    const value = uuid();
-    if (typeof value !== "string" || !UUID.test(value)) {
-      throw new Error("Invalid request ID.");
-    }
-    if (usedRequestIds.has(value.toLowerCase())) {
-      throw new Error("Request IDs must be fresh.");
-    }
-    usedRequestIds.add(value.toLowerCase());
-    return value;
   }
   async function request(url, init) {
     const abort = new AbortController();
@@ -202,9 +187,6 @@ export function createAccountDeletionController({
     }
   }
   function post(action, requestId, body) {
-    if (origin !== APPROVED_ORIGIN || !config) {
-      throw new Error("Web requests disabled.");
-    }
     return request(`${config.apiBase}/${action}`, {
       method: "POST",
       credentials: "omit",
@@ -222,7 +204,7 @@ export function createAccountDeletionController({
   function expire() {
     if (
       (state.phase === "authenticating" || state.phase === "proof") &&
-      challenge && clock() >= Date.parse(challenge.expires_at)
+      challenge && clock() >= challengeDeadline
     ) {
       generation++;
       finishError(MESSAGES.expired);
@@ -236,42 +218,37 @@ export function createAccountDeletionController({
     }
     return snapshot();
   }
-  function initialize() {
-    if (initialized) return initialized;
-    initialized = (async () => {
-      if (origin !== APPROVED_ORIGIN) {
-        update({ message: MESSAGES.origin, error: true });
-        return false;
-      }
-      update({
-        phase: "loading",
-        message: "공개 웹 설정을 확인하고 있습니다.",
+  async function initialize() {
+    if (origin !== APPROVED_ORIGIN) {
+      update({ message: MESSAGES.origin, error: true });
+      return false;
+    }
+    update({
+      phase: "loading",
+      message: "공개 웹 설정을 확인하고 있습니다.",
+    });
+    try {
+      const reply = await request("/account-deletion/config.json", {
+        method: "GET",
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
       });
-      try {
-        const reply = await request("/account-deletion/config.json", {
-          method: "GET",
-          credentials: "omit",
-          cache: "no-store",
-          redirect: "error",
-          referrerPolicy: "no-referrer",
-        });
-        if (reply.status !== 200 || !validConfig(reply.data)) {
-          throw new Error("Invalid public configuration.");
-        }
-        config = { ...reply.data };
-        update({ phase: "idle", message: MESSAGES.idle, error: false });
-        return true;
-      } catch {
-        config = null;
-        update({ phase: "disabled", message: MESSAGES.disabled, error: true });
-        return false;
+      if (reply.status !== 200 || !validConfig(reply.data)) {
+        throw new Error("Invalid public configuration.");
       }
-    })();
-    return initialized;
+      config = { ...reply.data };
+      update({ phase: "idle", message: MESSAGES.idle, error: false });
+      return true;
+    } catch {
+      config = null;
+      update({ phase: "disabled", message: MESSAGES.disabled, error: true });
+      return false;
+    }
   }
   async function start(purpose) {
     if (
-      !config || !["delete", "status"].includes(purpose) ||
       !["idle", "error", "result"].includes(state.phase) ||
       (purpose === "delete" && !state.consent)
     ) return false;
@@ -282,27 +259,30 @@ export function createAccountDeletionController({
       phase: "challenging",
       purpose,
       result: null,
-      expiresAt: null,
-      canRetry: false,
       error: false,
       message: "본인 확인 요청을 준비하고 있습니다.",
     });
     try {
-      const id = nextId();
+      const id = uuid();
+      const deadline = clock() + CHALLENGE_LIFETIME_MS;
       const reply = await post("challenge", id, JSON.stringify({ purpose }));
       if (current !== generation) return false;
       if (reply.status !== 201) {
         finishError(failureMessage(reply.status, purpose));
         return false;
       }
-      if (!validChallenge(reply.data, purpose, clock())) {
+      if (!validChallenge(reply.data, purpose)) {
         finishError(MESSAGES.malformed);
         return false;
       }
+      if (clock() >= deadline) {
+        finishError(MESSAGES.expired);
+        return false;
+      }
       challenge = { ...reply.data };
+      challengeDeadline = deadline;
       update({
         phase: "authenticating",
-        expiresAt: challenge.expires_at,
         message: purpose === "delete"
           ? "삭제 요청용 Google 버튼을 눌러 삭제할 기존 Google 계정을 직접 선택하세요. 아직 삭제 요청을 보내지 않았습니다."
           : "진행 상태 조회용 Google 버튼을 눌러 기존 Google 계정을 직접 선택하세요. 계정을 삭제하거나 가입하지 않습니다.",
@@ -348,7 +328,6 @@ export function createAccountDeletionController({
     update({
       phase: "sending",
       error: false,
-      canRetry: false,
       message: state.purpose === "delete"
         ? "삭제 요청을 전송하고 있습니다. 완료를 뜻하지 않습니다."
         : "인증된 진행 상태를 조회하고 있습니다.",
@@ -359,14 +338,13 @@ export function createAccountDeletionController({
       const valid = sent.purpose === "delete"
         ? reply.status === 202 && exact(reply.data, ["state"]) &&
           reply.data.state === "deleting"
-        : reply.status === 200 && validStatus(reply.data, clock());
+        : reply.status === 200 && validStatus(reply.data);
       if (valid) {
         const result = { ...reply.data };
         wipe();
         update({
           phase: "result",
           result,
-          expiresAt: null,
           consent: false,
           message: result.state === "deleting"
             ? "삭제 요청이 접수되어 처리 중입니다. 아직 삭제 완료가 아닙니다. 새 Google 인증으로 진행 상태를 다시 조회할 수 있습니다."
@@ -402,9 +380,7 @@ export function createAccountDeletionController({
     }
     update({
       phase: "ambiguous",
-      expiresAt: null,
       error: true,
-      canRetry: true,
       result: null,
       message: MESSAGES.ambiguous,
     });
@@ -416,7 +392,7 @@ export function createAccountDeletionController({
       (state.purpose === "delete" && !state.consent)
     ) return false;
     try {
-      const id = nextId();
+      const id = uuid();
       pending = {
         id,
         purpose: state.purpose,
@@ -439,7 +415,7 @@ export function createAccountDeletionController({
   async function retry() {
     expire();
     if (
-      state.phase !== "ambiguous" || !pending || !state.canRetry ||
+      state.phase !== "ambiguous" || !pending ||
       (pending.purpose === "delete" && !state.consent)
     ) return false;
     pending.retries++;
@@ -456,9 +432,7 @@ export function createAccountDeletionController({
       phase: "idle",
       purpose: null,
       consent: false,
-      expiresAt: null,
       result: null,
-      canRetry: false,
       error: false,
       message: sent
         ? "인증 정보를 지웠습니다. 이미 전송한 요청은 철회되지 않습니다. 새 Google 인증으로 진행 상태를 조회하세요."
@@ -545,7 +519,6 @@ function loadGoogleButton() {
 
 function mountAccountDeletion() {
   const root = document.getElementById("web-account");
-  if (!root) return;
   const element = (id) => document.getElementById(`account-${id}`);
   const consent = element("consent");
   const startDelete = element("start-delete");
@@ -555,7 +528,6 @@ function mountAccountDeletion() {
   const cancel = element("cancel");
   const area = element("google-area");
   const button = element("google-button");
-  let googleGeneration = null;
   const controller = createAccountDeletionController({
     fetch: globalThis.fetch.bind(globalThis),
     origin: globalThis.location.origin,
@@ -573,7 +545,7 @@ function mountAccountDeletion() {
       send.hidden = state.phase !== "proof" || state.purpose !== "delete";
       send.disabled = send.hidden || !state.consent;
       retry.hidden = state.phase !== "ambiguous";
-      retry.disabled = !state.canRetry ||
+      retry.disabled = retry.hidden ||
         (state.purpose === "delete" && !state.consent);
       cancel.hidden = ![
         "challenging",
@@ -585,7 +557,6 @@ function mountAccountDeletion() {
       area.hidden = state.phase !== "authenticating";
       if (area.hidden) {
         button.replaceChildren();
-        googleGeneration = null;
       }
       const message = element("message");
       message.textContent = state.message;
@@ -625,7 +596,6 @@ function mountAccountDeletion() {
   async function start(purpose) {
     if (!await controller.start(purpose)) return;
     const current = controller.getState().generation;
-    googleGeneration = current;
     element("google-purpose").textContent = purpose === "delete"
       ? "삭제 요청을 위한 Google 본인 확인 (인증 후 최종 전송 필요)"
       : "진행 상태 조회를 위한 Google 본인 확인 (삭제 요청 아님)";
@@ -633,8 +603,7 @@ function mountAccountDeletion() {
       const googleId = await loadGoogleButton();
       const state = controller.expire();
       if (
-        state.generation !== current || state.phase !== "authenticating" ||
-        googleGeneration !== current
+        state.generation !== current || state.phase !== "authenticating"
       ) return;
       const options = controller.googleOptions((proofState) => {
         if (proofState.purpose === "status") void controller.send();

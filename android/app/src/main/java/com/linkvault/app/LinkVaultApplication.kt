@@ -121,6 +121,19 @@ class LinkVaultApplication : Application() {
         }
     }
 
+    /** A process can outlive the image's 24 hours, so cleaning up at startup is not enough. */
+    fun discardExpiredIncomingImage() {
+        applicationScope.launch {
+            try {
+                incomingImageStore.cleanupExpired()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                mutableDraftError.value = "만료된 임시 입력을 정리하지 못했어요."
+            }
+        }
+    }
+
     fun persistCapture(text: String, selectedUrl: String?) {
         val revision = draftRevision.incrementAndGet()
         applicationScope.launch {

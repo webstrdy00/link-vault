@@ -6,6 +6,13 @@ import {
   jwtVerify,
   type JWTVerifyGetKey,
 } from "jose";
+import {
+  isObject,
+  isUuid,
+  type RpcFailure,
+  type RpcResult,
+  sha256Hex,
+} from "./shared.ts";
 
 const GOOGLE_JWKS_URL = new URL(
   "https://www.googleapis.com/oauth2/v3/certs",
@@ -18,8 +25,6 @@ const GOOGLE_ISSUERS = [
 const GOOGLE_CLOCK_SKEW_SECONDS = 30;
 const NONCE_PURPOSE = "link-vault/account-deletion/nonce/v1";
 const NONCE_KDF_SALT = "link-vault/service-credential-kdf/v1";
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const GOOGLE_SUBJECT_PATTERN = /^[\x21-\x7e]{1,255}$/;
 const RAW_NONCE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -50,13 +55,6 @@ export class AccountDeletionError extends Error {
   }
 }
 
-export class AccountDeletionConfigurationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "AccountDeletionConfigurationError";
-  }
-}
-
 export class GoogleIdTokenVerificationError extends Error {
   constructor() {
     super("The Google identity proof is invalid.");
@@ -69,16 +67,6 @@ export class GoogleIdTokenVerificationUnavailableError extends Error {
     super("Google identity verification is temporarily unavailable.");
     this.name = "GoogleIdTokenVerificationUnavailableError";
   }
-}
-
-export interface AccountDeletionRpcFailure {
-  code?: string;
-  message: string;
-}
-
-export interface AccountDeletionRpcResult {
-  data: unknown;
-  error: AccountDeletionRpcFailure | null;
 }
 
 export interface CreateDeleteChallengeCall {
@@ -106,16 +94,16 @@ export interface AcceptAccountDeletionCall extends ReplayAccountDeletionCall {
 export interface AccountDeletionGateway {
   createDeleteChallenge(
     call: CreateDeleteChallengeCall,
-  ): Promise<AccountDeletionRpcResult>;
+  ): Promise<RpcResult>;
   replayAccountDeletion(
     call: ReplayAccountDeletionCall,
-  ): Promise<AccountDeletionRpcResult>;
+  ): Promise<RpcResult>;
   checkDeleteChallengeBinding(
     call: CheckDeleteChallengeBindingCall,
-  ): Promise<AccountDeletionRpcResult>;
+  ): Promise<RpcResult>;
   acceptAccountDeletion(
     call: AcceptAccountDeletionCall,
-  ): Promise<AccountDeletionRpcResult>;
+  ): Promise<RpcResult>;
 }
 
 export interface SupabaseAuthIdentity {
@@ -187,9 +175,6 @@ export class AccountDeletionService {
     } catch {
       throw dependencyUnavailable();
     }
-    if (!RAW_NONCE_PATTERN.test(nonce)) {
-      throw dependencyUnavailable();
-    }
 
     const nonceHash = await sha256Hex(nonce);
     const data = await callGateway(() =>
@@ -201,7 +186,7 @@ export class AccountDeletionService {
       !hasExactKeys(row, ["http_status", "challenge_id", "expires_at"]) ||
       row.http_status !== 201 ||
       typeof row.challenge_id !== "string" ||
-      !UUID_PATTERN.test(row.challenge_id) ||
+      !isUuid(row.challenge_id) ||
       !isTimestamp(row.expires_at)
     ) {
       throw dependencyUnavailable();
@@ -343,7 +328,7 @@ export function createServiceCredentialNonceDeriver(
   );
   const credentialBytes = encoder.encode(credential);
   if (credentialBytes.byteLength < 32) {
-    throw new AccountDeletionConfigurationError(
+    throw new Error(
       "Service role credential is too short for nonce derivation.",
     );
   }
@@ -401,7 +386,7 @@ export function parseAccountDeletionBody(
     !isObject(value) ||
     !hasExactKeys(value, ["challenge_id", "google_id_token"]) ||
     typeof value.challenge_id !== "string" ||
-    !UUID_PATTERN.test(value.challenge_id) ||
+    !isUuid(value.challenge_id) ||
     typeof value.google_id_token !== "string" ||
     value.google_id_token.length === 0 ||
     encodedLength(value.google_id_token) > MAX_GOOGLE_ID_TOKEN_BYTES
@@ -438,9 +423,6 @@ function createJoseGoogleIdTokenVerifier(
           throw new Error("Invalid token size.");
         }
         const currentDate = now();
-        if (!Number.isFinite(currentDate.getTime())) {
-          throw new Error("Invalid verification clock.");
-        }
         const { payload, protectedHeader } = await jwtVerify(idToken, jwks, {
           algorithms: ["RS256"],
           audience,
@@ -476,15 +458,10 @@ function createJoseGoogleIdTokenVerifier(
 }
 
 function configuredGoogleAudience(): string {
-  let value: string | undefined;
-  try {
-    value = Deno.env.get("GOOGLE_WEB_CLIENT_ID");
-  } catch {
-    throw new AccountDeletionConfigurationError(
-      "GOOGLE_WEB_CLIENT_ID is unavailable.",
-    );
-  }
-  return requireConfigurationValue(value, "GOOGLE_WEB_CLIENT_ID");
+  return requireConfigurationValue(
+    Deno.env.get("GOOGLE_WEB_CLIENT_ID"),
+    "GOOGLE_WEB_CLIENT_ID",
+  );
 }
 
 function requireConfigurationValue(
@@ -492,18 +469,12 @@ function requireConfigurationValue(
   name: string,
 ): string {
   if (value === undefined || value.length === 0 || value !== value.trim()) {
-    throw new AccountDeletionConfigurationError(`${name} is not configured.`);
+    throw new Error(`${name} is not configured.`);
   }
   return value;
 }
 
 function parseBoundedJson(rawBody: string): unknown {
-  if (
-    typeof rawBody !== "string" ||
-    encodedLength(rawBody) > MAX_ACCOUNT_DELETE_BODY_BYTES
-  ) {
-    throw invalidRequest("The request body is too large.");
-  }
   try {
     return JSON.parse(rawBody);
   } catch {
@@ -546,18 +517,12 @@ function validGoogleSubject(value: unknown): string | null {
 }
 
 async function callGateway(
-  operation: () => Promise<AccountDeletionRpcResult>,
+  operation: () => Promise<RpcResult>,
 ): Promise<unknown> {
-  let result: AccountDeletionRpcResult;
+  let result: RpcResult;
   try {
     result = await operation();
   } catch {
-    throw dependencyUnavailable();
-  }
-  if (
-    !isObject(result) || !("data" in result) || !("error" in result) ||
-    (result.error !== null && !isRpcFailure(result.error))
-  ) {
     throw dependencyUnavailable();
   }
   if (result.error !== null) {
@@ -567,16 +532,7 @@ async function callGateway(
 }
 
 function parseReplayState(data: unknown): "deleting" | null {
-  if (data === null) {
-    return null;
-  }
-  if (
-    !isObject(data) || !hasExactKeys(data, ["http_status", "state"]) ||
-    data.http_status !== 202 || data.state !== "deleting"
-  ) {
-    throw dependencyUnavailable();
-  }
-  return data.state;
+  return data === null ? null : parseAcceptedState(data);
 }
 
 function requireValidChallengeBinding(data: unknown): void {
@@ -600,7 +556,7 @@ function parseAcceptedState(data: unknown): "deleting" {
   return data.state;
 }
 
-function mapRpcFailure(error: AccountDeletionRpcFailure): AccountDeletionError {
+function mapRpcFailure(error: RpcFailure): AccountDeletionError {
   if (error.code === "P0001" && error.message === "ACCOUNT_DELETING") {
     return new AccountDeletionError(
       403,
@@ -632,11 +588,6 @@ function mapRpcFailure(error: AccountDeletionRpcFailure): AccountDeletionError {
   return dependencyUnavailable();
 }
 
-function isRpcFailure(value: unknown): value is AccountDeletionRpcFailure {
-  return isObject(value) && typeof value.message === "string" &&
-    (value.code === undefined || typeof value.code === "string");
-}
-
 function invalidRequest(message: string): AccountDeletionError {
   return new AccountDeletionError(400, "INVALID_REQUEST", message);
 }
@@ -651,7 +602,7 @@ function dependencyUnavailable(): AccountDeletionError {
 }
 
 function requireUuid(value: string): string {
-  if (typeof value !== "string" || !UUID_PATTERN.test(value)) {
+  if (typeof value !== "string" || !isUuid(value)) {
     throw invalidRequest("A valid request identity is required.");
   }
   return value.toLowerCase();
@@ -672,23 +623,11 @@ function isTimestamp(value: unknown): value is string {
     Number.isFinite(Date.parse(value));
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function encodedLength(value: string): number {
   return encoder.encode(value).byteLength;
 }
 
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
-  return Array.from(
-    new Uint8Array(digest),
-    (byte) => byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
-function base64Url(bytes: Uint8Array): string {
+export function base64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) {
     binary += String.fromCharCode(byte);

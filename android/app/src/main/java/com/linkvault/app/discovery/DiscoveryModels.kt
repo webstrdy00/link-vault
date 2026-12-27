@@ -1,13 +1,12 @@
 package com.linkvault.app.discovery
 
 import com.linkvault.app.library.LibraryItemSummary
-import com.linkvault.app.library.LibraryListPage
 import com.linkvault.app.library.codePointLength
-import com.linkvault.app.library.parseLibraryListResponse
 import java.nio.charset.StandardCharsets
 import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import kotlinx.serialization.SerialName
@@ -21,7 +20,6 @@ import kotlinx.serialization.json.put
 const val DISCOVERY_QUERY_MAX_CODE_POINTS = 200
 const val DISCOVERY_QUERY_MAX_WORDS = 10
 const val DISCOVERY_PAGE_SIZE = 20
-const val DISCOVERY_PAGE_LIMIT_MAX = 50
 const val DISCOVERY_CATEGORY_NAME_MAX_CODE_POINTS = 30
 const val DISCOVERY_CUSTOM_CATEGORY_LIMIT = 30
 
@@ -51,7 +49,6 @@ data class DiscoveryFilterInput(
 
 enum class DiscoveryFilterField {
     QUERY,
-    CATEGORY,
     DATE_FROM,
     DATE_TO,
     DATE_RANGE,
@@ -78,17 +75,14 @@ data class DiscoveryQuerySnapshot internal constructor(
     val needsCues: Boolean,
     val queryKey: String,
 ) {
-    fun itemsPath(
-        limit: Int = DISCOVERY_PAGE_SIZE,
-        offset: Int = 0,
-    ): String = buildDiscoveryItemsPath(this, limit, offset)
+    fun itemsPath(offset: Int = 0): String =
+        "/items?$queryKey&limit=$DISCOVERY_PAGE_SIZE&offset=$offset"
 }
 
 data class DiscoverySearchToken(
     val ownerId: String,
     val generation: Long,
     val queryKey: String,
-    val offset: Int,
 )
 
 data class DiscoveryRequestToken(
@@ -129,18 +123,6 @@ fun prepareDiscoveryQuery(
             )
         }
     }
-    if (input.categoryId != null && input.unclassified) {
-        issues += DiscoveryFilterIssue(
-            DiscoveryFilterField.CATEGORY,
-            "분류와 미분류 필터는 동시에 선택할 수 없어요.",
-        )
-    }
-    if (input.categoryId?.isBlank() == true) {
-        issues += DiscoveryFilterIssue(
-            DiscoveryFilterField.CATEGORY,
-            "선택한 분류를 다시 확인해 주세요.",
-        )
-    }
 
     val fromDate = parseInputDate(input.dateFrom, DiscoveryFilterField.DATE_FROM, issues)
     val toDate = parseInputDate(input.dateTo, DiscoveryFilterField.DATE_TO, issues)
@@ -152,13 +134,7 @@ fun prepareDiscoveryQuery(
     }
     if (issues.isNotEmpty()) return DiscoveryQueryPreparation.Invalid(issues)
 
-    val fromUtc = try {
-        fromDate?.atStartOfDay(zoneId)?.toInstant()?.toString()
-    } catch (_: DateTimeException) {
-        return DiscoveryQueryPreparation.Invalid(
-            listOf(DiscoveryFilterIssue(DiscoveryFilterField.DATE_FROM, "기기 시간대에서 시작 날짜를 해석하지 못했어요.")),
-        )
-    }
+    val fromUtc = fromDate?.atStartOfDay(zoneId)?.toInstant()?.toString()
     val toExclusiveUtc = try {
         toDate?.plusDays(1)?.atStartOfDay(zoneId)?.toInstant()?.toString()
     } catch (_: DateTimeException) {
@@ -193,30 +169,6 @@ fun prepareDiscoveryQuery(
             queryKey = queryKey,
         ),
     )
-}
-
-fun buildDiscoveryItemsPath(
-    snapshot: DiscoveryQuerySnapshot,
-    limit: Int = DISCOVERY_PAGE_SIZE,
-    offset: Int = 0,
-): String {
-    require(limit in 1..DISCOVERY_PAGE_LIMIT_MAX) {
-        "Page limit must be between 1 and $DISCOVERY_PAGE_LIMIT_MAX."
-    }
-    require(offset >= 0) { "Page offset must not be negative." }
-    val parameters = discoveryQueryParameters(
-        query = snapshot.query,
-        categoryId = snapshot.categoryId,
-        unclassified = snapshot.unclassified,
-        source = snapshot.source,
-        dateFromUtc = snapshot.dateFromUtc,
-        dateToExclusiveUtc = snapshot.dateToExclusiveUtc,
-        aliases = snapshot.aliases,
-        needsCues = snapshot.needsCues,
-    ) + listOf("limit" to limit.toString(), "offset" to offset.toString())
-    return "/items?" + parameters.joinToString("&") { (name, value) ->
-        "${encodeDiscoveryQueryComponent(name)}=${encodeDiscoveryQueryComponent(value)}"
-    }
 }
 
 fun isCurrentDiscoveryResponse(
@@ -305,6 +257,14 @@ private fun discoveryWordCount(value: String): Int {
     return count
 }
 
+/** The picker throws when its initial date falls outside [yearRange]. */
+internal fun datePickerInitialMillis(value: String, yearRange: IntRange): Long? =
+    runCatching { LocalDate.parse(value.trim()) }.getOrNull()
+        ?.takeIf { it.year in yearRange }
+        ?.atStartOfDay(ZoneOffset.UTC)
+        ?.toInstant()
+        ?.toEpochMilli()
+
 private fun parseInputDate(
     value: String,
     field: DiscoveryFilterField,
@@ -352,31 +312,6 @@ data class DiscoveryCategorySnapshot(
     val fetchedAt: Long,
 )
 
-enum class DiscoveryCategorySnapshotProvenance {
-    ROOM_CACHE,
-    IN_MEMORY,
-}
-
-data class DiscoveryCategoryFallback(
-    val snapshot: DiscoveryCategorySnapshot,
-    val provenance: DiscoveryCategorySnapshotProvenance,
-)
-
-internal fun resolveDiscoveryCategoryFallback(
-    cached: DiscoveryCategorySnapshot?,
-    inMemory: DiscoveryCategorySnapshot?,
-): DiscoveryCategoryFallback? = when {
-    cached != null -> DiscoveryCategoryFallback(
-        snapshot = cached,
-        provenance = DiscoveryCategorySnapshotProvenance.ROOM_CACHE,
-    )
-    inMemory != null -> DiscoveryCategoryFallback(
-        snapshot = inMemory,
-        provenance = DiscoveryCategorySnapshotProvenance.IN_MEMORY,
-    )
-    else -> null
-}
-
 @Serializable
 data class DiscoveryAliasExplanation(
     val field: String,
@@ -408,9 +343,6 @@ internal fun validateDiscoveryCategoryName(name: String): DiscoveryCategoryNameI
 internal fun discoveryCategoryPayload(name: String): String = buildJsonObject {
     put("name", name)
 }.toString()
-
-internal fun parseDiscoveryItemsResponse(response: JsonObject): LibraryListPage =
-    parseLibraryListResponse(response)
 
 internal fun parseDiscoveryCategoriesResponse(response: JsonObject): DiscoveryCategoryList {
     val parsed = discoveryJson.decodeFromJsonElement<DiscoveryCategoriesResponse>(response)

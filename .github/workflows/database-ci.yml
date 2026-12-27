@@ -32,6 +32,3 @@ jobs:
         run: npx --no-install supabase start --exclude studio,imgproxy,realtime,logflare,vector,supavisor,edge-runtime
       - name: Execute pgTAP contracts
         run: npm run test:db
-      - name: Remove disposable stack
-        if: always()
-        run: npx --no-install supabase stop --no-backup

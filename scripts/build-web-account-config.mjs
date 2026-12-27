@@ -9,21 +9,13 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { basename, dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   API_BASE,
-  GOOGLE_CLIENT_ID,
   validConfig,
 } from "../website/account-deletion/account-deletion.js";
+import { isInsideWorktree } from "./backup-format.mjs";
 
 class WebAccountConfigError extends Error {
   constructor(code) {
@@ -55,7 +47,7 @@ export function buildWebAccountConfig(environment) {
     publishableKey: environment.SUPABASE_PUBLISHABLE_KEY,
     enabled: true,
   };
-  if (config.googleClientId !== GOOGLE_CLIENT_ID || !validConfig(config)) {
+  if (!validConfig(config)) {
     throw new WebAccountConfigError(
       "WEB_ACCOUNT_CONFIG_NOT_PUBLIC_OR_APPROVED",
     );
@@ -80,15 +72,7 @@ function outputPath(args) {
       "WEB_ACCOUNT_CONFIG_OUTPUT_DIRECTORY_INVALID",
     );
   }
-  const repository = realpathSync(
-    fileURLToPath(new URL("../", import.meta.url)),
-  );
-  const fromRepository = relative(repository, directory);
-  if (
-    fromRepository === "" ||
-    (!isAbsolute(fromRepository) && fromRepository !== ".." &&
-      !fromRepository.startsWith(`..${sep}`))
-  ) {
+  if (isInsideWorktree(directory)) {
     throw new WebAccountConfigError("WEB_ACCOUNT_CONFIG_OUTPUT_IN_REPOSITORY");
   }
   return join(directory, basename(output));

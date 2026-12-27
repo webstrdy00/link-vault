@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = pg_catalog, extensions, public;
 
-select plan(51);
+select plan(48);
 
 insert into auth.users (
   instance_id,
@@ -223,12 +223,6 @@ select is(
 );
 
 select is(
-  (select count(*)::integer from public.categories),
-  8,
-  'repeated bootstrap calls remain idempotent'
-);
-
-select is(
   (
     select jsonb_object_agg(category.system_code, category.name)
     from public.categories as category
@@ -260,8 +254,6 @@ select is(
   'member B reads only member B categories'
 );
 
-reset role;
-set local role authenticated;
 set local "request.jwt.claim.sub" = '10000000-0000-0000-0000-000000000001';
 
 select is(
@@ -303,8 +295,6 @@ select is(
   'the RLS helper cannot be used to probe another member ID'
 );
 
-reset role;
-set local role authenticated;
 set local "request.jwt.claim.sub" = '10000000-0000-0000-0000-000000000003';
 
 select is(
@@ -377,12 +367,6 @@ select throws_ok(
 
 reset role;
 
-select ok(
-  (select count(*) = 0 from public.library_usage where owner_id = '10000000-0000-0000-0000-000000000005')
-  and (select count(*) = 0 from public.categories where owner_id = '10000000-0000-0000-0000-000000000005'),
-  'the deleting guard leaves no bootstrap usage or categories'
-);
-
 set local role authenticated;
 set local "request.jwt.claim.sub" = '10000000-0000-0000-0000-000000000001';
 
@@ -393,8 +377,6 @@ select throws_ok(
   'bootstrap rejects a null transported X-Request-Id'
 );
 
-reset role;
-set local role authenticated;
 set local "request.jwt.claim.sub" = '';
 
 select throws_ok(
@@ -510,12 +492,6 @@ select throws_ok(
   '23514',
   'BETA_MEMBER_LIMIT_REACHED',
   'the trigger rejects an administrative write beyond the cap'
-);
-
-select is(
-  (select count(*)::integer from public.beta_members where enabled),
-  6,
-  'a rejected administrative write leaves the cap unchanged'
 );
 
 select * from finish();

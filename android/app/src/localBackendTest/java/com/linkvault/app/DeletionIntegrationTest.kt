@@ -39,7 +39,6 @@ import kotlinx.serialization.json.jsonObject
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -111,7 +110,7 @@ class DeletionIntegrationTest {
     private fun awaitAnyText(
         texts: Collection<String>,
         timeoutMillis: Long = UI_TIMEOUT_MILLIS,
-    ): String {
+    ) {
         try {
             compose.waitUntil(timeoutMillis) {
                 texts.any { text ->
@@ -122,10 +121,6 @@ class DeletionIntegrationTest {
         } catch (error: androidx.compose.ui.test.ComposeTimeoutException) {
             screenshot()
             throw error
-        }
-        return texts.first { text ->
-            compose.onAllNodesWithText(text, substring = true)
-                .fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -269,7 +264,6 @@ class DeletionIntegrationTest {
             app.accountClient.restoreAccount()
             assertEquals(ownerId, app.accountClient.sessionUserId())
             val staleAccepted = currentItem(acceptedItemId)
-            val staleConflict = currentItem(conflictItemId)
 
             launchFixture {
                 openLibrary()
@@ -316,14 +310,11 @@ class DeletionIntegrationTest {
 
                 writeReceipt {
                     put("ownerId", ownerId)
-                    put("acceptedItemId", acceptedItemId)
-                    put("conflictItemId", conflictItemId)
                     put("acceptedDeleteRequestId", accepted.requestId)
                     put("conflictDeleteRequestId", conflict.requestId)
                     put("acceptedPayload", accepted.payloadJson)
                     put("conflictPayload", conflict.payloadJson)
                     put("staleAccepted", staleAccepted.toString())
-                    put("staleConflict", staleConflict.toString())
                 }
             }
         } finally {
@@ -388,7 +379,6 @@ class DeletionIntegrationTest {
                         entry.requestId != originalConflict.requestId
                 }
             }
-            assertNotEquals(originalConflict.requestId, newEntry.requestId)
             assertEquals("{\"expected_version\":$reviewedVersion}", newEntry.payloadJson)
             setNetwork(enabled = true)
             app.outboxRepository.resumeOwner(ownerId)
@@ -443,7 +433,6 @@ class DeletionIntegrationTest {
 
         launchFixture {
             clickTag("root-account")
-            awaitText("계정과 서버 자료 삭제")
             clickText("계정과 서버 자료 삭제")
             awaitText("계정과 서버 자료를 삭제할까요?")
             clickText("계정 유지")

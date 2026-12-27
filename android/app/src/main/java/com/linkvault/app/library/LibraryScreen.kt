@@ -34,7 +34,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -80,15 +79,18 @@ import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxState
 import com.linkvault.app.ui.CaptureFab
+import com.linkvault.app.ui.LoadingMessage
 import com.linkvault.app.ui.NestedTopBar
+import com.linkvault.app.ui.NoticeBox
 import com.linkvault.app.ui.ScreenTitle
 import com.linkvault.app.ui.SectionTitle
 import com.linkvault.app.ui.StatusMessage
-import java.text.DateFormat
+import com.linkvault.app.ui.WideButton
+import com.linkvault.app.ui.WideOutlinedButton
+import com.linkvault.app.ui.formatCachedAt
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Date
 
 @Composable
 fun LibraryScreen(
@@ -141,19 +143,15 @@ fun LibraryScreen(
     val onBackFromDetail =
         if (initialItemId != null) onBack else libraryViewModel::closeDetail
     var confirmDiscardEdit by rememberSaveable { mutableStateOf(false) }
-    val leaveEdit: () -> Unit = {
-        if (state.edit?.hasUnsavedChanges == true) {
-            confirmDiscardEdit = true
-        } else {
-            libraryViewModel.cancelEdit()
-        }
-    }
+    val backAction = state.backAction()
     val navigateBack: () -> Unit = {
-        when {
-            state.edit != null -> leaveEdit()
-            state.delete != null -> libraryViewModel.cancelDeleteConfirmation()
-            state.detail !is LibraryDetailState.None -> onBackFromDetail()
-            else -> onBack()
+        when (backAction) {
+            LibraryBackAction.CONFIRM_DISCARD_EDIT -> confirmDiscardEdit = true
+            LibraryBackAction.CANCEL_EDIT -> libraryViewModel.cancelEdit()
+            LibraryBackAction.CANCEL_DELETE -> libraryViewModel.cancelDeleteConfirmation()
+            LibraryBackAction.CLOSE_DETAIL -> onBackFromDetail()
+            LibraryBackAction.LEAVE -> onBack()
+            LibraryBackAction.WAIT -> Unit
         }
     }
     BackHandler(
@@ -162,9 +160,6 @@ fun LibraryScreen(
         onBack = navigateBack,
     )
 
-    LaunchedEffect(libraryViewModel, initialUrl, sharedText) {
-        libraryViewModel.updateSharedInput(initialUrl, sharedText)
-    }
     LaunchedEffect(libraryViewModel, state.receiptsAwaitingAcknowledgement) {
         libraryViewModel.acknowledgeSavedReceipts(state.receiptsAwaitingAcknowledgement)
     }
@@ -198,10 +193,12 @@ fun LibraryScreen(
                     title = when {
                         state.edit != null -> "제목·메모 수정"
                         state.detail !is LibraryDetailState.None -> "링크 상세"
+                        initialItemId != null -> "보관함"
                         else -> "링크 저장"
                     },
                     navigationLabel = when {
-                        state.edit != null || state.delete != null -> "상세로 돌아가기"
+                        backAction != LibraryBackAction.CLOSE_DETAIL &&
+                            backAction != LibraryBackAction.LEAVE -> "상세로 돌아가기"
                         initialItemId != null -> "검색 결과로 돌아가기"
                         state.detail !is LibraryDetailState.None -> "보관함 목록으로 돌아가기"
                         saveAccepted -> "보관함으로 돌아가기"
@@ -300,6 +297,8 @@ fun LibraryScreen(
                                         onReconfirmSave = libraryViewModel::reconfirmExpiredSave,
                                         onLoadLatest = libraryViewModel::loadLatestForEdit,
                                         onLoadLatestDelete = libraryViewModel::loadLatestForDelete,
+                                        onOpenItem = (libraryViewModel::openDetail)
+                                            .takeIf { state.detail is LibraryDetailState.None },
                                     )
                                     HorizontalDivider()
                                 }
@@ -310,23 +309,17 @@ fun LibraryScreen(
                             LibraryDetailState.None -> {
                                 if (initialUrl != null) {
                                     section("save-form") {
-                                        val formMatchesInput = state.form.initialUrl == initialUrl &&
-                                            state.form.sharedText == sharedText
-                                        if (formMatchesInput) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                                SaveFormContent(
-                                                    state = state,
-                                                    onTitleChange = libraryViewModel::updateTitle,
-                                                    onNoteChange = libraryViewModel::updateNote,
-                                                    onSave = libraryViewModel::save,
-                                                    onRetrySave = libraryViewModel::retrySave,
-                                                    onEditAfterFailure = libraryViewModel::editAfterSaveFailure,
-                                                    onReconfirmSave = libraryViewModel::reconfirmExpiredSave,
-                                                )
-                                                HorizontalDivider()
-                                            }
-                                        } else {
-                                            LoadingMessage("공유 내용을 준비하고 있어요.")
+                                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                            SaveFormContent(
+                                                state = state,
+                                                onTitleChange = libraryViewModel::updateTitle,
+                                                onNoteChange = libraryViewModel::updateNote,
+                                                onSave = libraryViewModel::save,
+                                                onRetrySave = libraryViewModel::retrySave,
+                                                onEditAfterFailure = libraryViewModel::editAfterSaveFailure,
+                                                onReconfirmSave = libraryViewModel::reconfirmExpiredSave,
+                                            )
+                                            HorizontalDivider()
                                         }
                                     }
                                 }
@@ -361,7 +354,7 @@ fun LibraryScreen(
                                         onEditTitleChange = libraryViewModel::updateEditTitle,
                                         onEditNoteChange = libraryViewModel::updateEditNote,
                                         onSaveEdit = libraryViewModel::saveEdit,
-                                        onCancelEdit = leaveEdit,
+                                        onCancelEdit = navigateBack,
                                         onLoadLatest = libraryViewModel::loadLatestForEdit,
                                         onConfirmAgain = libraryViewModel::confirmEditAgain,
                                         onCancelDelete = libraryViewModel::cancelDeleteConfirmation,
@@ -410,7 +403,6 @@ fun LibraryScreen(
 /** Space kept under the last row so the floating add button never covers it. */
 private val CAPTURE_FAB_CLEARANCE = 96.dp
 
-/** A non-list block of the screen, separated from the next block like the old column spacing. */
 private fun LazyListScope.section(
     key: String,
     content: @Composable () -> Unit,
@@ -764,13 +756,10 @@ internal fun SaveFormContent(
             }
         }
 
-        val showSaveButton = saveStatus is LibrarySaveStatus.Idle ||
-            saveStatus is LibrarySaveStatus.Invalid ||
-            (saveStatus is LibrarySaveStatus.Failed && saveStatus.requestId == null)
-        if (showSaveButton) {
+        if (fieldsEnabled) {
             Button(
                 onClick = onSave,
-                enabled = validationIssues.isEmpty() && saveStatus !is LibrarySaveStatus.Saving,
+                enabled = validationIssues.isEmpty(),
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.small,
             ) {
@@ -790,6 +779,7 @@ private fun OutboxContent(
     onReconfirmSave: (String) -> Unit,
     onLoadLatest: () -> Unit,
     onLoadLatestDelete: () -> Unit,
+    onOpenItem: ((String) -> Unit)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -810,14 +800,14 @@ private fun OutboxContent(
                 ) {
                     Text(
                         text = when {
-                            entry.isItemDeleteForScreen() -> "링크 삭제"
+                            entry.method == "DELETE" -> "링크 삭제"
                             entry.method == "PATCH" -> "제목·메모 수정"
                             else -> "새 링크 보관"
                         },
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(entry.queueMessage())
-                    if (entry.isItemDeleteForScreen() && entry.state != OutboxState.SAVED) {
+                    if (entry.method == "DELETE" && entry.state != OutboxState.SAVED) {
                         Text(
                             text = "삭제가 동기화될 때까지 이 링크가 보일 수 있어요.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -828,110 +818,44 @@ private fun OutboxContent(
                             Text(message, color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    when (entry.state) {
-                        OutboxState.FAILED -> {
-                            Button(
-                                onClick = { onRetry(entry.requestId) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text("다시 시도")
-                            }
-                            OutlinedButton(
-                                onClick = { onDiscard(entry.requestId) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text("변경 취소")
-                            }
-                        }
-
-                        OutboxState.CONFLICT -> {
-                            if (entry.isItemDeleteForScreen() &&
-                                delete?.status?.requestIdForScreen() == entry.requestId
-                            ) {
-                                Button(
-                                    onClick = onLoadLatestDelete,
-                                    enabled = delete?.status !is LibraryDeleteStatus.LoadingLatest,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Text("최신 내용 확인")
-                                }
-                            } else if (entry.method == "PATCH" &&
-                                edit?.status?.requestIdForScreen() == entry.requestId
-                            ) {
-                                Button(
-                                    onClick = onLoadLatest,
-                                    enabled = edit.status !is LibraryEditStatus.LoadingLatest,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Text("최신 내용 확인")
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = { onDiscard(entry.requestId) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text("변경 취소")
-                            }
-                        }
-
-                        OutboxState.EXPIRED -> {
-                            if (entry.method == "POST") {
-                                Button(
-                                    onClick = { onReconfirmSave(entry.requestId) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Text("다시 확인하고 저장")
-                                }
-                            } else if (entry.isItemDeleteForScreen() &&
-                                delete?.status?.requestIdForScreen() == entry.requestId
-                            ) {
-                                Button(
-                                    onClick = onLoadLatestDelete,
-                                    enabled = delete?.status !is LibraryDeleteStatus.LoadingLatest,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Text("최신 내용 확인")
-                                }
-                            } else if (edit?.status?.requestIdForScreen() == entry.requestId) {
-                                Button(
-                                    onClick = onLoadLatest,
-                                    enabled = edit.status !is LibraryEditStatus.LoadingLatest,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Text("최신 내용 확인")
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = { onDiscard(entry.requestId) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.small,
-                            ) {
-                                Text("변경 취소")
-                            }
-                        }
-
-                        OutboxState.PENDING,
-                        OutboxState.RETRY,
-                        OutboxState.WAITING_LOGIN,
-                        -> OutlinedButton(
-                            onClick = { onDiscard(entry.requestId) },
+                    if (onOpenItem != null && entry.method != "POST" &&
+                        (entry.state == OutboxState.CONFLICT || entry.state == OutboxState.EXPIRED)
+                    ) {
+                        Button(
+                            onClick = { onOpenItem(entry.path.removePrefix("/items/")) },
                             modifier = Modifier.fillMaxWidth(),
                             shape = MaterialTheme.shapes.small,
                         ) {
-                            Text("변경 취소")
+                            Text("링크 열어 확인")
                         }
-
-                        OutboxState.RUNNING,
-                        OutboxState.SAVED,
-                        -> Unit
+                    }
+                    if (entry.state == OutboxState.FAILED) {
+                        WideButton("다시 시도", onClick = { onRetry(entry.requestId) })
+                    }
+                    if (entry.state == OutboxState.CONFLICT || entry.state == OutboxState.EXPIRED) {
+                        if (entry.method == "POST") {
+                            if (entry.state == OutboxState.EXPIRED) {
+                                WideButton(
+                                    "다시 확인하고 저장",
+                                    onClick = { onReconfirmSave(entry.requestId) },
+                                )
+                            }
+                        } else if (delete?.status?.requestIdOrNull() == entry.requestId) {
+                            WideButton(
+                                "최신 내용 확인",
+                                onClick = onLoadLatestDelete,
+                                enabled = delete.status is LibraryDeleteStatus.Blocked,
+                            )
+                        } else if (edit?.status?.requestIdOrNull() == entry.requestId) {
+                            WideButton(
+                                "최신 내용 확인",
+                                onClick = onLoadLatest,
+                                enabled = edit.status is LibraryEditStatus.Blocked,
+                            )
+                        }
+                    }
+                    if (entry.state != OutboxState.RUNNING && entry.state != OutboxState.SAVED) {
+                        WideOutlinedButton("변경 취소", onClick = { onDiscard(entry.requestId) })
                     }
                 }
             }
@@ -1152,9 +1076,10 @@ internal fun LibraryItemCard(
                     }
                 }
             }
-            item.processingProblem()?.let { problem ->
+            val problems = processingProblems(item.metadataState, item.ocrState)
+            if (problems.isNotEmpty()) {
                 Text(
-                    text = problem,
+                    text = problems.joinToString(" "),
                     modifier = Modifier.padding(top = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
@@ -1234,9 +1159,7 @@ private fun sourceMonogram(source: String): String {
         "Threads" -> return "Th"
         "Instagram" -> return "Ig"
     }
-    val trimmed = source.trim()
-    if (trimmed.isEmpty()) return ""
-    return String(Character.toChars(trimmed.codePointAt(0))).uppercase()
+    return String(Character.toChars(source.trim().codePointAt(0))).uppercase()
 }
 
 @Composable
@@ -1451,9 +1374,7 @@ private fun DetailContent(
                 fontWeight = FontWeight.Bold,
             )
         }
-        item.note?.takeUnless(String::isBlank)?.let { note ->
-            DetailValue("메모", note)
-        }
+        DetailValueIfPresent("메모", item.note)
         CategorySummary(
             names = item.categoryRefs.mapNotNull { it.name?.takeUnless(String::isBlank) },
         )
@@ -1507,7 +1428,7 @@ private fun DetailContent(
             }
         }
 
-        item.processingProblems().forEach { problem ->
+        processingProblems(item.metadataState, item.ocrState).forEach { problem ->
             Text(
                 text = problem,
                 color = MaterialTheme.colorScheme.error,
@@ -1518,24 +1439,16 @@ private fun DetailContent(
             Text(if (showProcessingDetails) "처리 정보 접기" else "처리 정보 보기")
         }
         if (showProcessingDetails) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.medium,
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "처리 정보",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text("링크 정보 · ${metadataStateLabel(item.metadataState)}")
-                    Text("이미지 글자 · ${ocrStateLabel(item.ocrState)}")
-                    Text("자동 분류 · ${classificationStateLabel(item.classificationState)}")
-                    Text("검색 준비 · ${cueStateLabel(item.cueState)}")
-                }
+            NoticeBox(MaterialTheme.colorScheme.surfaceContainerLow) {
+                Text(
+                    text = "처리 정보",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text("링크 정보 · ${metadataStateLabel(item.metadataState)}")
+                Text("이미지 글자 · ${ocrStateLabel(item.ocrState)}")
+                Text("자동 분류 · ${classificationStateLabel(item.classificationState)}")
+                Text("검색 준비 · ${cueStateLabel(item.cueState)}")
             }
         }
     }
@@ -1546,56 +1459,48 @@ private fun DeleteStatusContent(
     delete: LibraryDeleteUiState,
     onLoadLatest: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
-        shape = MaterialTheme.shapes.medium,
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "링크 삭제",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+    NoticeBox(MaterialTheme.colorScheme.errorContainer) {
+        Text(
+            text = "링크 삭제",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+        )
+        when (val status = delete.status) {
+            LibraryDeleteStatus.Confirming -> Unit
+            LibraryDeleteStatus.Queuing -> LoadingMessage("삭제를 준비하고 있어요.")
+            is LibraryDeleteStatus.Queued -> Text(
+                "삭제를 준비했어요. 연결되면 동기화합니다.",
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
-            when (val status = delete.status) {
-                LibraryDeleteStatus.Confirming -> Unit
-                LibraryDeleteStatus.Queuing -> LoadingMessage("삭제를 준비하고 있어요.")
-                is LibraryDeleteStatus.Queued -> Text(
-                    "삭제를 준비했어요. 연결되면 동기화합니다.",
+            is LibraryDeleteStatus.Failed -> Text(
+                status.message,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            is LibraryDeleteStatus.Blocked -> {
+                Text(
+                    if (status.reason == LibraryBlockReason.VERSION_CONFLICT) {
+                        "다른 변경이 먼저 저장됐어요. 최신 내용을 확인한 뒤 다시 삭제해 주세요."
+                    } else {
+                        "삭제 대기 시간이 지나 최신 내용을 다시 확인해야 해요."
+                    },
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
-                is LibraryDeleteStatus.Failed -> Text(
-                    status.message,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-                is LibraryDeleteStatus.Blocked -> {
-                    Text(
-                        if (status.reason == LibraryDeleteBlockReason.VERSION_CONFLICT) {
-                            "다른 변경이 먼저 저장됐어요. 최신 내용을 확인한 뒤 다시 삭제해 주세요."
-                        } else {
-                            "삭제 대기 시간이 지나 최신 내용을 다시 확인해야 해요."
-                        },
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                    Button(
-                        onClick = onLoadLatest,
-                        modifier = Modifier.fillMaxWidth().testTag("review-item-delete"),
-                        shape = MaterialTheme.shapes.small,
-                    ) {
-                        Text("최신 내용 확인")
-                    }
+                Button(
+                    onClick = onLoadLatest,
+                    modifier = Modifier.fillMaxWidth().testTag("review-item-delete"),
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Text("최신 내용 확인")
                 }
-                is LibraryDeleteStatus.LoadingLatest -> LoadingMessage(
-                    "최신 내용을 확인하고 있어요.",
-                )
-                is LibraryDeleteStatus.ReadyToConfirm -> Unit
             }
-            delete.error?.let { message ->
-                Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
-            }
+            is LibraryDeleteStatus.LoadingLatest -> LoadingMessage(
+                "최신 내용을 확인하고 있어요.",
+            )
+            is LibraryDeleteStatus.ReadyToConfirm -> Unit
+        }
+        delete.error?.let { message ->
+            Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
         }
     }
 }
@@ -1611,153 +1516,143 @@ private fun EditContent(
     onConfirmAgain: () -> Unit,
 ) {
     val issues = remember(edit.form) { validateLibraryEditForm(edit.form) }
-    val canEdit = edit.status is LibraryEditStatus.Idle ||
-        edit.status is LibraryEditStatus.Invalid ||
-        (edit.status is LibraryEditStatus.Failed && edit.status.requestId == null)
+    val canEdit = edit.status.allowsEditing()
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.medium,
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            OutlinedTextField(
-                value = edit.form.title,
-                onValueChange = onTitleChange,
-                enabled = canEdit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("edit-title"),
-                label = { Text("제목 (선택 사항)") },
-                supportingText = {
-                    Text("${edit.form.title.codePointLength()} / $LIBRARY_TITLE_MAX_CODE_POINTS")
-                },
-                isError = issues.any { it.field == LibraryFormField.TITLE },
-                singleLine = true,
-            )
-            OutlinedTextField(
-                value = edit.form.note,
-                onValueChange = onNoteChange,
-                enabled = canEdit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("edit-note"),
-                label = { Text("메모 (선택 사항)") },
-                supportingText = {
-                    Text("${edit.form.note.codePointLength()} / $LIBRARY_NOTE_MAX_CODE_POINTS")
-                },
-                isError = issues.any { it.field == LibraryFormField.NOTE },
-                minLines = 3,
-                maxLines = 7,
-            )
-            issues.forEach { issue ->
-                Text(issue.message, color = MaterialTheme.colorScheme.error)
+    NoticeBox(MaterialTheme.colorScheme.surfaceContainerLow, spacing = 12.dp) {
+        OutlinedTextField(
+            value = edit.form.title,
+            onValueChange = onTitleChange,
+            enabled = canEdit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("edit-title"),
+            label = { Text("제목 (선택 사항)") },
+            supportingText = {
+                Text("${edit.form.title.codePointLength()} / $LIBRARY_TITLE_MAX_CODE_POINTS")
+            },
+            isError = issues.any { it.field == LibraryFormField.TITLE },
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = edit.form.note,
+            onValueChange = onNoteChange,
+            enabled = canEdit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("edit-note"),
+            label = { Text("메모 (선택 사항)") },
+            supportingText = {
+                Text("${edit.form.note.codePointLength()} / $LIBRARY_NOTE_MAX_CODE_POINTS")
+            },
+            isError = issues.any { it.field == LibraryFormField.NOTE },
+            minLines = 3,
+            maxLines = 7,
+        )
+        issues.forEach { issue ->
+            Text(issue.message, color = MaterialTheme.colorScheme.error)
+        }
+
+        when (val status = edit.status) {
+            LibraryEditStatus.Idle -> Unit
+            LibraryEditStatus.Queuing -> LoadingMessage("변경 사항을 저장하고 있어요.")
+            is LibraryEditStatus.Invalid -> status.issues.forEach { issue ->
+                if (issue !in issues) Text(issue.message, color = MaterialTheme.colorScheme.error)
             }
 
-            when (val status = edit.status) {
-                LibraryEditStatus.Idle -> Unit
-                LibraryEditStatus.Queuing -> LoadingMessage("변경 사항을 저장하고 있어요.")
-                is LibraryEditStatus.Invalid -> status.issues.forEach { issue ->
-                    if (issue !in issues) Text(issue.message, color = MaterialTheme.colorScheme.error)
-                }
+            is LibraryEditStatus.Queued -> StatusMessage(
+                text = "변경 사항을 저장했어요. 연결되면 동기화합니다.",
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
 
-                is LibraryEditStatus.Queued -> StatusMessage(
-                    text = "변경 사항을 저장했어요. 연결되면 동기화합니다.",
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
+            is LibraryEditStatus.Failed -> StatusMessage(
+                text = status.message,
+                color = MaterialTheme.colorScheme.error,
+            )
 
-                is LibraryEditStatus.Failed -> StatusMessage(
-                    text = status.message,
+            is LibraryEditStatus.Blocked -> {
+                Text(
+                    text = if (status.reason == LibraryBlockReason.VERSION_CONFLICT) {
+                        "변경 충돌"
+                    } else {
+                        "수정 요청 만료"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.error,
                 )
-
-                is LibraryEditStatus.Blocked -> {
-                    Text(
-                        text = if (status.reason == LibraryEditBlockReason.VERSION_CONFLICT) {
-                            "변경 충돌"
-                        } else {
-                            "수정 요청 만료"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Text(
-                        if (status.reason == LibraryEditBlockReason.VERSION_CONFLICT) {
-                            "다른 변경이 먼저 저장됐어요. 자동으로 덮어쓰지 않습니다."
-                        } else {
-                            "저장 대기 시간이 지나 최신 내용을 먼저 확인해야 해요."
-                        },
-                    )
-                    DraftComparison(edit.form, latest = null)
-                    Button(
-                        onClick = onLoadLatest,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.small,
-                    ) {
-                        Text("최신 내용 확인")
-                    }
-                }
-
-                is LibraryEditStatus.LoadingLatest -> {
-                    DraftComparison(edit.form, latest = null)
-                    LoadingMessage("최신 내용을 불러오고 있어요.")
-                }
-
-                is LibraryEditStatus.ReadyToConfirm -> {
-                    Text(
-                        text = if (status.reason == LibraryEditBlockReason.VERSION_CONFLICT) {
-                            "변경 충돌 비교"
-                        } else {
-                            "변경 사항 다시 확인"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    DraftComparison(edit.form, status.latest)
-                    Text("최신 내용과 비교한 뒤 변경 사항을 다시 저장해 주세요.")
-                    Button(
-                        onClick = onConfirmAgain,
-                        enabled = issues.isEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.small,
-                    ) {
-                        Text("다시 저장")
-                    }
-                }
-
-                is LibraryEditStatus.Saved -> {
-                    StatusMessage(
-                        text = status.message,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-
-            edit.latestError?.let { message ->
-                StatusMessage(message, color = MaterialTheme.colorScheme.error)
-            }
-
-            if (canEdit) {
+                Text(
+                    if (status.reason == LibraryBlockReason.VERSION_CONFLICT) {
+                        "다른 변경이 먼저 저장됐어요. 자동으로 덮어쓰지 않습니다."
+                    } else {
+                        "저장 대기 시간이 지나 최신 내용을 먼저 확인해야 해요."
+                    },
+                )
+                DraftComparison(edit.form, latest = null)
                 Button(
-                    onClick = onSave,
+                    onClick = onLoadLatest,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Text("최신 내용 확인")
+                }
+            }
+
+            is LibraryEditStatus.LoadingLatest -> {
+                DraftComparison(edit.form, latest = null)
+                LoadingMessage("최신 내용을 불러오고 있어요.")
+            }
+
+            is LibraryEditStatus.ReadyToConfirm -> {
+                Text(
+                    text = if (status.reason == LibraryBlockReason.VERSION_CONFLICT) {
+                        "변경 충돌 비교"
+                    } else {
+                        "변경 사항 다시 확인"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                DraftComparison(edit.form, status.latest)
+                Text("최신 내용과 비교한 뒤 변경 사항을 다시 저장해 주세요.")
+                Button(
+                    onClick = onConfirmAgain,
                     enabled = issues.isEmpty(),
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.small,
                 ) {
-                    Text("변경 사항 저장")
+                    Text("다시 저장")
                 }
-                TextButton(
-                    onClick = onCancel,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("수정 취소")
-                }
+            }
+
+            is LibraryEditStatus.Saved -> {
+                StatusMessage(
+                    text = status.message,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        edit.latestError?.let { message ->
+            StatusMessage(message, color = MaterialTheme.colorScheme.error)
+        }
+
+        if (canEdit) {
+            Button(
+                onClick = onSave,
+                enabled = issues.isEmpty(),
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Text("변경 사항 저장")
+            }
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("수정 취소")
             }
         }
     }
@@ -1813,26 +1708,7 @@ private fun CategorySummary(names: List<String>) {
     }
 }
 
-@Composable
-private fun LoadingMessage(message: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        CircularProgressIndicator(modifier = Modifier.size(24.dp))
-        StatusMessage(message)
-    }
-}
-
-private fun LibraryItemSummary.processingProblem(): String? {
-    val problems = buildList {
-        if (metadataState == "failed") add("링크 정보를 가져오지 못했어요.")
-        if (ocrState == "failed") add("이미지에서 글자를 읽지 못했어요.")
-    }
-    return problems.takeIf { it.isNotEmpty() }?.joinToString(" ")
-}
-
-private fun LibraryItemDetail.processingProblems(): List<String> = buildList {
+private fun processingProblems(metadataState: String?, ocrState: String?): List<String> = buildList {
     if (metadataState == "failed") add("링크 정보를 가져오지 못했어요.")
     if (ocrState == "failed") add("이미지에서 글자를 읽지 못했어요.")
 }
@@ -1847,7 +1723,6 @@ private fun metadataStateLabel(state: String?): String = when (state) {
 }
 
 private fun ocrStateLabel(state: String?): String = when (state) {
-    "queued", "running" -> "읽는 중"
     "ready" -> "완료"
     "not_requested" -> "해당 없음"
     "failed" -> "실패"
@@ -1881,7 +1756,7 @@ private fun OutboxState.queueMessage(): String = when (this) {
 }
 
 private fun OutboxEntry.queueMessage(): String {
-    if (!isItemDeleteForScreen()) return state.queueMessage()
+    if (method != "DELETE") return state.queueMessage()
     return when (state) {
         OutboxState.PENDING -> "삭제 동기화 대기 중"
         OutboxState.RUNNING -> "삭제 동기화 중"
@@ -1893,39 +1768,6 @@ private fun OutboxEntry.queueMessage(): String {
         OutboxState.SAVED -> "삭제 완료"
     }
 }
-
-private fun LibraryEditStatus.requestIdForScreen(): String? = when (this) {
-    is LibraryEditStatus.Queued -> requestId
-    is LibraryEditStatus.Failed -> requestId
-    is LibraryEditStatus.Blocked -> requestId
-    is LibraryEditStatus.LoadingLatest -> requestId
-    is LibraryEditStatus.ReadyToConfirm -> requestId
-    LibraryEditStatus.Idle,
-    LibraryEditStatus.Queuing,
-    is LibraryEditStatus.Invalid,
-    is LibraryEditStatus.Saved,
-    -> null
-}
-
-private fun LibraryDeleteStatus.requestIdForScreen(): String? = when (this) {
-    is LibraryDeleteStatus.Queued -> requestId
-    is LibraryDeleteStatus.Failed -> requestId
-    is LibraryDeleteStatus.Blocked -> requestId
-    is LibraryDeleteStatus.LoadingLatest -> requestId
-    is LibraryDeleteStatus.ReadyToConfirm -> requestId
-    LibraryDeleteStatus.Confirming,
-    LibraryDeleteStatus.Queuing,
-    -> null
-}
-
-private fun OutboxEntry.isItemDeleteForScreen(): Boolean {
-    if (method != "DELETE" || !path.startsWith("/items/")) return false
-    val itemId = path.removePrefix("/items/")
-    return itemId.isNotBlank() && '/' !in itemId
-}
-
-private fun formatCachedAt(timestamp: Long): String =
-    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(timestamp))
 
 private fun formatLibraryDate(timestamp: String?): String? = timestamp
     ?.takeUnless(String::isBlank)

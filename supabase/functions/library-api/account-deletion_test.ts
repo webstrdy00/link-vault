@@ -9,7 +9,6 @@ import {
   AccountDeletionError,
   type AccountDeletionGateway,
   type AccountDeletionNonceDeriver,
-  type AccountDeletionRpcResult,
   AccountDeletionService,
   createGoogleIdTokenVerifierForUnitTests,
   createServiceCredentialNonceDeriver,
@@ -21,6 +20,7 @@ import {
   parseAccountDeletionBody,
   parseDeleteChallengeBody,
 } from "./account-deletion.ts";
+import type { RpcResult } from "./shared.ts";
 
 const NOW = new Date("2026-09-15T12:00:00.000Z");
 const NOW_SECONDS = Math.floor(NOW.getTime() / 1000);
@@ -91,11 +91,6 @@ async function signedToken(
     nonce: RAW_NONCE,
     ...overrides,
   };
-  for (const [key, value] of Object.entries(payload)) {
-    if (value === undefined) {
-      delete payload[key];
-    }
-  }
   return await new SignJWT(payload).setProtectedHeader({
     alg: resolved.algorithm,
     kid: resolved.kid,
@@ -116,7 +111,7 @@ class FakeGateway implements AccountDeletionGateway {
     AccountDeletionGateway["acceptAccountDeletion"]
   >[0][] = [];
 
-  createResult: AccountDeletionRpcResult = {
+  createResult: RpcResult = {
     data: {
       http_status: 201,
       challenge_id: CHALLENGE_ID,
@@ -124,26 +119,26 @@ class FakeGateway implements AccountDeletionGateway {
     },
     error: null,
   };
-  replayResults: AccountDeletionRpcResult[] = [{ data: null, error: null }];
-  bindingResult: AccountDeletionRpcResult = {
+  replayResults: RpcResult[] = [{ data: null, error: null }];
+  bindingResult: RpcResult = {
     data: { http_status: 200, state: "valid" },
     error: null,
   };
-  acceptResult: AccountDeletionRpcResult = {
+  acceptResult: RpcResult = {
     data: { http_status: 202, state: "deleting" },
     error: null,
   };
 
   createDeleteChallenge(
     call: Parameters<AccountDeletionGateway["createDeleteChallenge"]>[0],
-  ): Promise<AccountDeletionRpcResult> {
+  ): Promise<RpcResult> {
     this.createCalls.push(call);
     return Promise.resolve(this.createResult);
   }
 
   replayAccountDeletion(
     call: Parameters<AccountDeletionGateway["replayAccountDeletion"]>[0],
-  ): Promise<AccountDeletionRpcResult> {
+  ): Promise<RpcResult> {
     this.replayCalls.push(call);
     const result = this.replayResults.shift();
     assert(result !== undefined, "Unexpected replay call.");
@@ -152,14 +147,14 @@ class FakeGateway implements AccountDeletionGateway {
 
   checkDeleteChallengeBinding(
     call: Parameters<AccountDeletionGateway["checkDeleteChallengeBinding"]>[0],
-  ): Promise<AccountDeletionRpcResult> {
+  ): Promise<RpcResult> {
     this.bindingCalls.push(call);
     return Promise.resolve(this.bindingResult);
   }
 
   acceptAccountDeletion(
     call: Parameters<AccountDeletionGateway["acceptAccountDeletion"]>[0],
-  ): Promise<AccountDeletionRpcResult> {
+  ): Promise<RpcResult> {
     this.acceptCalls.push(call);
     return Promise.resolve(this.acceptResult);
   }
@@ -187,10 +182,9 @@ const fixedNonceDeriver: AccountDeletionNonceDeriver = {
 
 function deletionBody(
   token = "signed.google.id-token",
-  challengeId = CHALLENGE_ID,
 ): string {
   return JSON.stringify({
-    challenge_id: challengeId,
+    challenge_id: CHALLENGE_ID,
     google_id_token: token,
   });
 }

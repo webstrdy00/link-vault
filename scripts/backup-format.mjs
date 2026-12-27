@@ -8,9 +8,11 @@ import {
 import { createReadStream } from "node:fs";
 import { access, link, mkdir, open, rm, stat, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const scrypt = promisify(scryptCallback);
+const REPOSITORY_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const ENCRYPTED_MAGIC = Buffer.from("LVAES001", "ascii");
 const PACKAGE_MAGIC = Buffer.from("LVPACK01", "ascii");
 const TAG_BYTES = 16;
@@ -33,13 +35,15 @@ export const BACKUP_PASSWORD_ENV = "LINK_VAULT_BACKUP_PASSWORD";
 export const BACKUP_KEY_ENV = "LINK_VAULT_BACKUP_KEY_BASE64";
 export const LOCAL_PROJECT_ID = "link-vault";
 
-function fail(code) {
-  const error = new Error(code);
-  error.code = code;
-  throw error;
+export function codedError(code) {
+  return Object.assign(new Error(code), { code });
 }
 
-function exactKeys(value, expected) {
+export function fail(code) {
+  throw codedError(code);
+}
+
+export function exactKeys(value, expected) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const actual = Object.keys(value).sort();
   const wanted = [...expected].sort();
@@ -47,7 +51,7 @@ function exactKeys(value, expected) {
     actual.every((key, index) => key === wanted[index]);
 }
 
-function isUuid(value) {
+export function isUuid(value) {
   return typeof value === "string" && UUID_PATTERN.test(value);
 }
 
@@ -78,7 +82,7 @@ export function validateDatabaseExtensions(extensions) {
   return extensions;
 }
 
-function parseUtc(value, code) {
+export function parseUtc(value, code) {
   const match = typeof value === "string"
     ? /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(value)
     : null;
@@ -103,22 +107,21 @@ export function assertCanonicalPackagePath(value) {
   ) {
     fail("INVALID_PACKAGE_PATH");
   }
-  return value;
 }
 
-export function assertOutsideWorktree(outputPath, worktree = process.cwd()) {
+export function isInsideWorktree(path) {
+  const relation = relative(REPOSITORY_ROOT, path);
+  return relation === "" ||
+    (!relation.startsWith(`..${sep}`) && relation !== ".." &&
+      !isAbsolute(relation));
+}
+
+export function assertOutsideWorktree(outputPath) {
   if (typeof outputPath !== "string" || outputPath.length === 0) {
     fail("OUTPUT_PATH_REQUIRED");
   }
   const absolute = resolve(outputPath);
-  const relation = relative(resolve(worktree), absolute);
-  if (
-    relation === "" ||
-    (!relation.startsWith(`..${sep}`) && relation !== ".." &&
-      !isAbsolute(relation))
-  ) {
-    fail("OUTPUT_MUST_BE_OUTSIDE_WORKTREE");
-  }
+  if (isInsideWorktree(absolute)) fail("OUTPUT_MUST_BE_OUTSIDE_WORKTREE");
   return absolute;
 }
 
@@ -194,7 +197,6 @@ function encryptedHeader(credential) {
     kdf,
   };
   const bytes = Buffer.from(JSON.stringify(header), "utf8");
-  if (bytes.length > MAX_HEADER_BYTES) fail("BACKUP_HEADER_INVALID");
   const length = Buffer.alloc(4);
   length.writeUInt32BE(bytes.length);
   const prefix = Buffer.concat([ENCRYPTED_MAGIC, length, bytes]);
@@ -226,8 +228,13 @@ export async function encryptPackageFile(
   { plaintextPath, outputPath, credential },
 ) {
   const destination = resolve(outputPath);
-  await mkdir(dirname(destination), { recursive: false }).catch((error) => {
-    if (error?.code !== "EEXIST") fail("OUTPUT_DIRECTORY_UNAVAILABLE");
+  const directory = dirname(destination);
+  await mkdir(directory, { recursive: false }).catch(async (error) => {
+    // Windows reports EPERM instead of EEXIST for a drive root.
+    const existing = error?.code === "EEXIST"
+      ? true
+      : (await stat(directory).catch(() => null))?.isDirectory();
+    if (!existing) fail("OUTPUT_DIRECTORY_UNAVAILABLE");
   });
   try {
     await access(destination);
@@ -253,8 +260,7 @@ export async function encryptPackageFile(
       const encrypted = cipher.update(chunk);
       if (encrypted.length) await output.write(encrypted);
     }
-    const final = cipher.final();
-    if (final.length) await output.write(final);
+    cipher.final();
     await output.write(cipher.getAuthTag());
     await output.sync();
   } catch (error) {
@@ -271,9 +277,12 @@ async function readEncryptedPrefix(handle, size) {
   if (size < ENCRYPTED_MAGIC.length + 4 + TAG_BYTES + 1) {
     fail("BACKUP_TRUNCATED");
   }
-  const fixed = Buffer.alloc(ENCRYPTED_MAGIC.length + 4);
-  const fixedRead = await handle.read(fixed, 0, fixed.length, 0);
-  if (fixedRead.bytesRead !== fixed.length) fail("BACKUP_TRUNCATED");
+  const fixed = await readExactly(
+    handle,
+    0,
+    ENCRYPTED_MAGIC.length + 4,
+    "BACKUP_TRUNCATED",
+  );
   if (!fixed.subarray(0, ENCRYPTED_MAGIC.length).equals(ENCRYPTED_MAGIC)) {
     fail("BACKUP_MAGIC_INVALID");
   }
@@ -282,14 +291,12 @@ async function readEncryptedPrefix(handle, size) {
     fail("BACKUP_HEADER_INVALID");
   }
   if (fixed.length + headerLength + TAG_BYTES >= size) fail("BACKUP_TRUNCATED");
-  const headerBytes = Buffer.alloc(headerLength);
-  const headerRead = await handle.read(
-    headerBytes,
-    0,
-    headerLength,
+  const headerBytes = await readExactly(
+    handle,
     fixed.length,
+    headerLength,
+    "BACKUP_TRUNCATED",
   );
-  if (headerRead.bytesRead !== headerLength) fail("BACKUP_TRUNCATED");
   let header;
   try {
     header = JSON.parse(headerBytes.toString("utf8"));
@@ -332,31 +339,27 @@ export async function decryptPackageFile(
     const metadata = await input.stat();
     const parsed = await readEncryptedPrefix(input, metadata.size);
     const key = await deriveKey(credential, parsed.header.kdf);
-    const tag = Buffer.alloc(TAG_BYTES);
-    const tagRead = await input.read(
-      tag,
-      0,
-      TAG_BYTES,
+    const tag = await readExactly(
+      input,
       metadata.size - TAG_BYTES,
+      TAG_BYTES,
+      "BACKUP_TRUNCATED",
     );
-    if (tagRead.bytesRead !== TAG_BYTES) fail("BACKUP_TRUNCATED");
     const decipher = createDecipheriv("aes-256-gcm", key, parsed.nonce);
     decipher.setAAD(parsed.prefix);
     decipher.setAuthTag(tag);
-    let position = parsed.ciphertextOffset;
-    let remaining = parsed.ciphertextLength;
-    const chunk = Buffer.alloc(Math.min(COPY_CHUNK_BYTES, remaining));
-    while (remaining > 0) {
-      const wanted = Math.min(chunk.length, remaining);
-      const read = await input.read(chunk, 0, wanted, position);
-      if (read.bytesRead !== wanted) fail("BACKUP_TRUNCATED");
-      const plaintext = decipher.update(chunk.subarray(0, wanted));
+    for await (
+      const chunk of readChunks(
+        input,
+        parsed.ciphertextOffset,
+        parsed.ciphertextLength,
+        "BACKUP_TRUNCATED",
+      )
+    ) {
+      const plaintext = decipher.update(chunk);
       if (plaintext.length) await output.write(plaintext);
-      position += wanted;
-      remaining -= wanted;
     }
-    const final = decipher.final();
-    if (final.length) await output.write(final);
+    decipher.final();
     await output.sync();
   } catch (error) {
     await input.close().catch(() => undefined);
@@ -404,7 +407,6 @@ export class BackupPackageWriter {
   }
 
   async addStream(path, size, stream) {
-    if (path === "manifest.json") fail("PACKAGE_RESERVED_PATH");
     return await this.#writeRecord(path, size, stream);
   }
 
@@ -415,13 +417,11 @@ export class BackupPackageWriter {
     if (!Number.isSafeInteger(size) || size < 0) fail("PACKAGE_SIZE_INVALID");
     this.paths.add(path);
     const placeholder = recordHeader(path, size, "0".repeat(64));
-    if (placeholder.length > MAX_HEADER_BYTES) fail("PACKAGE_HEADER_INVALID");
     const headerLength = Buffer.alloc(4);
     headerLength.writeUInt32BE(placeholder.length);
     await writeAll(this.handle, headerLength);
     const headerPosition = (await this.handle.stat()).size;
     await writeAll(this.handle, placeholder);
-    const dataOffset = (await this.handle.stat()).size;
     const hash = createHash("sha256");
     let written = 0;
     for await (const value of stream) {
@@ -434,16 +434,12 @@ export class BackupPackageWriter {
     if (written !== size) fail("PACKAGE_ENTRY_SIZE_MISMATCH");
     const sha256 = hash.digest("hex");
     const completed = recordHeader(path, size, sha256);
-    if (completed.length !== placeholder.length) fail("PACKAGE_HEADER_INVALID");
     await writeAll(this.handle, completed, headerPosition);
-    return { path, size, sha256, offset: dataOffset };
+    return { path, size, sha256 };
   }
 
   async addFile(path, sourcePath) {
     const metadata = await stat(sourcePath);
-    if (!metadata.isFile() || !Number.isSafeInteger(metadata.size)) {
-      fail("PACKAGE_SOURCE_INVALID");
-    }
     return await this.addStream(
       path,
       metadata.size,
@@ -451,16 +447,7 @@ export class BackupPackageWriter {
     );
   }
 
-  async addBuffer(path, buffer) {
-    const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
-    async function* chunks() {
-      yield bytes;
-    }
-    return await this.addStream(path, bytes.length, chunks());
-  }
-
   async finish(manifest) {
-    if (this.finished) fail("PACKAGE_ALREADY_FINISHED");
     const bytes = Buffer.from(JSON.stringify(manifest), "utf8");
     if (bytes.length > MAX_MANIFEST_BYTES) fail("MANIFEST_TOO_LARGE");
     const entry = await this.#writeRecord(
@@ -475,7 +462,6 @@ export class BackupPackageWriter {
     await writeAll(this.handle, end);
     await this.handle.sync();
     await this.handle.close();
-    return entry;
   }
 
   async abort() {
@@ -488,7 +474,7 @@ async function readExactly(
   handle,
   position,
   length,
-  code = "PACKAGE_TRUNCATED",
+  truncatedCode = "PACKAGE_TRUNCATED",
 ) {
   const buffer = Buffer.alloc(length);
   let offset = 0;
@@ -499,26 +485,33 @@ async function readExactly(
       length - offset,
       position + offset,
     );
-    if (result.bytesRead <= 0) fail(code);
+    if (result.bytesRead <= 0) fail(truncatedCode);
     offset += result.bytesRead;
   }
   return buffer;
 }
 
+// Every chunk shares one buffer, so consume it before asking for the next one.
+async function* readChunks(
+  handle,
+  offset,
+  size,
+  truncatedCode = "PACKAGE_TRUNCATED",
+) {
+  const buffer = Buffer.alloc(Math.min(COPY_CHUNK_BYTES, size));
+  for (let done = 0; done < size;) {
+    const wanted = Math.min(buffer.length, size - done);
+    const result = await handle.read(buffer, 0, wanted, offset + done);
+    if (result.bytesRead !== wanted) fail(truncatedCode);
+    yield buffer.subarray(0, wanted);
+    done += wanted;
+  }
+}
+
 async function hashRange(handle, offset, size) {
   const hash = createHash("sha256");
-  let position = offset;
-  let remaining = size;
-  const buffer = Buffer.alloc(
-    Math.min(COPY_CHUNK_BYTES, Math.max(1, remaining)),
-  );
-  while (remaining > 0) {
-    const wanted = Math.min(buffer.length, remaining);
-    const result = await handle.read(buffer, 0, wanted, position);
-    if (result.bytesRead !== wanted) fail("PACKAGE_TRUNCATED");
-    hash.update(buffer.subarray(0, wanted));
-    remaining -= wanted;
-    position += wanted;
+  for await (const chunk of readChunks(handle, offset, size)) {
+    hash.update(chunk);
   }
   return hash.digest("hex");
 }
@@ -596,13 +589,9 @@ export async function validatePackageFile(packagePath) {
 }
 
 function validateEntryReference(reference, entries, expectedPath) {
-  if (!exactKeys(reference, ["path", "size", "sha256"])) {
-    fail("MANIFEST_INVALID");
-  }
   if (expectedPath !== undefined && reference.path !== expectedPath) {
     fail("MANIFEST_INVALID");
   }
-  assertCanonicalPackagePath(reference.path);
   const entry = entries.get(reference.path);
   if (
     !entry || entry.size !== reference.size || entry.sha256 !== reference.sha256
@@ -687,9 +676,7 @@ export function validateSnapshotManifest(manifest, entries) {
       entries,
       packagePath,
     );
-    if (
-      assetPaths.has(asset.path) || asset.size < 1 || asset.size > 2_000_000
-    ) fail("MANIFEST_INVALID");
+    if (asset.size < 1 || asset.size > 2_000_000) fail("MANIFEST_INVALID");
     assetPaths.add(asset.path);
     priorPath = asset.path;
   }
@@ -704,11 +691,7 @@ export function validateSnapshotManifest(manifest, entries) {
   ) {
     fail("MANIFEST_ENTRY_MISMATCH");
   }
-  if (
-    !manifest.schemaFunctionCounts ||
-    typeof manifest.schemaFunctionCounts !== "object" ||
-    Array.isArray(manifest.schemaFunctionCounts)
-  ) {
+  if (!exactKeys(manifest.schemaFunctionCounts, BACKUP_SCHEMAS)) {
     fail("MANIFEST_INVALID");
   }
   for (const schema of BACKUP_SCHEMAS) {
@@ -717,10 +700,6 @@ export function validateSnapshotManifest(manifest, entries) {
       manifest.schemaFunctionCounts[schema] < 0
     ) fail("MANIFEST_INVALID");
   }
-  if (
-    Object.keys(manifest.schemaFunctionCounts).sort().join(",") !==
-      [...BACKUP_SCHEMAS].sort().join(",")
-  ) fail("MANIFEST_INVALID");
   if (
     !Array.isArray(manifest.rlsTables) || manifest.rlsTables.some((value) => {
       return typeof value !== "string" ||
@@ -734,7 +713,6 @@ export function validateSnapshotManifest(manifest, entries) {
   ) {
     fail("MANIFEST_INVALID");
   }
-  return manifest;
 }
 
 export function validateLedgerManifest(manifest, entries) {
@@ -791,7 +769,6 @@ export function validateLedgerManifest(manifest, entries) {
   if (entries.size !== 1 || !entries.has("manifest.json")) {
     fail("LEDGER_INVALID");
   }
-  return manifest;
 }
 
 export function validateRestorePair(snapshot, ledger) {
@@ -804,7 +781,6 @@ export function validateRestorePair(snapshot, ledger) {
   if (coveredFrom > snapshotTime || coveredThrough < snapshotTime) {
     fail("STALE_DELETION_LEDGER");
   }
-  return { snapshot, ledger };
 }
 
 export async function decryptAndValidateArtifact(
@@ -834,12 +810,6 @@ export async function extractValidatedEntry(
   { packagePath, entry, destinationRoot },
 ) {
   assertCanonicalPackagePath(entry?.path);
-  if (
-    !Number.isSafeInteger(entry?.offset) ||
-    !Number.isSafeInteger(entry?.size) || !HASH_PATTERN.test(entry?.sha256)
-  ) {
-    fail("ENTRY_NOT_VALIDATED");
-  }
   const root = resolve(destinationRoot);
   const destination = resolve(root, ...entry.path.split("/"));
   const relation = relative(root, destination);
@@ -855,20 +825,9 @@ export async function extractValidatedEntry(
   });
   try {
     const hash = createHash("sha256");
-    let position = entry.offset;
-    let remaining = entry.size;
-    const buffer = Buffer.alloc(
-      Math.min(COPY_CHUNK_BYTES, Math.max(1, remaining)),
-    );
-    while (remaining > 0) {
-      const wanted = Math.min(buffer.length, remaining);
-      const result = await source.read(buffer, 0, wanted, position);
-      if (result.bytesRead !== wanted) fail("PACKAGE_TRUNCATED");
-      const chunk = buffer.subarray(0, wanted);
+    for await (const chunk of readChunks(source, entry.offset, entry.size)) {
       hash.update(chunk);
       await writeAll(output, chunk);
-      position += wanted;
-      remaining -= wanted;
     }
     if (hash.digest("hex") !== entry.sha256) fail("PACKAGE_HASH_MISMATCH");
     await output.sync();

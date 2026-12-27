@@ -6,7 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -31,7 +30,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
-@OptIn(ExperimentalTestApi::class)
 class DiscoveryPresentationTest {
     @get:Rule
     val compose = createComposeRule()
@@ -60,54 +58,19 @@ class DiscoveryPresentationTest {
                         }
                         state = state.copy(filterIssues = issues)
                     },
-                    onCategorySelected = { categoryId ->
-                        state = state.copy(
-                            filters = state.filters.copy(
-                                categoryId = categoryId,
-                                unclassified = false,
-                            ),
-                            filterIssues = emptyList(),
-                        )
-                    },
-                    onUnclassifiedChange = { enabled ->
-                        state = state.copy(
-                            filters = state.filters.copy(
-                                categoryId = if (enabled) null else state.filters.categoryId,
-                                unclassified = enabled,
-                            ),
-                            filterIssues = emptyList(),
-                        )
-                    },
-                    onSourceSelected = { source ->
-                        state = state.copy(
-                            filters = state.filters.copy(source = source),
-                            filterIssues = emptyList(),
-                        )
-                    },
+                    onCategorySelected = {},
+                    onUnclassifiedChange = {},
+                    onSourceSelected = {},
                     onDateFromChange = { value ->
                         state = state.copy(
                             filters = state.filters.copy(dateFrom = value),
                             filterIssues = emptyList(),
                         )
                     },
-                    onDateToChange = { value ->
-                        state = state.copy(
-                            filters = state.filters.copy(dateTo = value),
-                            filterIssues = emptyList(),
-                        )
-                    },
-                    onAliasesChange = { checked ->
-                        state = state.copy(filters = state.filters.copy(aliases = checked))
-                    },
-                    onNeedsCuesChange = { checked ->
-                        state = state.copy(filters = state.filters.copy(needsCues = checked))
-                    },
-                    onClearFilters = {
-                        state = state.copy(
-                            filters = DiscoveryFilterInput(query = state.filters.query),
-                            filterIssues = emptyList(),
-                        )
-                    },
+                    onDateToChange = {},
+                    onAliasesChange = {},
+                    onNeedsCuesChange = {},
+                    onClearFilters = {},
                 )
             }
         }

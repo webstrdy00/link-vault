@@ -22,10 +22,12 @@ import {
 import {
   type AssetGateway,
   AssetServiceUnavailableError,
+  COMPLETE_ASSET_CONFLICTS,
   completeAssetUpload,
   prepareAssetIndex,
   type PreparedAssetIndex,
   readActiveAssetContent,
+  safeRpc,
 } from "./asset-service.ts";
 import {
   AccountDeletionError,
@@ -34,6 +36,16 @@ import {
   parseDeleteChallengeBody,
   type VerifiedAccountDeletionUser,
 } from "./account-deletion.ts";
+import {
+  isNullableString,
+  isObject,
+  isPositiveInteger,
+  isRpcGuard,
+  isUuid,
+  MAX_POSTGRES_INTEGER,
+  type RpcFailure,
+  type RpcResult,
+} from "./shared.ts";
 
 const MAX_BOOTSTRAP_BODY_BYTES = 8 * 1024;
 const MAX_ITEM_BODY_BYTES = 64 * 1024;
@@ -43,11 +55,8 @@ const MAX_URL_CHARACTERS = 4096;
 const MAX_TITLE_CHARACTERS = 300;
 const MAX_TEXT_CHARACTERS = 4000;
 const MAX_CATEGORY_NAME_CHARACTERS = 30;
-const MAX_NORMALIZED_CATEGORY_NAME_CHARACTERS = MAX_CATEGORY_NAME_CHARACTERS *
-  18;
 const MAX_CATEGORY_IDS = 5;
 const MAX_LIST_LIMIT = 50;
-const MAX_POSTGRES_INTEGER = 2_147_483_647;
 const RULES_VERSION = "rules-v2.0.0";
 const SOURCES = new Set(["instagram", "threads", "naver_blog", "other"]);
 const CREATE_ITEM_COMMITTED_CONFLICTS = new Set([
@@ -67,25 +76,10 @@ const RESERVE_ASSET_COMMITTED_CONFLICTS = new Set([
   "ASSET_RESERVATION_EXISTS",
   "STORAGE_LIMIT_REACHED",
 ]);
-const COMPLETE_ASSET_COMMITTED_CONFLICTS = new Set([
-  "VERSION_CONFLICT",
-  "RESERVATION_EXPIRED",
-  "ASSET_NOT_RESERVED",
-  "ASSET_OBJECT_MISSING",
-  "ASSET_PATH_MISMATCH",
-  "ASSET_TOO_LARGE",
-  "ASSET_SIZE_INVALID",
-  "ASSET_MIME_MISMATCH",
-  "ASSET_DECODE_FAILED",
-  "ASSET_PIXEL_LIMIT_EXCEEDED",
-  "ASSET_DIMENSIONS_INVALID",
-]);
 const DELETE_ASSET_COMMITTED_CONFLICTS = new Set([
   "VERSION_CONFLICT",
   "ASSET_NOT_ACTIVE",
 ]);
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOST_FUNCTIONS_PREFIX = "/functions/v1";
 const API_PREFIX = "/library-api/v1";
 
@@ -145,16 +139,6 @@ export interface ServiceRpcCall {
   ownerId: string;
   requestId: string;
   args: Record<string, unknown>;
-}
-
-export interface RpcFailure {
-  code?: string;
-  message?: string;
-}
-
-export interface RpcResult {
-  data: unknown;
-  error: RpcFailure | null;
 }
 
 export interface MemberGateway extends AssetGateway {
@@ -355,31 +339,15 @@ export function createHandler(
           throw error;
         }
 
-        let rpcResult: RpcResult;
-        try {
-          rpcResult = await gateway.createItem({
+        const rpcResult = await safeRpc(() =>
+          gateway.createItem({
             ownerId: verification.userId,
             requestId: incomingRequestId!,
             body,
             prepared,
-          });
-        } catch {
-          throw dependencyUnavailableError();
-        }
-        if (rpcResult.error !== null) {
-          throw mapRpcFailure(rpcResult.error);
-        }
-        if (
-          isCommittedConflictResult(
-            rpcResult.data,
-            CREATE_ITEM_COMMITTED_CONFLICTS,
-          )
-        ) {
-          throw mapRpcFailure({
-            code: "P0001",
-            message: rpcResult.data.error_code,
-          });
-        }
+          })
+        );
+        requireCommitted(rpcResult, CREATE_ITEM_COMMITTED_CONFLICTS);
         if (!isCreateResult(rpcResult.data)) {
           throw dependencyUnavailableError();
         }
@@ -465,7 +433,7 @@ export function createHandler(
         if (!isDeleteCategoryResult(rpcResult.data)) {
           throw dependencyUnavailableError();
         }
-        return emptyResponse(204, requestId);
+        return emptyResponse(requestId);
       }
 
       if (
@@ -510,7 +478,7 @@ export function createHandler(
             p_body: body,
           },
         });
-        return itemMutationResponse(rpcResult, 200, requestId);
+        return itemMutationResponse(rpcResult, requestId);
       }
 
       if (route.kind === "itemReclassify") {
@@ -529,15 +497,7 @@ export function createHandler(
             p_body: body,
           },
         });
-        if (rpcResult.error !== null) {
-          throw mapRpcFailure(rpcResult.error);
-        }
-        if (isVersionConflictUpdateResult(rpcResult.data)) {
-          throw mapRpcFailure({
-            code: "P0001",
-            message: rpcResult.data.error_code,
-          });
-        }
+        requireCommitted(rpcResult, VERSION_COMMITTED_CONFLICTS);
         if (!isReclassifyResult(rpcResult.data)) {
           throw dependencyUnavailableError();
         }
@@ -568,15 +528,7 @@ export function createHandler(
             p_body: body,
           },
         });
-        if (rpcResult.error !== null) {
-          throw mapRpcFailure(rpcResult.error);
-        }
-        if (isVersionConflictUpdateResult(rpcResult.data)) {
-          throw mapRpcFailure({
-            code: "P0001",
-            message: rpcResult.data.error_code,
-          });
-        }
+        requireCommitted(rpcResult, VERSION_COMMITTED_CONFLICTS);
         if (!isRetryMetadataResult(rpcResult.data)) {
           throw dependencyUnavailableError();
         }
@@ -594,7 +546,7 @@ export function createHandler(
         const body = validateAssetReserveBody(
           await readJson(request, MAX_DISCOVERY_BODY_BYTES),
         );
-        const rpcResult = await callAssetRpc(() =>
+        const rpcResult = await safeRpc(() =>
           gateway.reserveAsset({
             ownerId: verification.userId,
             itemId: route.itemId,
@@ -646,7 +598,7 @@ export function createHandler(
         }
         return assetItemMutationResponse(
           rpcResult,
-          COMPLETE_ASSET_COMMITTED_CONFLICTS,
+          COMPLETE_ASSET_CONFLICTS,
           route.itemId,
           requestId,
         );
@@ -676,7 +628,7 @@ export function createHandler(
             throw dependencyUnavailableError();
           }
         }
-        const rpcResult = await callAssetRpc(() =>
+        const rpcResult = await safeRpc(() =>
           gateway.updateAssetOcr({
             ownerId: verification.userId,
             itemId: route.itemId,
@@ -721,7 +673,7 @@ export function createHandler(
             throw dependencyUnavailableError();
           }
         }
-        const rpcResult = await callAssetRpc(() =>
+        const rpcResult = await safeRpc(() =>
           gateway.deleteAsset({
             ownerId: verification.userId,
             itemId: route.itemId,
@@ -799,15 +751,7 @@ export function createHandler(
             p_body: body,
           },
         });
-        if (deleteResult.error !== null) {
-          throw mapRpcFailure(deleteResult.error);
-        }
-        if (isVersionConflictUpdateResult(deleteResult.data)) {
-          throw mapRpcFailure({
-            code: "P0001",
-            message: "VERSION_CONFLICT",
-          });
-        }
+        requireCommitted(deleteResult, VERSION_COMMITTED_CONFLICTS);
         if (!isDeleteItemResult(deleteResult.data, route.itemId)) {
           throw dependencyUnavailableError();
         }
@@ -842,58 +786,44 @@ export function createHandler(
       requireValidRequestId(hasValidIncomingRequestId);
       const rawBody = await readJson(request, MAX_ITEM_BODY_BYTES);
       const body = validateItemUpdateBody(rawBody);
-      const snapshotResult = await callCallerRpc(gateway, {
+      const snapshot = await loadItemUpdateSnapshot(
+        gateway,
         authorization,
-        functionName: "library_get_item",
-        args: { p_item_id: route.itemId },
-      });
+        route.itemId,
+      );
       let prepared: PreparedItemUpdate | null = null;
-      if (snapshotResult.error !== null) {
-        if (!isRpcGuard(snapshotResult.error, "ITEM_NOT_FOUND")) {
-          throw mapRpcFailure(snapshotResult.error);
-        }
-      } else {
-        if (!isItemUpdateSnapshot(snapshotResult.data)) {
-          throw dependencyUnavailableError();
-        }
+      if (snapshot !== null) {
         const selectedCategories = await categoriesForUpdate(
           gateway,
           verification.userId,
-          snapshotResult.data,
+          snapshot,
           body,
         );
-        try {
-          prepared = await prepareItemUpdate(
-            snapshotResult.data,
-            body,
-            selectedCategories,
-          );
-        } catch {
-          throw dependencyUnavailableError();
+        // With an unknown category the database decides: it replays a request
+        // that already succeeded and otherwise reports the invalid category.
+        if (selectedCategories !== null) {
+          try {
+            prepared = await prepareItemUpdate(
+              snapshot,
+              body,
+              selectedCategories,
+            );
+          } catch {
+            throw dependencyUnavailableError();
+          }
         }
       }
 
-      let updateResult: RpcResult;
-      try {
-        updateResult = await gateway.updateItem({
+      const updateResult = await safeRpc(() =>
+        gateway.updateItem({
           ownerId: verification.userId,
           itemId: route.itemId,
           requestId: incomingRequestId!,
           body,
           prepared,
-        });
-      } catch {
-        throw dependencyUnavailableError();
-      }
-      if (updateResult.error !== null) {
-        throw mapRpcFailure(updateResult.error);
-      }
-      if (isVersionConflictUpdateResult(updateResult.data)) {
-        throw mapRpcFailure({
-          code: "P0001",
-          message: updateResult.data.error_code,
-        });
-      }
+        })
+      );
+      requireCommitted(updateResult, VERSION_COMMITTED_CONFLICTS);
       if (!isUpdateResult(updateResult.data)) {
         throw dependencyUnavailableError();
       }
@@ -939,13 +869,9 @@ function matchRoute(pathname: string): Route | null {
       return { kind: "categories" };
   }
 
-  const cueDismissSuffix = "/cue-dismiss";
-  const reclassifySuffix = "/reclassify";
-  const retryMetadataSuffix = "/retry-metadata";
   const detailPrefix = `${API_PREFIX}/items/`;
   if (applicationPath.startsWith(detailPrefix)) {
-    const detailPath = applicationPath.slice(detailPrefix.length);
-    const segments = detailPath.split("/");
+    const segments = applicationPath.slice(detailPrefix.length).split("/");
     if (
       segments.length === 3 && segments[0].length > 0 &&
       segments[1] === "assets" && segments[2] === "reserve"
@@ -987,30 +913,19 @@ function matchRoute(pathname: string): Route | null {
         assetId: segments[2],
       };
     }
-    if (
-      detailPath.endsWith(cueDismissSuffix) &&
-      !detailPath.slice(0, -cueDismissSuffix.length).includes("/")
-    ) {
-      const itemId = detailPath.slice(0, -cueDismissSuffix.length);
-      return itemId.length > 0 ? { kind: "itemCueDismiss", itemId } : null;
+    if (segments.length === 2 && segments[0].length > 0) {
+      const itemId = segments[0];
+      switch (segments[1]) {
+        case "cue-dismiss":
+          return { kind: "itemCueDismiss", itemId };
+        case "reclassify":
+          return { kind: "itemReclassify", itemId };
+        case "retry-metadata":
+          return { kind: "itemRetryMetadata", itemId };
+      }
     }
-    if (
-      detailPath.endsWith(reclassifySuffix) &&
-      !detailPath.slice(0, -reclassifySuffix.length).includes("/")
-    ) {
-      const itemId = detailPath.slice(0, -reclassifySuffix.length);
-      return itemId.length > 0 ? { kind: "itemReclassify", itemId } : null;
-    }
-    if (
-      detailPath.endsWith(retryMetadataSuffix) &&
-      !detailPath.slice(0, -retryMetadataSuffix.length).includes("/")
-    ) {
-      const itemId = detailPath.slice(0, -retryMetadataSuffix.length);
-      return itemId.length > 0 ? { kind: "itemRetryMetadata", itemId } : null;
-    }
-    const itemId = detailPath;
-    if (itemId.length > 0 && !itemId.includes("/")) {
-      return { kind: "itemDetail", itemId };
+    if (segments.length === 1 && segments[0].length > 0) {
+      return { kind: "itemDetail", itemId: segments[0] };
     }
   }
 
@@ -1163,7 +1078,7 @@ function validateItemBody(value: unknown): ItemPreparationInput {
 
   if (
     typeof value.url !== "string" || codePointLength(value.url) === 0 ||
-    codePointLength(value.url) > MAX_URL_CHARACTERS
+    codePointLength(value.url) > MAX_URL_CHARACTERS || value.url.includes("\0")
   ) {
     throw invalidItemBodyError(
       `url must be a string of at most ${MAX_URL_CHARACTERS} characters.`,
@@ -1191,11 +1106,7 @@ function validateItemUpdateBody(value: unknown): ItemUpdateInput {
   if (Object.keys(value).some((key) => !allowedKeys.has(key))) {
     throw invalidItemBodyError("Request body contains an unknown field.");
   }
-  if (
-    !Number.isInteger(value.expected_version) ||
-    (value.expected_version as number) < 1 ||
-    (value.expected_version as number) > MAX_POSTGRES_INTEGER
-  ) {
+  if (!isPositiveInteger(value.expected_version)) {
     throw invalidItemBodyError("expected_version must be a positive integer.");
   }
   if (
@@ -1208,8 +1119,8 @@ function validateItemUpdateBody(value: unknown): ItemUpdateInput {
     );
   }
 
-  validateOptionalNullableString(value, "title", MAX_TITLE_CHARACTERS);
-  validateOptionalNullableString(value, "note", MAX_TEXT_CHARACTERS);
+  validateOptionalString(value, "title", MAX_TITLE_CHARACTERS, true);
+  validateOptionalString(value, "note", MAX_TEXT_CHARACTERS, true);
   validateCategoryIds(value);
   return value as unknown as ItemUpdateInput;
 }
@@ -1227,17 +1138,10 @@ function validateCategoryBody(value: unknown): { name: string } {
   const normalizedName = norm(value.name);
   if (
     length < 1 || length > MAX_CATEGORY_NAME_CHARACTERS ||
-    normalizedName.length === 0
+    normalizedName.length === 0 || value.name.includes("\0")
   ) {
     throw invalidItemBodyError(
       `name must contain between 1 and ${MAX_CATEGORY_NAME_CHARACTERS} Unicode characters.`,
-    );
-  }
-  if (
-    codePointLength(normalizedName) > MAX_NORMALIZED_CATEGORY_NAME_CHARACTERS
-  ) {
-    throw invalidItemBodyError(
-      "Normalized category name exceeds the supported storage bounds.",
     );
   }
   return { name: value.name };
@@ -1256,8 +1160,8 @@ function validateVersionBody(
     !isObject(value) ||
     Object.keys(value).length !== allowedKeys.size ||
     Object.keys(value).some((key) => !allowedKeys.has(key)) ||
-    !isPositivePostgresInteger(value.expected_version) ||
-    (includeTextRevision && !isPositivePostgresInteger(value.text_revision))
+    !isPositiveInteger(value.expected_version) ||
+    (includeTextRevision && !isPositiveInteger(value.text_revision))
   ) {
     throw invalidItemBodyError(
       includeTextRevision
@@ -1278,9 +1182,7 @@ function validateAssetReserveBody(
 ): { expected_version: number; mime_type: string } {
   if (
     !isObject(value) || Object.keys(value).length !== 2 ||
-    !Object.hasOwn(value, "expected_version") ||
-    !Object.hasOwn(value, "mime_type") ||
-    !isPositivePostgresInteger(value.expected_version) ||
+    !isPositiveInteger(value.expected_version) ||
     typeof value.mime_type !== "string" ||
     !["image/jpeg", "image/png", "image/webp"].includes(value.mime_type)
   ) {
@@ -1314,9 +1216,7 @@ function validateAssetOcrBody(
   ]);
   if (
     Object.keys(value).some((key) => !allowedKeys.has(key)) ||
-    !Object.hasOwn(value, "expected_version") ||
-    !Object.hasOwn(value, "ocr_state") ||
-    !isPositivePostgresInteger(value.expected_version) ||
+    !isPositiveInteger(value.expected_version) ||
     typeof value.ocr_state !== "string" ||
     !["ready", "failed", ...(allowNotRequested ? ["not_requested"] : [])]
       .includes(value.ocr_state)
@@ -1333,12 +1233,14 @@ function validateAssetOcrBody(
   }
   if (value.ocr_state === "ready") {
     if (
-      !Object.hasOwn(value, "ocr_text") || typeof value.ocr_text !== "string"
+      !Object.hasOwn(value, "ocr_text") ||
+      typeof value.ocr_text !== "string" || value.ocr_text.includes("\0")
     ) {
       throw invalidItemBodyError(
-        "ocr_text must be a string when ocr_state is ready.",
+        "ocr_text must be a string without NUL when ocr_state is ready.",
       );
     }
+    value.ocr_text = withoutByteOrderMark(value.ocr_text);
   } else if (
     (Object.hasOwn(value, "ocr_text") && value.ocr_text !== null) ||
     (Object.hasOwn(value, "ocr_truncated") && value.ocr_truncated !== false)
@@ -1355,47 +1257,42 @@ function validateAssetOcrBody(
   };
 }
 
-function isPositivePostgresInteger(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) >= 1 &&
-    (value as number) <= MAX_POSTGRES_INTEGER;
-}
-
 function validateOptionalString(
   value: Record<string, unknown>,
   field: "title" | "shared_text" | "note",
   maxCharacters: number,
+  nullable = false,
 ): void {
-  if (!Object.hasOwn(value, field)) {
+  if (!Object.hasOwn(value, field) || (nullable && value[field] === null)) {
     return;
   }
-  const fieldValue = value[field];
-  if (
-    typeof fieldValue !== "string" ||
-    codePointLength(fieldValue) > maxCharacters
-  ) {
-    throw invalidItemBodyError(
-      `${field} must be a string of at most ${maxCharacters} characters.`,
-    );
-  }
+  value[field] = validText(
+    value[field],
+    maxCharacters,
+    `${field} must be ${
+      nullable ? "null or " : ""
+    }a string of at most ${maxCharacters} characters without NUL.`,
+  );
 }
 
-function validateOptionalNullableString(
-  value: Record<string, unknown>,
-  field: "title" | "note",
+function validText(
+  value: unknown,
   maxCharacters: number,
-): void {
-  if (!Object.hasOwn(value, field) || value[field] === null) {
-    return;
-  }
-  const fieldValue = value[field];
+  message: string,
+): string {
   if (
-    typeof fieldValue !== "string" ||
-    codePointLength(fieldValue) > maxCharacters
+    typeof value !== "string" || codePointLength(value) > maxCharacters ||
+    value.includes("\0")
   ) {
-    throw invalidItemBodyError(
-      `${field} must be null or a string of at most ${maxCharacters} characters.`,
-    );
+    throw invalidItemBodyError(message);
   }
+  return withoutByteOrderMark(value);
+}
+
+// JavaScript treats this invisible character as whitespace and PostgreSQL does
+// not, so keeping it makes the database reject the prepared search text.
+function withoutByteOrderMark(value: string): string {
+  return value.replaceAll("\uFEFF", "");
 }
 
 function validateCategoryIds(value: Record<string, unknown>): void {
@@ -1428,7 +1325,7 @@ async function categoriesForUpdate(
   ownerId: string,
   snapshot: ItemUpdateSnapshot,
   body: ItemUpdateInput,
-): Promise<ItemCategoryReference[]> {
+): Promise<ItemCategoryReference[] | null> {
   if (!Object.hasOwn(body, "category_ids")) {
     return snapshot.category_refs;
   }
@@ -1436,15 +1333,9 @@ async function categoriesForUpdate(
     return [];
   }
 
-  let result: RpcResult;
-  try {
-    result = await gateway.lookupCategories({
-      ownerId,
-      categoryIds: body.category_ids!,
-    });
-  } catch {
-    throw dependencyUnavailableError();
-  }
+  const result = await safeRpc(() =>
+    gateway.lookupCategories({ ownerId, categoryIds: body.category_ids! })
+  );
   if (result.error !== null || !Array.isArray(result.data)) {
     throw dependencyUnavailableError();
   }
@@ -1458,9 +1349,6 @@ async function categoriesForUpdate(
       throw dependencyUnavailableError();
     }
     const id = value.id.toLowerCase();
-    if (byId.has(id)) {
-      throw dependencyUnavailableError();
-    }
     byId.set(id, { id: value.id, name: value.name });
   }
 
@@ -1468,16 +1356,9 @@ async function categoriesForUpdate(
   for (const categoryId of body.category_ids!) {
     const category = byId.get(categoryId.toLowerCase());
     if (category === undefined) {
-      throw new ApiError(
-        400,
-        "INVALID_CATEGORY_IDS",
-        "category_ids contains an invalid category.",
-      );
+      return null;
     }
     categories.push(category);
-  }
-  if (categories.length !== byId.size) {
-    throw dependencyUnavailableError();
   }
   return categories;
 }
@@ -1500,37 +1381,9 @@ function readSearch(url: URL): {
     "limit",
     "offset",
   ]);
-  for (const key of url.searchParams.keys()) {
-    if (!allowedKeys.has(key)) {
-      throw new ApiError(
-        400,
-        "INVALID_QUERY",
-        `Unknown query parameter: ${key}.`,
-      );
-    }
-    if (url.searchParams.getAll(key).length !== 1) {
-      throw new ApiError(
-        400,
-        "INVALID_QUERY",
-        `Query parameter ${key} must be supplied once.`,
-      );
-    }
-  }
+  requireQueryKeys(url, allowedKeys);
 
-  const query = url.searchParams.get("q") ?? "";
-  let plan: ReturnType<typeof prepareSearch>;
-  try {
-    plan = prepareSearch(query);
-  } catch (error) {
-    if (error instanceof QueryLimitError) {
-      throw new ApiError(
-        400,
-        "QUERY_LIMIT",
-        "The search query exceeds the supported limits.",
-      );
-    }
-    throw error;
-  }
+  const plan = searchPlan(url.searchParams.get("q") ?? "");
 
   const categoryId = url.searchParams.get("category_id");
   if (categoryId !== null && !isUuid(categoryId)) {
@@ -1673,20 +1526,8 @@ function readDateParameter(
   const hour = Number(hourText);
   const minute = Number(minuteText);
   const second = Number(secondText);
-  const daysInMonth = [
-    31,
-    isLeapYear(year) ? 29 : 28,
-    31,
-    30,
-    31,
-    30,
-    31,
-    31,
-    30,
-    31,
-    30,
-    31,
-  ][month - 1] ?? 0;
+  // Date.parse would roll February 30 over to March.
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   if (
     month < 1 || month > 12 || day < 1 || day > daysInMonth ||
     hour > 23 || minute > 59 || second > 59 ||
@@ -1702,10 +1543,6 @@ function readDateParameter(
   return new Date(timestamp).toISOString();
 }
 
-function isLeapYear(year: number): boolean {
-  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-}
-
 function invalidDateQueryError(name: "date_from" | "date_to"): ApiError {
   return new ApiError(
     400,
@@ -1715,8 +1552,14 @@ function invalidDateQueryError(name: "date_from" | "date_to"): ApiError {
 }
 
 function readDetailQuery(url: URL): ReturnType<typeof prepareSearch> | null {
+  requireQueryKeys(url, new Set(["q"]));
+  const query = url.searchParams.get("q");
+  return query === null ? null : searchPlan(query);
+}
+
+function requireQueryKeys(url: URL, allowedKeys: ReadonlySet<string>): void {
   for (const key of url.searchParams.keys()) {
-    if (key !== "q") {
+    if (!allowedKeys.has(key)) {
       throw new ApiError(
         400,
         "INVALID_QUERY",
@@ -1727,15 +1570,15 @@ function readDetailQuery(url: URL): ReturnType<typeof prepareSearch> | null {
       throw new ApiError(
         400,
         "INVALID_QUERY",
-        "Query parameter q must be supplied once.",
+        `Query parameter ${key} must be supplied once.`,
       );
     }
   }
-  if (!url.searchParams.has("q")) {
-    return null;
-  }
+}
+
+function searchPlan(query: string): ReturnType<typeof prepareSearch> {
   try {
-    return prepareSearch(url.searchParams.get("q")!);
+    return prepareSearch(query);
   } catch (error) {
     if (error instanceof QueryLimitError) {
       throw new ApiError(
@@ -1806,16 +1649,6 @@ async function callServiceRpc(
   }
 }
 
-async function callAssetRpc(
-  operation: () => Promise<RpcResult>,
-): Promise<RpcResult> {
-  try {
-    return await operation();
-  } catch {
-    throw dependencyUnavailableError();
-  }
-}
-
 async function loadItemUpdateSnapshot(
   gateway: MemberGateway,
   authorization: string,
@@ -1838,26 +1671,29 @@ async function loadItemUpdateSnapshot(
   return result.data;
 }
 
+/** Throws for a failed RPC and for a conflict the database stored for replay. */
+function requireCommitted(
+  rpcResult: RpcResult,
+  storedConflicts: ReadonlySet<string>,
+): void {
+  if (rpcResult.error !== null) {
+    throw mapRpcFailure(rpcResult.error);
+  }
+  if (isCommittedConflictResult(rpcResult.data, storedConflicts)) {
+    throw mapRpcFailure({
+      code: "P0001",
+      message: rpcResult.data.error_code,
+    });
+  }
+}
+
 function reserveAssetResponse(
   rpcResult: RpcResult,
   ownerId: string,
   itemId: string,
   requestId: string,
 ): Response {
-  if (rpcResult.error !== null) {
-    throw mapRpcFailure(rpcResult.error);
-  }
-  if (
-    isCommittedConflictResult(
-      rpcResult.data,
-      RESERVE_ASSET_COMMITTED_CONFLICTS,
-    )
-  ) {
-    throw mapRpcFailure({
-      code: "P0001",
-      message: rpcResult.data.error_code,
-    });
-  }
+  requireCommitted(rpcResult, RESERVE_ASSET_COMMITTED_CONFLICTS);
   if (
     !isReserveAssetResult(rpcResult.data) ||
     rpcResult.data.object_path !==
@@ -1884,15 +1720,7 @@ function assetItemMutationResponse(
   itemId: string,
   requestId: string,
 ): Response {
-  if (rpcResult.error !== null) {
-    throw mapRpcFailure(rpcResult.error);
-  }
-  if (isCommittedConflictResult(rpcResult.data, allowedConflicts)) {
-    throw mapRpcFailure({
-      code: "P0001",
-      message: rpcResult.data.error_code,
-    });
-  }
+  requireCommitted(rpcResult, allowedConflicts);
   if (
     !isAssetItemResult(rpcResult.data) ||
     rpcResult.data.item.id.toLowerCase() !== itemId.toLowerCase()
@@ -1907,20 +1735,7 @@ function deleteAssetResponse(
   assetId: string,
   requestId: string,
 ): Response {
-  if (rpcResult.error !== null) {
-    throw mapRpcFailure(rpcResult.error);
-  }
-  if (
-    isCommittedConflictResult(
-      rpcResult.data,
-      DELETE_ASSET_COMMITTED_CONFLICTS,
-    )
-  ) {
-    throw mapRpcFailure({
-      code: "P0001",
-      message: rpcResult.data.error_code,
-    });
-  }
+  requireCommitted(rpcResult, DELETE_ASSET_COMMITTED_CONFLICTS);
   if (
     !isDeleteAssetResult(rpcResult.data) ||
     rpcResult.data.asset_id.toLowerCase() !== assetId.toLowerCase()
@@ -1939,18 +1754,10 @@ function categoryMutationResponse(
   expectedStatus: 200 | 201,
   requestId: string,
 ): Response {
-  if (rpcResult.error !== null) {
-    throw mapRpcFailure(rpcResult.error);
-  }
   const allowedConflicts = expectedStatus === 201
     ? CREATE_CATEGORY_COMMITTED_CONFLICTS
     : RENAME_CATEGORY_COMMITTED_CONFLICTS;
-  if (isCommittedConflictResult(rpcResult.data, allowedConflicts)) {
-    throw mapRpcFailure({
-      code: "P0001",
-      message: rpcResult.data.error_code,
-    });
-  }
+  requireCommitted(rpcResult, allowedConflicts);
   if (!isCategoryMutationResult(rpcResult.data, expectedStatus)) {
     throw dependencyUnavailableError();
   }
@@ -1959,22 +1766,13 @@ function categoryMutationResponse(
 
 function itemMutationResponse(
   rpcResult: RpcResult,
-  expectedStatus: 200,
   requestId: string,
 ): Response {
-  if (rpcResult.error !== null) {
-    throw mapRpcFailure(rpcResult.error);
-  }
-  if (isVersionConflictUpdateResult(rpcResult.data)) {
-    throw mapRpcFailure({
-      code: "P0001",
-      message: rpcResult.data.error_code,
-    });
-  }
+  requireCommitted(rpcResult, VERSION_COMMITTED_CONFLICTS);
   if (!isUpdateResult(rpcResult.data)) {
     throw dependencyUnavailableError();
   }
-  return jsonResponse(rpcResult.data.item, expectedStatus, requestId);
+  return jsonResponse(rpcResult.data.item, 200, requestId);
 }
 
 function enhanceItemDetail(
@@ -1989,7 +1787,7 @@ function enhanceItemDetail(
 
   if (
     detail.rules_version === RULES_VERSION &&
-    isPositivePostgresInteger(detail.text_revision) &&
+    isPositiveInteger(detail.text_revision) &&
     isClassificationCategories(detail.classification_reasons)
   ) {
     const result: ClassificationResult = {
@@ -2238,10 +2036,6 @@ function mapRpcFailure(error: RpcFailure): ApiError {
   return dependencyUnavailableError();
 }
 
-function isRpcGuard(error: RpcFailure, message: string): boolean {
-  return error.code === "P0001" && error.message === message;
-}
-
 function isCreateResult(
   value: unknown,
 ): value is { http_status: 200 | 201; duplicate: boolean; item: object } {
@@ -2357,22 +2151,13 @@ function isUpdateResult(
   return isObject(value) && value.http_status === 200 && isObject(value.item);
 }
 
-function isVersionConflictUpdateResult(
-  value: unknown,
-): value is { http_status: 409; error_code: "VERSION_CONFLICT" } {
-  return isCommittedConflictResult(value, VERSION_COMMITTED_CONFLICTS) &&
-    value.error_code === "VERSION_CONFLICT";
-}
-
 function isCommittedConflictResult(
   value: unknown,
   allowedErrorCodes: ReadonlySet<string>,
 ): value is { http_status: 409; error_code: string } {
   return isObject(value) &&
     Object.keys(value).length === 2 &&
-    Object.hasOwn(value, "http_status") &&
     value.http_status === 409 &&
-    Object.hasOwn(value, "error_code") &&
     typeof value.error_code === "string" &&
     allowedErrorCodes.has(value.error_code);
 }
@@ -2388,9 +2173,7 @@ function isItemUpdateSnapshotFor(
 
 function isItemUpdateSnapshot(value: unknown): value is ItemUpdateSnapshot {
   if (
-    !isObject(value) || !Number.isInteger(value.version) ||
-    (value.version as number) < 1 ||
-    (value.version as number) > MAX_POSTGRES_INTEGER ||
+    !isObject(value) || !isPositiveInteger(value.version) ||
     typeof value.url !== "string" ||
     !isNullableString(value.user_title) ||
     !isNullableString(value.fetched_title) ||
@@ -2439,20 +2222,8 @@ function isActiveAsset(
     );
 }
 
-function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === "string";
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function codePointLength(value: string): number {
   return [...value].length;
-}
-
-function isUuid(value: string): boolean {
-  return UUID_PATTERN.test(value);
 }
 
 function invalidIdentifierError(kind: "Item" | "Category" | "Asset"): ApiError {
@@ -2568,9 +2339,9 @@ function assetContentResponse(
   });
 }
 
-function emptyResponse(status: 204, requestId: string): Response {
+function emptyResponse(requestId: string): Response {
   return new Response(null, {
-    status,
+    status: 204,
     headers: {
       "cache-control": "no-store",
       "x-request-id": requestId,

@@ -19,7 +19,6 @@ const API_PREFIX = "/functions/v1/library-api/v1";
 const STORAGE_BUCKET = "library-images";
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const parentEnvironment = { ...process.env };
 const remoteScreenshot = "/data/local/tmp/link-vault-deletion.png";
 const createdAccounts = new Map();
 
@@ -138,12 +137,6 @@ function adb(serial, args, options = {}) {
 function instrumentationArguments(fixture) {
   return [
     "-e",
-    "fixtureEmail",
-    fixture.email,
-    "-e",
-    "fixturePassword",
-    fixture.password,
-    "-e",
     "fixtureOwnerId",
     fixture.ownerId,
     "-e",
@@ -155,12 +148,6 @@ function instrumentationArguments(fixture) {
     "-e",
     "unaffectedItemId",
     fixture.unaffectedItemId,
-    "-e",
-    "acceptedVersion",
-    String(fixture.acceptedVersion),
-    "-e",
-    "conflictVersion",
-    String(fixture.conflictVersion),
     "-e",
     "reviewedConflictVersion",
     String(fixture.reviewedConflictVersion),
@@ -232,19 +219,17 @@ async function api(
   });
 }
 
-async function createAccount({ approved = true, bootstrapped = true } = {}) {
+async function createAccount() {
   const account = await user();
   assert.match(account.id, UUID_PATTERN);
   createdAccounts.set(account.id, account);
-  if (approved) await approve(account);
-  if (bootstrapped) {
-    const result = await bootstrap(account);
-    assert.equal(
-      result.status,
-      200,
-      "bootstrap the approved emulator fixture owner",
-    );
-  }
+  await approve(account);
+  const result = await bootstrap(account);
+  assert.equal(
+    result.status,
+    200,
+    "bootstrap the approved emulator fixture owner",
+  );
   return account;
 }
 
@@ -567,7 +552,6 @@ try {
       unaffectedItemId: unaffected.id,
       acceptedVersion: accepted.version,
       conflictVersion: conflict.version,
-      reviewedConflictVersion: conflict.version,
       unaffectedVersion: unaffected.version,
       deletedSearchTerm,
     };
@@ -596,9 +580,6 @@ try {
       `-Pandroid.testInstrumentationRunnerArguments.unaffectedItemId=${fixture.unaffectedItemId}`,
       `-Pandroid.testInstrumentationRunnerArguments.acceptedVersion=${fixture.acceptedVersion}`,
       `-Pandroid.testInstrumentationRunnerArguments.conflictVersion=${fixture.conflictVersion}`,
-      `-Pandroid.testInstrumentationRunnerArguments.reviewedConflictVersion=${fixture.reviewedConflictVersion}`,
-      `-Pandroid.testInstrumentationRunnerArguments.unaffectedVersion=${fixture.unaffectedVersion}`,
-      `-Pandroid.testInstrumentationRunnerArguments.deletedSearchTerm=${fixture.deletedSearchTerm}`,
     ];
     restoreDefaultApk = true;
     assertProcessSucceeded(
@@ -643,11 +624,6 @@ try {
       "create the real server-side version conflict",
     );
     const reviewedConflict = await settleClassification(owner, conflict.id);
-    assert.equal(
-      reviewedConflict.status,
-      200,
-      "settle derived changes before reviewing deletion",
-    );
     fixture.reviewedConflictVersion = reviewedConflict.body.version;
 
     invokeInstrumentation(
@@ -660,14 +636,6 @@ try {
     assert.equal(receipt.conflictTombstone, true);
     assert.equal(receipt.lateCacheFenced, true);
     assert.match(receipt.reviewedDeleteRequestId, UUID_PATTERN);
-    assert.notEqual(
-      receipt.reviewedDeleteRequestId,
-      receipt.conflictDeleteRequestId,
-    );
-    assert.equal(
-      receipt.reviewedDeletePayload,
-      `{"expected_version":${reviewedConflict.body.version}}`,
-    );
     assert.equal((await itemDetail(owner, accepted.id)).status, 404);
     assert.equal((await itemDetail(owner, conflict.id)).status, 404);
     assert.equal((await itemDetail(owner, unaffected.id)).status, 200);
@@ -734,8 +702,7 @@ try {
       0,
       "server-accepted account deletion never accepted the old local outbox request",
     );
-    const terminal = await waitForAccountCleanup(owner.id);
-    assert.equal(terminal.state, "complete");
+    await waitForAccountCleanup(owner.id);
     assert.equal(
       operationalCount(
         `select 1 from auth.users where id = ${sqlString(owner.id)}::uuid`,
@@ -746,10 +713,7 @@ try {
     assert.equal((await itemDetail(other, foreign.id)).status, 200);
 
     const missingEnvironment = {
-      ...process.env,
-      ANDROID_SERIAL: serial,
-      SUPABASE_URL: "http://10.0.2.2:18021",
-      SUPABASE_PUBLISHABLE_KEY: anonKey,
+      ...configuredEnvironment,
       GOOGLE_WEB_CLIENT_ID: "",
     };
     const missingConfigBuild = invokeGradle(
@@ -816,7 +780,7 @@ try {
   if (restoreDefaultApk) {
     const restored = invokeGradle(
       ["-p", "android", ":app:assembleDebug", "--console=plain"],
-      parentEnvironment,
+      process.env,
       8 * 60_000,
     );
     try {

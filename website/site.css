@@ -3,6 +3,36 @@
   --navy: #142b3d;
   --paper: #f5f8f7;
   --muted: #425867;
+  --surface: white;
+  --accent: #075c48;
+  --tint: #e4efe9;
+  --line: #c9d7d0;
+  --line-soft: #dce6e0;
+  --draft: #fff0ca;
+  --draft-line: #885700;
+  --danger: #9b2424;
+  --danger-fill: #9b2424;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:has(.account-deletion) {
+    color-scheme: dark;
+    --navy: #e6eef2;
+    --paper: #0f1c26;
+    --muted: #a9bcc6;
+    --surface: #162733;
+    --accent: #7fd0b5;
+    --tint: #1b3833;
+    --line: #3a5363;
+    --line-soft: #2f4655;
+    --draft: #3a2d10;
+    --draft-line: #e0b04f;
+    --danger: #f2998f;
+    --danger-fill: #a93232;
+  }
+  /* Google draws its own light button; a dark scheme would put it on an opaque white box. */
+  #account-google-button {
+    color-scheme: light;
+  }
 }
 * {
   box-sizing: border-box;
@@ -17,11 +47,11 @@ body {
   overflow-wrap: anywhere;
 }
 a {
-  color: #075c48;
+  color: var(--accent);
   text-underline-offset: .2em;
 }
 a:focus-visible {
-  outline: 3px solid #075c48;
+  outline: 3px solid var(--accent);
   outline-offset: 5px;
 }
 header,
@@ -62,8 +92,8 @@ header nav a[aria-current="page"] {
   text-underline-offset: .35em;
 }
 .draft {
-  background: #fff0ca;
-  border-left: 5px solid #885700;
+  background: var(--draft);
+  border-left: 5px solid var(--draft-line);
   font-size: .95rem;
 }
 .hero {
@@ -88,15 +118,15 @@ li {
 }
 .eyebrow {
   font-weight: 700;
-  color: #075c48;
+  color: var(--accent);
 }
 section {
   margin-block: 32px;
 }
 .notice {
   padding: 20px;
-  background: #e4efe9;
-  border-left: 4px solid #075c48;
+  background: var(--tint);
+  border-left: 4px solid var(--accent);
 }
 .cards {
   display: grid;
@@ -104,8 +134,8 @@ section {
   gap: 20px;
 }
 .cards article {
-  background: white;
-  border: 1px solid #c9d7d0;
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 16px;
   padding: 24px;
 }
@@ -113,14 +143,14 @@ section {
   max-width: 920px;
 }
 .policy-card {
-  background: white;
-  border: 1px solid #c9d7d0;
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 16px;
   box-shadow: 0 8px 24px rgb(20 43 61 / 5%);
 }
 .policy-heading {
   padding: 36px 40px 28px;
-  border-bottom: 1px solid #e4efe9;
+  border-bottom: 1px solid var(--tint);
   text-align: center;
 }
 .policy-heading h1 {
@@ -146,7 +176,7 @@ section {
 }
 .policy-content h2 {
   font-size: 1.35rem;
-  color: #075c48;
+  color: var(--accent);
 }
 .policy-content h3 {
   font-size: 1.05rem;
@@ -155,8 +185,8 @@ section {
 .policy-toc {
   display: block;
   padding: 16px 20px;
-  background: #f5f8f7;
-  border: 1px solid #dce6e0;
+  background: var(--paper);
+  border: 1px solid var(--line-soft);
   border-radius: 12px;
 }
 .policy-toc ol {
@@ -176,8 +206,8 @@ section {
 }
 .policy-contact {
   padding: 24px;
-  background: #f5f8f7;
-  border: 1px solid #dce6e0;
+  background: var(--paper);
+  border: 1px solid var(--line-soft);
   border-radius: 12px;
 }
 .policy-contact p {
@@ -191,8 +221,8 @@ section {
   align-items: center;
   min-height: 44px;
   padding: 8px 16px;
-  background: white;
-  border: 1px solid #075c48;
+  background: var(--surface);
+  border: 1px solid var(--accent);
   border-radius: 8px;
   font-weight: 700;
 }
@@ -204,27 +234,50 @@ section {
 .policy-back a {
   display: inline-block;
   padding: 12px 20px;
-  background: white;
-  border: 1px solid #c9d7d0;
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 8px;
 }
+.account-deletion .account-controls {
+  scroll-margin-top: 16px;
+}
+.account-deletion .account-controls details {
+  margin-top: 20px;
+  border-block: 1px solid var(--line);
+}
+.account-deletion .account-controls details[open] {
+  padding-bottom: 16px;
+}
+.account-deletion .account-controls summary {
+  padding-block: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.account-deletion .account-controls summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+.account-deletion .account-controls details p {
+  margin: 0 0 12px;
+}
 .account-deletion .account-controls button {
+  max-width: 100%;
   padding: 12px 16px;
-  border: 1px solid #075c48;
+  border: 1px solid var(--accent);
   border-radius: 8px;
-  background: white;
-  color: #142b3d;
+  background: var(--surface);
+  color: var(--navy);
   font: inherit;
   cursor: pointer;
 }
 .account-deletion .account-controls #account-send {
-  border-color: #9b2424;
-  background: #9b2424;
+  border-color: var(--danger);
+  background: var(--danger-fill);
   color: white;
   font-weight: 700;
 }
 .account-deletion .account-controls #account-send:focus-visible {
-  outline-color: #9b2424;
+  outline-color: var(--danger);
 }
 .account-deletion .account-controls button:disabled {
   cursor: not-allowed;
@@ -232,7 +285,7 @@ section {
 }
 .account-deletion .account-controls button:focus-visible,
 .account-deletion .account-controls input:focus-visible {
-  outline: 3px solid #075c48;
+  outline: 3px solid var(--accent);
   outline-offset: 4px;
 }
 .account-deletion .account-actions {
@@ -242,18 +295,24 @@ section {
   margin-block: 16px;
 }
 .account-deletion .account-controls label {
-  display: block;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 44px;
+  margin-bottom: 8px;
 }
 .account-deletion .account-controls input {
+  flex-shrink: 0;
+  margin: 4px 0 0;
   width: 20px;
   height: 20px;
   vertical-align: middle;
 }
 .account-deletion #account-message[data-error="true"] {
-  border-left-color: #9b2424;
+  border-left-color: var(--danger);
 }
 footer {
-  border-top: 1px solid #c9d7d0;
+  border-top: 1px solid var(--line);
   color: var(--muted);
   margin-top: 40px;
 }
@@ -261,7 +320,7 @@ footer {
   position: absolute;
   top: -100px;
   left: 12px;
-  background: white;
+  background: var(--surface);
   padding: 12px;
   z-index: 1;
 }

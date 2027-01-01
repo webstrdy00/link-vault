@@ -25,7 +25,7 @@
         </div>
         <div class="policy-content">
           <p><strong>탈퇴는 되돌릴 수 없습니다.</strong> LinkFileBox 계정과 보관 자료를 삭제하며 Google 계정 자체를 삭제하는 절차는 아닙니다.</p>
-          <p class="policy-jump"><a href="#web-account">웹에서 탈퇴 요청·진행 상태 조회</a></p>
+          <p class="policy-jump"><a href="#web-account">진행 상태 조회 및 웹 삭제 요청</a></p>
           <section>
             <h2>1. 앱에서 탈퇴하기</h2>
             <ol>
@@ -45,20 +45,20 @@
           <section>
             <h2>3. 앱에 접근할 수 없을 때</h2>
             <p>아래에서 <strong>Google 재인증으로 웹 탈퇴·진행 상태 조회</strong>를 이용할 수 있습니다. 가입할 때 사용한 Google 계정을 선택하세요. 신규 가입이나 LinkFileBox 로그인 세션은 만들지 않습니다.</p>
-            <p>삭제 동의와 Google 인증 후 <strong>최종 삭제 요청 보내기</strong>를 눌러야 요청이 전송됩니다. 진행 상태는 이 화면에서 조회하며 결과 이메일은 보내지 않습니다.</p>
             <p>이메일 발신 주소만으로 본인을 판단하지 않으며 메일 발송만으로 계정을 자동 삭제하지 않습니다. <strong>비밀번호·인증 코드·세션 토큰·신분증 사본은 보내지 마세요.</strong></p>
-            <div id="web-account" class="account-controls"
-              aria-labelledby="web-account-title">
-              <h3 id="web-account-title">웹에서 본인 확인 및 삭제 요청</h3>
-              <p
-                id="account-consent-note"><strong>삭제 요청은 되돌릴 수 없습니다.</strong> 위의 삭제 범위와 백업·기기 자료 제한을 확인하세요. 상태 조회만 할 때는 삭제 동의가 필요하지 않습니다.</p>
-              <label><input id="account-consent" type="checkbox" aria-describedby="account-consent-note"> LinkFileBox 계정과 서버 자료의 되돌릴 수 없는 삭제에 동의합니다.</label>
-              <div class="account-actions">
+            <div id="web-account" class="account-controls" tabindex="-1">
+              <h3>진행 상태 조회</h3>
+              <p>상태 조회만 할 때는 삭제 동의가 필요하지 않습니다. Google 인증 후 이 화면에 결과가 표시되며 결과 이메일은 보내지 않습니다.</p>
+              <button id="account-start-status" type="button"
+                disabled>Google로 상태 조회</button>
+              <details>
+                <summary>계정 삭제 요청</summary>
+                <p id="account-consent-note"><strong>삭제 요청은 되돌릴 수 없습니다.</strong> 위의 삭제 범위와 백업·기기 자료 제한을 확인하세요.</p>
+                <p>삭제 동의와 Google 인증 후 <strong>최종 삭제 요청 보내기</strong>를 눌러야 요청이 전송됩니다.</p>
+                <label><input id="account-consent" type="checkbox" aria-describedby="account-consent-note"> LinkFileBox 계정과 서버 자료의 되돌릴 수 없는 삭제에 동의합니다.</label>
                 <button id="account-start-delete" type="button"
-                  disabled>삭제 요청을 위한 Google 인증 시작</button>
-                <button id="account-start-status" type="button"
-                  disabled>진행 상태 조회를 위한 Google 인증 시작</button>
-              </div>
+                  disabled>삭제 요청용 Google 인증</button>
+              </details>
               <div id="account-google-area" hidden>
                 <p id="account-google-purpose"></p>
                 <div id="account-google-button"></div>

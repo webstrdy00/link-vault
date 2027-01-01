@@ -142,12 +142,13 @@ test("deletion accessibility styling is page-scoped in the CSP-approved external
   );
   assert.match(
     css,
-    /\.account-deletion \.account-controls button:focus-visible,\s*\.account-deletion \.account-controls input:focus-visible\s*\{[^}]*outline: 3px solid #075c48;[^}]*outline-offset: 4px;/,
+    /\.account-deletion \.account-controls button:focus-visible,\s*\.account-deletion \.account-controls input:focus-visible\s*\{[^}]*outline: 3px solid var\(--accent\);[^}]*outline-offset: 4px;/,
   );
   assert.match(
     css,
-    /\.account-deletion #account-message\[data-error="true"\]\s*\{[^}]*border-left-color: #9b2424;/,
+    /\.account-deletion #account-message\[data-error="true"\]\s*\{[^}]*border-left-color: var\(--danger\);/,
   );
+  assert.match(css, /^:root \{[^}]*--accent: #075c48;[^}]*--danger: #9b2424;/);
 });
 
 test("live origin, API and Google web client are pinned; GIS is not loaded by the controller", async () => {

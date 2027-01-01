@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -58,7 +59,10 @@ class DiscoveryPresentationTest {
                         }
                         state = state.copy(filterIssues = issues)
                     },
-                    onCategorySelected = {},
+                    onCategorySelected = { id ->
+                        state = state.copy(filters = state.filters.copy(categoryId = id))
+                    },
+                    recentCategoryIds = listOf("removed", "test-category-11"),
                     onUnclassifiedChange = {},
                     onSourceSelected = {},
                     onDateFromChange = { value ->
@@ -78,6 +82,17 @@ class DiscoveryPresentationTest {
         compose.onNodeWithTag("search-filter-apply", useUnmergedTree = true)
             .assertIsDisplayed()
         captureFilterSheet()
+
+        compose.onNodeWithText("테스트 분류 11 (11)").assertIsDisplayed()
+        compose.onNodeWithText("테스트 분류 18 (18)").assertDoesNotExist()
+        compose.onNodeWithText("분류 전체 보기 (18)").performClick()
+        compose.onNodeWithText("테스트 분류 18 (18)").performScrollTo().performClick()
+        compose.onNodeWithText("분류 접기").performScrollTo().performClick()
+        compose.onNodeWithText("테스트 분류 18 (18)").assertIsSelected().assertIsDisplayed()
+        compose.onNodeWithText("테스트 분류 11 (11)").assertIsDisplayed()
+        compose.onNodeWithText("테스트 분류 10 (10)").assertDoesNotExist()
+        compose.onNodeWithText("출처").assertIsDisplayed()
+        compose.onNodeWithTag("search-filter-apply", useUnmergedTree = true).assertIsDisplayed()
 
         compose.onNodeWithTag("search-date-from", useUnmergedTree = true)
             .performScrollTo()

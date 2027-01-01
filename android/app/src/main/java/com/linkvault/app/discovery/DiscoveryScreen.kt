@@ -149,6 +149,15 @@ fun DiscoveryScreen(
         factory = factory,
     )
     val state by discoveryViewModel.uiState.collectAsState()
+    // Keep only applied filters from this search session, never a cross-account history.
+    var recentCategoryIds by remember(viewModelKey) { mutableStateOf(emptyList<String>()) }
+    val appliedCategoryId = state.appliedQuery?.categoryId
+    LaunchedEffect(viewModelKey, appliedCategoryId) {
+        if (appliedCategoryId != null) {
+            recentCategoryIds = (listOf(appliedCategoryId) + recentCategoryIds)
+                .distinct().take(CATEGORY_PREVIEW_COUNT)
+        }
+    }
     LaunchedEffect(discoveryViewModel, sessionState) {
         discoveryViewModel.syncSessionState(sessionState)
     }
@@ -214,6 +223,7 @@ fun DiscoveryScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SearchControls(
                             state = state,
+                            recentCategoryIds = recentCategoryIds,
                             onQueryChange = discoveryViewModel::updateQuery,
                             onSubmit = discoveryViewModel::submitSearch,
                             onCategorySelected = discoveryViewModel::selectCategory,
@@ -280,6 +290,7 @@ fun DiscoveryScreen(
 @Composable
 private fun SearchControls(
     state: DiscoveryUiState,
+    recentCategoryIds: List<String>,
     onQueryChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onCategorySelected: (String?) -> Unit,
@@ -424,6 +435,7 @@ private fun SearchControls(
     if (showFilters) {
         SearchFilterSheet(
             state = state,
+            recentCategoryIds = recentCategoryIds,
             onDismiss = { showFilters = false },
             onSubmit = onSubmit,
             onCategorySelected = onCategorySelected,
@@ -441,6 +453,8 @@ private fun SearchControls(
     }
 }
 
+private const val CATEGORY_PREVIEW_COUNT = 2
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun SearchFilterSheet(
@@ -455,8 +469,22 @@ internal fun SearchFilterSheet(
     onAliasesChange: (Boolean) -> Unit,
     onNeedsCuesChange: (Boolean) -> Unit,
     onClearFilters: () -> Unit,
+    recentCategoryIds: List<String> = emptyList(),
 ) {
     val filters = state.filters
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val categories = state.categories
+    val canCollapse = categories.size > CATEGORY_PREVIEW_COUNT
+    val visibleCategories = remember(categories, filters.categoryId, recentCategoryIds, expanded) {
+        if (expanded || !canCollapse) {
+            categories
+        } else {
+            val preferred = (listOfNotNull(filters.categoryId) + recentCategoryIds).mapNotNull { id ->
+                categories.firstOrNull { it.id == id }
+            }
+            (preferred + categories).distinctBy { it.id }.take(CATEGORY_PREVIEW_COUNT)
+        }
+    }
     val dateIssues = state.filterIssues.filter { issue ->
         issue.field == DiscoveryFilterField.DATE_FROM ||
             issue.field == DiscoveryFilterField.DATE_TO ||
@@ -487,7 +515,17 @@ internal fun SearchFilterSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                Text("분류", fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("분류", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    if (canCollapse) {
+                        TextButton(onClick = { expanded = !expanded }) {
+                            Text(if (expanded) "분류 접기" else "분류 전체 보기 (${categories.size})")
+                        }
+                    }
+                }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -503,7 +541,7 @@ internal fun SearchFilterSheet(
                         label = "미분류 (${state.unclassifiedCount})",
                         onClick = { onUnclassifiedChange(true) },
                     )
-                    state.categories.forEach { category ->
+                    visibleCategories.forEach { category ->
                         FilterChoice(
                             selected = filters.categoryId == category.id,
                             label = "${category.name} (${category.itemCount})",

@@ -782,7 +782,7 @@ class LibraryViewModel internal constructor(
 
     fun discardOperation(requestId: String) {
         mutateOutbox(requestId) { boundOwner ->
-            outbox.discard(boundOwner, requestId)
+            if (!outbox.discardIfIdle(boundOwner, requestId)) return@mutateOutbox
             releaseEditRequestOwnership(boundOwner, requestId)
             if (pendingEditRequestId == requestId) {
                 pendingEditRequestId = null

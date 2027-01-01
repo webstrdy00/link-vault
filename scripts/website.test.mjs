@@ -172,6 +172,18 @@ test("deletion notice requires authenticated intent, not an email or a new accou
   assert.match(text, /비밀번호·인증 코드·세션 토큰·신분증 사본/);
   assert.doesNotMatch(html, /mailto:[^"]+\?subject=/);
 });
+test("status is reachable before the collapsed deletion consent and authentication", () => {
+  const html = readFileSync(resolve(root, "account-deletion/index.html"), "utf8");
+  const controls = html.slice(html.indexOf('id="web-account"'));
+  assert.equal(html.match(/href="#web-account"/g)?.length, 1);
+  const disclosure = controls.match(/<details>([\s\S]*?)<\/details>/);
+  assert.ok(disclosure);
+  const status = controls.slice(0, disclosure.index);
+  assert.match(status, /id="account-start-status"/);
+  assert.doesNotMatch(status, /id="account-(?:consent|start-delete)"/);
+  assert.match(disclosure[1], /<summary>계정 삭제 요청<\/summary>/);
+  assert.match(disclosure[1], /id="account-consent"[\s\S]*id="account-start-delete"/);
+});
 test("web deletion keeps opt-in consent and a separate final submission", () => {
   const html = readFileSync(
     resolve(root, "account-deletion/index.html"),
@@ -265,4 +277,60 @@ test("policy remains canonical and unresolved policy details stay gated, not dep
   assert.match(unresolved, /문의 메일[^.]*백업[^.]*보관·파기 기준/);
   assert.match(unresolved, /처리 근거·이용자 권리·분쟁 구제/);
   assert.match(unresolved, /시행일/);
+});
+test("account deletion page follows dark mode with readable colors and leaves other pages light", () => {
+  const css = readFileSync(resolve(root, "site.css"), "utf8").replace(/\r\n/g, "\n");
+  const dark = css.match(
+    /@media screen and \(prefers-color-scheme: dark\) \{\n {2}:root:has\(\.account-deletion\) \{([\s\S]*?)\n {2}\}/,
+  );
+  assert.ok(dark, "Missing dark colors for the account deletion page");
+  assert.equal([...css.matchAll(/prefers-color-scheme/g)].length, 1);
+  for (const name of pages) {
+    assert.equal(
+      /<body class="account-deletion">/.test(readFileSync(resolve(root, name), "utf8")),
+      name === "account-deletion/index.html",
+    );
+  }
+  assert.match(dark[1], /color-scheme: dark;/);
+  const colors = (block) =>
+    Object.fromEntries(
+      [...block.matchAll(/--([\w-]+): (#[0-9a-f]{6}|white);/g)]
+        .map(([, name, value]) => [name, value === "white" ? "#ffffff" : value]),
+    );
+  const light = colors(css.match(/^:root \{([\s\S]*?)\n\}/)[1]);
+  const night = colors(dark[1]);
+  assert.deepEqual(Object.keys(night), Object.keys(light));
+  const luminance = (hex) =>
+    [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a, b) => {
+    const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (high + 0.05) / (low + 0.05);
+  };
+  for (const [scheme, c] of Object.entries({ light, night })) {
+    for (
+      const [front, back, minimum] of [
+        ["navy", "paper", 4.5],
+        ["navy", "surface", 4.5],
+        ["navy", "tint", 4.5],
+        ["navy", "draft", 4.5],
+        ["muted", "paper", 4.5],
+        ["muted", "surface", 4.5],
+        ["accent", "paper", 4.5],
+        ["accent", "surface", 4.5],
+        ["accent", "tint", 3],
+        ["draft-line", "draft", 3],
+        ["danger", "surface", 3],
+        ["danger", "tint", 3],
+      ]
+    ) {
+      const ratio = contrast(c[front], c[back]);
+      assert.ok(ratio >= minimum, `${scheme}: ${front} on ${back} is ${ratio.toFixed(2)}:1`);
+    }
+    assert.ok(contrast("#ffffff", c["danger-fill"]) >= 4.5, `${scheme}: delete button text`);
+  }
+  // A literal color outside the palette would stay light on the dark page.
+  const rules = css.slice(css.indexOf("* {"), css.indexOf("@media print"));
+  assert.deepEqual(rules.match(/#[0-9a-f]{3,8}\b|\b(?:white|black)\b/g), ["white"]);
 });

@@ -48,6 +48,39 @@ class CapturePersistenceTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test
+    fun shareLimitCountsCodePointsAndLinkOnlyRequiresOneValidUrl() {
+        val app = ApplicationProvider.getApplicationContext<LinkVaultApplication>()
+        val prefix = "https://example.com/one "
+        val exact = prefix.padEnd(3999, '가') + "📷"
+        val intent = Intent(app, MainActivity::class.java).apply {
+            action = Intent.ACTION_SEND
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, exact)
+        }
+        try {
+            ActivityScenario.launch<MainActivity>(intent).use {
+                val field = compose.onNodeWithText("공유 텍스트 또는 원문 URL")
+                compose.onNodeWithText("공유 글 0자 남음").assertExists()
+                compose.onNodeWithTag("capture-save").performScrollTo().assertIsEnabled()
+                field.performScrollTo().performTextReplacement(exact + "끝")
+                compose.onNodeWithText("1자 초과", substring = true).assertExists()
+                compose.onNodeWithText("링크만 저장").performScrollTo().assertIsEnabled()
+                compose.onNodeWithText("다음").assertDoesNotExist()
+                field.performScrollTo().performTextReplacement(exact + " https://example.com/two")
+                compose.onNodeWithTag("capture-save").performScrollTo().assertIsNotEnabled()
+                compose.onNodeWithText("https://example.com/two").performScrollTo().performClick()
+                compose.onNodeWithText("링크만 저장").performScrollTo().assertIsEnabled()
+                field.performScrollTo().performTextReplacement("가".repeat(4001))
+                compose.onNodeWithTag("capture-save").performScrollTo().assertIsNotEnabled()
+                field.performScrollTo().performTextReplacement(prefix)
+                compose.onNodeWithText("다음").performScrollTo().assertIsEnabled()
+            }
+        } finally {
+            app.persistCapture("", null)
+        }
+    }
+
+    @Test
     fun sharedTextAndSelectionSurviveFreshActivity(): Unit = runBlocking {
         val app = ApplicationProvider.getApplicationContext<LinkVaultApplication>()
         val text = "https://example.com/draft-first https://example.com/draft-second"
@@ -212,6 +245,50 @@ class CapturePersistenceTest {
         } finally {
             store.clear()
             source.delete()
+        }
+    }
+
+    @Test
+    fun switchingSelectionHidesTheOldDraftUntilTheSelectedImageIsImported(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<LinkVaultApplication>()
+        val directory = File(app.cacheDir, "fixture_images").apply { mkdirs() }
+        val sources = (1..2).map { number ->
+            File(directory, "switch-$number.png").apply { writeBytes(byteArrayOf(number.toByte())) }
+        }
+        val intent = Intent(app, MainActivity::class.java).apply {
+            action = Intent.ACTION_SEND_MULTIPLE
+            type = "image/png"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(sources.map(FixtureImageProvider::uriForFile)))
+        }
+        val proceed = "공유 이미지를 첨부할 항목 선택"
+        fun tap(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+        fun awaitImport(number: Int) {
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText("가져온 사진 · 이미지 $number").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(proceed).assertExists()
+            val draft = requireNotNull(app.incomingImageStore.draft.value)
+            assertTrue(File(requireNotNull(draft.uri.path)).readBytes().contentEquals(sources[number - 1].readBytes()))
+        }
+        app.incomingImageStore.clear()
+        try {
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                tap("이미지 1")
+                tap("선택한 이미지 가져오기")
+                awaitImport(1)
+                tap("이미지 2")
+                compose.onNodeWithText(proceed).assertDoesNotExist()
+                scenario.recreate()
+                compose.onNodeWithText(proceed).assertDoesNotExist()
+                tap("선택한 이미지 가져오기")
+                awaitImport(2)
+                scenario.recreate()
+                awaitImport(2)
+            }
+        } finally {
+            app.incomingImageStore.clear()
+            sources.forEach(File::delete)
         }
     }
 

@@ -30,10 +30,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -53,6 +55,11 @@ internal fun formatBytes(bytes: Long): String = when {
     bytes >= 1_000L -> "%.1f KB".format(bytes / 1_000.0)
     else -> "$bytes B"
 }
+
+/** True on a phone in landscape, where fixed controls and dialogs leave little room for content. */
+@Composable
+@ReadOnlyComposable
+internal fun isCompactHeight(): Boolean = LocalConfiguration.current.screenHeightDp < 480
 
 @Composable
 fun CaptureFab(

@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,9 +23,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreVert
@@ -66,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -88,6 +94,7 @@ import com.linkvault.app.ui.StatusMessage
 import com.linkvault.app.ui.WideButton
 import com.linkvault.app.ui.WideOutlinedButton
 import com.linkvault.app.ui.formatCachedAt
+import com.linkvault.app.ui.isCompactHeight
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -179,8 +186,18 @@ fun LibraryScreen(
         )
     }
 
+    val askDiscard = queueDiscardConfirmation(
+        sessionKey = viewModelKey,
+        entries = state.outboxEntries,
+        items = state.items,
+        detail = (state.detail as? LibraryDetailState.Loaded)?.item,
+        onDiscard = libraryViewModel::discardOperation,
+    )
+
     val rootAdd = onAdd.takeIf { state.detail is LibraryDetailState.None }
     val isRootList = rootAdd != null
+    // In landscape the add button would float over row actions, so it gets a column of its own.
+    val fabBesideList = isRootList && isCompactHeight()
     val isReady = state.availability is LibraryAvailability.Ready
     Box(
         modifier = Modifier
@@ -236,8 +253,8 @@ fun LibraryScreen(
                 contentPadding = PaddingValues(
                     start = 20.dp,
                     top = 20.dp,
-                    end = 20.dp,
-                    bottom = if (isRootList) CAPTURE_FAB_CLEARANCE else 20.dp,
+                    end = if (fabBesideList) CAPTURE_FAB_COLUMN else 20.dp,
+                    bottom = if (isRootList && !fabBesideList) CAPTURE_FAB_CLEARANCE else 20.dp,
                 ),
             ) {
                 if (isRootList) {
@@ -290,10 +307,13 @@ fun LibraryScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                     OutboxContent(
                                         entries = state.outboxEntries,
+                                        items = state.items,
+                                        detail = (state.detail as? LibraryDetailState.Loaded)?.item,
+                                        isRootList = isRootList,
                                         edit = state.edit,
                                         delete = state.delete,
                                         onRetry = libraryViewModel::retryOperation,
-                                        onDiscard = libraryViewModel::discardOperation,
+                                        onAskDiscard = askDiscard,
                                         onReconfirmSave = libraryViewModel::reconfirmExpiredSave,
                                         onLoadLatest = libraryViewModel::loadLatestForEdit,
                                         onLoadLatestDelete = libraryViewModel::loadLatestForDelete,
@@ -402,6 +422,9 @@ fun LibraryScreen(
 
 /** Space kept under the last row so the floating add button never covers it. */
 private val CAPTURE_FAB_CLEARANCE = 96.dp
+
+/** Width of the 56dp add button with its 16dp margins. */
+private val CAPTURE_FAB_COLUMN = 88.dp
 
 private fun LazyListScope.section(
     key: String,
@@ -770,24 +793,41 @@ internal fun SaveFormContent(
 }
 
 @Composable
-private fun OutboxContent(
+internal fun OutboxContent(
     entries: List<OutboxEntry>,
+    items: List<LibraryItemSummary>,
+    detail: LibraryItemDetail?,
+    isRootList: Boolean,
     edit: LibraryEditUiState?,
     delete: LibraryDeleteUiState?,
     onRetry: (String) -> Unit,
-    onDiscard: (String) -> Unit,
+    onAskDiscard: (OutboxEntry) -> Unit,
     onReconfirmSave: (String) -> Unit,
     onLoadLatest: () -> Unit,
     onLoadLatestDelete: () -> Unit,
     onOpenItem: ((String) -> Unit)?,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text = "동기화",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-        )
-        entries.forEach { entry ->
+    var expanded by remember(isRootList, detail?.id) { mutableStateOf(isRootList) }
+    val related = if (detail == null) emptyList() else entries.filter { it.path == "/items/${detail.id}" }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "동기화 ${entries.size}건",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            if (related.size < entries.size) {
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "접기" else "전체 보기")
+                }
+            }
+        }
+        (if (expanded) entries else related).forEach { entry ->
+            val target = remember(entry, items, detail) { entry.queueTarget(items, detail) }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -795,18 +835,15 @@ private fun OutboxContent(
                 ),
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    QueueTargetLabel(target, compact = true)
                     Text(
-                        text = when {
-                            entry.method == "DELETE" -> "링크 삭제"
-                            entry.method == "PATCH" -> "제목·메모 수정"
-                            else -> "새 링크 보관"
-                        },
-                        fontWeight = FontWeight.SemiBold,
+                        text = "${target.action} · ${target.time}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
                     )
-                    Text(entry.queueMessage())
                     if (entry.method == "DELETE" && entry.state != OutboxState.SAVED) {
                         Text(
                             text = "삭제가 동기화될 때까지 이 링크가 보일 수 있어요.",
@@ -854,13 +891,118 @@ private fun OutboxContent(
                             )
                         }
                     }
-                    if (entry.state != OutboxState.RUNNING && entry.state != OutboxState.SAVED) {
-                        WideOutlinedButton("변경 취소", onClick = { onDiscard(entry.requestId) })
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = entry.queueMessage(),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (entry.state != OutboxState.RUNNING && entry.state != OutboxState.SAVED) {
+                            TextButton(onClick = { onAskDiscard(entry) }) { Text("변경 취소") }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun QueueTargetLabel(target: QueueTarget, compact: Boolean) {
+    Text(
+        text = target.title,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = if (compact) 2 else Int.MAX_VALUE,
+        overflow = TextOverflow.Ellipsis,
+    )
+    target.address?.let { address ->
+        Text(
+            text = address,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = if (compact) 1 else Int.MAX_VALUE,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Asks before cancelling a queued request and returns the callback that opens the question.
+ * The choice is saved outside the scrolling list, so rotation cannot close it. It closes by itself
+ * when the request leaves the queue or changes state.
+ */
+@Composable
+internal fun queueDiscardConfirmation(
+    sessionKey: String,
+    entries: List<OutboxEntry>,
+    items: List<LibraryItemSummary>,
+    detail: LibraryItemDetail?,
+    onDiscard: (String) -> Unit,
+): (OutboxEntry) -> Unit {
+    var selected by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    val entry = entries.firstOrNull { it.discardKey() == selected }
+    if (entry == null) {
+        LaunchedEffect(Unit) { selected = null }
+    } else {
+        QueueDiscardDialog(
+            target = remember(entry, items, detail) { entry.queueTarget(items, detail) },
+            onKeep = { selected = null },
+            onDiscard = {
+                selected = null
+                onDiscard(entry.requestId)
+            },
+        )
+    }
+    return { selected = it.discardKey() }
+}
+
+private fun OutboxEntry.discardKey() = "$requestId:$state"
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QueueDiscardDialog(
+    target: QueueTarget,
+    onKeep: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    // A landscape phone shows only a few lines: use its width and put the warning before the details.
+    val compact = isCompactHeight()
+    val request = "${target.action} · ${target.time}"
+    AlertDialog(
+        onDismissRequest = onKeep,
+        modifier = if (compact) Modifier.padding(horizontal = 24.dp).width(640.dp) else Modifier,
+        properties = DialogProperties(usePlatformDefaultWidth = !compact),
+        title = { Text("이 요청을 취소할까요?") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    maxItemsInEachRow = if (compact) 2 else 1,
+                ) {
+                    QueueTargetLabel(target, compact = false)
+                }
+                if (!compact) Text(request)
+                Text("이 기기의 전송 대기열에서 요청을 지워요. 이미 서버에 반영된 내용은 되돌릴 수 없어요.")
+                if (compact) Text(request)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onKeep) { Text("유지") }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDiscard,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text("요청 취소") }
+        },
+    )
 }
 
 private fun LazyListScope.libraryListItems(

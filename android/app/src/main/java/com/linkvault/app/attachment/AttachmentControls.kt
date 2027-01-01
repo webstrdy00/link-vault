@@ -143,7 +143,8 @@ fun AttachmentControls(
 
     HorizontalDivider()
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        SectionTitle("이미지 첨부")
+        val replacing = incomingImageUri != null && state.item.activeAsset != null
+        SectionTitle(if (replacing) "기존 이미지를 교체할 사진" else "이미지 첨부")
         if (!state.sessionValid) {
             Text(
                 text = "로그인이 바뀌어 첨부 자료를 화면에서 지웠어요.",
@@ -153,18 +154,26 @@ fun AttachmentControls(
             return@Column
         }
 
+        if (incomingImageUri != null) {
+            SharedImagePreview(incomingImageUri)
+            WideTonalButton(
+                text = if (replacing) "공유 이미지로 교체" else "공유 이미지 첨부",
+                onClick = {
+                    attachmentViewModel.selectImage(
+                        context = context.applicationContext,
+                        uri = incomingImageUri,
+                        isIncomingImage = true,
+                    )
+                },
+                enabled = state.canMutateActiveAsset &&
+                    state.queuedIncomingUri != incomingImageUri.toString(),
+                modifier = Modifier.testTag("attachment-import-shared"),
+            )
+        }
         AttachmentStatusContent(state)
         ActivePreview(state)
         AttachmentButtons(
             state = state,
-            incomingImageUri = incomingImageUri,
-            onImportShared = { incoming ->
-                attachmentViewModel.selectImage(
-                    context = context.applicationContext,
-                    uri = incoming,
-                    isIncomingImage = true,
-                )
-            },
             onPick = {
                 picker.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -455,8 +464,6 @@ private fun ActivePreview(state: AttachmentUiState) {
 @Composable
 private fun AttachmentButtons(
     state: AttachmentUiState,
-    incomingImageUri: Uri?,
-    onImportShared: (Uri) -> Unit,
     onPick: () -> Unit,
     onDelete: () -> Unit,
     onRetryOcr: () -> Unit,
@@ -464,15 +471,6 @@ private fun AttachmentButtons(
 ) {
     val hasActiveAsset = state.item.activeAsset != null
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (incomingImageUri != null) {
-            WideTonalButton(
-                text = "공유 이미지 첨부",
-                onClick = { onImportShared(incomingImageUri) },
-                enabled = state.canMutateActiveAsset &&
-                    state.queuedIncomingUri != incomingImageUri.toString(),
-                modifier = Modifier.testTag("attachment-import-shared"),
-            )
-        }
         WideTonalButton(
             text = if (hasActiveAsset) "이미지 교체" else "이미지 첨부",
             onClick = onPick,

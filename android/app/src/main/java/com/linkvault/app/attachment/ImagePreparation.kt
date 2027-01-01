@@ -322,11 +322,23 @@ object ImagePreparation {
         return DecodedBitmap(bitmap = bitmap, orientationApplied = true)
     }
 
-    private fun decodeSampled(file: File, dimensions: ImageDimensions): Bitmap {
+    internal suspend fun sharedThumbnail(file: File): Bitmap = withContext(Dispatchers.IO) {
+        val dimensions = decodeBounds(file)
+        validateDimensions(dimensions)
+        val orientation = readOrientation(file)
+        val sampled = decodeSampled(file, dimensions, maxDimension = 512)
+        replaceBitmap(sampled, applyOrientation(sampled, orientation))
+    }
+
+    private fun decodeSampled(
+        file: File,
+        dimensions: ImageDimensions,
+        maxDimension: Int = MAX_LONG_DIMENSION,
+    ): Bitmap {
         var sampleSize = 1
         while (
-            dimensions.width / sampleSize > MAX_LONG_DIMENSION ||
-            dimensions.height / sampleSize > MAX_LONG_DIMENSION
+            dimensions.width / sampleSize > maxDimension ||
+            dimensions.height / sampleSize > maxDimension
         ) {
             sampleSize *= 2
         }

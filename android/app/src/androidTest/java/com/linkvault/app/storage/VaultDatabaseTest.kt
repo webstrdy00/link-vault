@@ -38,6 +38,19 @@ class VaultDatabaseTest {
     }
 
     @Test
+    fun userDiscardCannotRemoveClaimedSavedOrOtherOwnerRequests() = runBlocking {
+        val dao = database.outboxDao()
+        for (state in OutboxState.entries) {
+            val row = outboxEntry(UUID.randomUUID().toString(), "owner-a", "{}").copy(state = state)
+            dao.insertImmutable(row)
+            assertEquals(0, dao.discardIfIdle("owner-b", row.requestId))
+            val protected = state == OutboxState.RUNNING || state == OutboxState.SAVED
+            assertEquals(if (protected) 0 else 1, dao.discardIfIdle(row.ownerId, row.requestId))
+            assertEquals(if (protected) row else null, dao.findByRequestId(row.requestId))
+        }
+    }
+
+    @Test
     fun persistedRequestReopensWithOriginalBodyAndIdenticalEnqueueDoesNotResetIt() = runBlocking {
         val original = outboxEntry(
             requestId = UUID.randomUUID().toString(),

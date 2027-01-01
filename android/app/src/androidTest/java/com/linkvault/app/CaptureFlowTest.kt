@@ -3,6 +3,7 @@ package com.linkvault.app
 import android.app.Activity
 import android.app.Instrumentation.ActivityResult
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -16,10 +17,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,6 +45,8 @@ import org.hamcrest.Matchers.allOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -87,6 +92,26 @@ class CaptureFlowTest {
 
     private fun openCapture() {
         compose.onNodeWithTag("root-capture").performClick()
+    }
+
+    private fun rotateToLandscapePhone() {
+        compose.runOnUiThread {
+            compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        compose.waitUntil(10_000) {
+            compose.activity.resources.configuration.run { screenWidthDp > screenHeightDp }
+        }
+        compose.waitForIdle()
+        assumeTrue(compose.activity.resources.configuration.screenHeightDp < 480)
+    }
+
+    @Test
+    fun landscapeAddButtonNeverFloatsOverListContent() {
+        rotateToLandscapePhone()
+        // The title row spans the list, so its end is the right edge of every row and row action.
+        val rowEnd = compose.onNodeWithText("내 보관함").getUnclippedBoundsInRoot().right
+        val button = compose.onNodeWithTag("root-capture").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("$rowEnd overlaps ${button.left}", rowEnd <= button.left)
     }
 
     @Test

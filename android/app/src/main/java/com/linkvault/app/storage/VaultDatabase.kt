@@ -280,6 +280,16 @@ abstract class OutboxDao {
     @Query("DELETE FROM outbox WHERE owner_id = :ownerId AND request_id = :requestId")
     abstract suspend fun discard(ownerId: String, requestId: String): Int
 
+    // A worker may have claimed the request while the user was reviewing the dialog.
+    @Query(
+        """
+        DELETE FROM outbox
+        WHERE owner_id = :ownerId AND request_id = :requestId
+          AND state NOT IN ('running', 'saved')
+        """,
+    )
+    abstract suspend fun discardIfIdle(ownerId: String, requestId: String): Int
+
     @Query(
         """
         SELECT EXISTS(

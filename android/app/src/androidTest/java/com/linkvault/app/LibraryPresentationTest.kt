@@ -10,6 +10,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -29,6 +32,10 @@ import com.linkvault.app.library.LibraryCategoryRef
 import com.linkvault.app.library.LibraryItemCard
 import com.linkvault.app.library.LibraryItemSummary
 import com.linkvault.app.library.LibraryRootHeader
+import com.linkvault.app.library.OutboxContent
+import com.linkvault.app.library.queueDiscardConfirmation
+import com.linkvault.app.storage.OutboxEntry
+import com.linkvault.app.storage.OutboxState
 import com.linkvault.app.ui.VaultTheme
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -39,6 +46,85 @@ import org.junit.Test
 class LibraryPresentationTest {
     @get:Rule
     val compose = createComposeRule()
+
+    private val queued = (1..2).map { n ->
+        OutboxEntry(
+            requestId = "request-$n",
+            ownerId = "owner",
+            method = "POST",
+            path = "/items",
+            payloadJson = """{"title":"링크 $n","url":"https://example.com/$n"}""",
+            state = OutboxState.PENDING,
+            attemptCount = 0,
+            createdAt = 1000L * n,
+            expiresAt = 3000L,
+            nextAttemptAt = 1000L * n,
+        )
+    }
+
+    @Composable
+    private fun Queue(entries: List<OutboxEntry>, isRootList: Boolean, onDiscard: (String) -> Unit) {
+        VaultTheme {
+            OutboxContent(
+                entries = entries,
+                items = emptyList(),
+                detail = null,
+                isRootList = isRootList,
+                edit = null,
+                delete = null,
+                onRetry = {},
+                onAskDiscard = queueDiscardConfirmation("session", entries, emptyList(), null, onDiscard),
+                onReconfirmSave = {},
+                onLoadLatest = {},
+                onLoadLatestDelete = {},
+                onOpenItem = null,
+            )
+        }
+    }
+
+    @Test
+    fun discardConfirmationSurvivesRotationAndClosesOnceTheRequestStarts() {
+        val visible = mutableStateOf(queued)
+        val discarded = mutableListOf<String>()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Queue(visible.value, isRootList = true, onDiscard = discarded::add) }
+        compose.onAllNodesWithText("변경 취소")[1].performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("이 요청을 취소할까요?").assertIsDisplayed()
+        compose.onAllNodesWithText("example.com/2").assertCountEquals(2)
+        compose.onAllNodesWithText("example.com/1").assertCountEquals(1)
+
+        compose.runOnIdle { visible.value = queued.map { it.copy(state = OutboxState.RUNNING) } }
+        compose.onNodeWithText("요청 취소").assertDoesNotExist()
+        compose.runOnIdle { visible.value = queued }
+        compose.onNodeWithText("요청 취소").assertDoesNotExist()
+
+        compose.onAllNodesWithText("변경 취소")[1].performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("요청 취소").performClick()
+        compose.runOnIdle { assertEquals(listOf("request-2"), discarded) }
+    }
+
+    @Test
+    fun discardRequiresConfirmationAndNeverRetargetsAnotherRow() {
+        val rows = queued
+        val visible = mutableStateOf(rows)
+        val discarded = mutableListOf<String>()
+        compose.setContent { Queue(visible.value, isRootList = false, onDiscard = discarded::add) }
+        compose.onNodeWithText("변경 취소").assertDoesNotExist()
+        compose.onNodeWithText("전체 보기").performClick()
+        compose.onNodeWithText("링크 1").assertExists()
+        compose.onNodeWithText("example.com/2").assertExists()
+        compose.onAllNodesWithText("변경 취소")[1].performClick()
+        compose.onNodeWithText("유지").performClick()
+        compose.runOnIdle { assertTrue(discarded.isEmpty()) }
+        compose.onAllNodesWithText("변경 취소")[0].performClick()
+        compose.runOnIdle { visible.value = rows.drop(1) }
+        compose.onNodeWithText("요청 취소").assertDoesNotExist()
+        compose.onNodeWithText("변경 취소").performClick()
+        compose.onNodeWithText("요청 취소").performClick()
+        compose.runOnIdle { assertEquals(listOf("request-2"), discarded) }
+    }
 
     @Test
     fun editorialRowKeepsRealMetadataVisibleAndWholeRowOpensDetail() {

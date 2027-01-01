@@ -107,6 +107,13 @@ class OutboxRepository(
         }
     }
 
+    suspend fun discardIfIdle(ownerId: String, requestId: String): Boolean {
+        val owner = ownerId.requireOwnerId()
+        return client.withSessionOwner(owner) {
+            outbox.discardIfIdle(owner, requestId) == 1
+        }
+    }
+
     suspend fun retry(ownerId: String, requestId: String) {
         val normalizedOwnerId = ownerId.requireOwnerId()
         client.withSessionOwner(normalizedOwnerId) {

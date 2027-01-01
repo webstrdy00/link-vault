@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.linkvault.app.attachment.SharedImagePreview
 import com.linkvault.app.auth.AccountScreen
 import com.linkvault.app.capture.CaptureInput
 import com.linkvault.app.capture.InvalidUrlReason
@@ -200,6 +201,10 @@ class MainActivity : ComponentActivity() {
         val logoutGeneration by app.logoutGeneration.collectAsState()
         val draftError by app.draftError.collectAsState()
         val incomingImageDraft by app.incomingImageStore.draft.collectAsState()
+        val selectedImage = selectedSharedImageIndex?.let(capture.imageUris::getOrNull)
+        val attachableImage = incomingImageDraft?.takeIf { draft ->
+            !capture.isImageShare || imageCapture.matches(draft.id, selectedImage)
+        }
         val accountSessionState by app.accountClient.sessionState.collectAsState()
         val privateSessionIdentity = PrivateSessionIdentity(
             generation = accountSessionState.generation,
@@ -334,7 +339,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val consumeIncomingImage: () -> Unit = {
-            incomingImageDraft?.id?.let { draftId ->
+            attachableImage?.id?.let { draftId ->
                 lifecycleScope.launch {
                     app.incomingImageStore.consume(draftId)
                 }
@@ -416,7 +421,7 @@ class MainActivity : ComponentActivity() {
                         input = input,
                         selectedUrl = selectedUrl,
                         selectedSharedImageIndex = selectedSharedImageIndex,
-                        incomingImageImported = incomingImageDraft != null,
+                        incomingImageUri = attachableImage?.uri,
                         openError = openError,
                         persistenceError = draftError ?: recoveryError,
                         showHelp = showCaptureHelp,
@@ -457,7 +462,7 @@ class MainActivity : ComponentActivity() {
                                 entryId = saveEntryId,
                                 initialUrl = saveUrl,
                                 sharedText = saveSharedText,
-                                incomingImageUri = incomingImageDraft?.uri,
+                                incomingImageUri = attachableImage?.uri,
                                 onIncomingImageConsumed = consumeIncomingImage,
                                 onBack = { leaveSaveFlow() },
                                 onSaveAcceptedChange = { accepted -> captureAccepted = accepted },
@@ -476,7 +481,7 @@ class MainActivity : ComponentActivity() {
                                 initialUrl = null,
                                 sharedText = "",
                                 initialItemId = discoveryItemId,
-                                incomingImageUri = incomingImageDraft?.uri,
+                                incomingImageUri = attachableImage?.uri,
                                 onIncomingImageConsumed = consumeIncomingImage,
                                 onBack = { discoveryItemId = null },
                                 onSignIn = { openRoot(RootDestination.ACCOUNT) },
@@ -494,7 +499,7 @@ class MainActivity : ComponentActivity() {
                                 onAdd = openCapture,
                                 initialUrl = null,
                                 sharedText = "",
-                                incomingImageUri = incomingImageDraft?.uri,
+                                incomingImageUri = attachableImage?.uri,
                                 onIncomingImageConsumed = consumeIncomingImage,
                                 onBack = {},
                                 onSignIn = { openRoot(RootDestination.ACCOUNT) },
@@ -541,7 +546,7 @@ class MainActivity : ComponentActivity() {
         input: String,
         selectedUrl: String?,
         selectedSharedImageIndex: Int?,
-        incomingImageImported: Boolean,
+        incomingImageUri: Uri?,
         openError: String?,
         persistenceError: String?,
         showHelp: Boolean,
@@ -601,7 +606,7 @@ class MainActivity : ComponentActivity() {
                 targetUrl = targetUrl,
                 validationMessage = validationMessage,
                 selectedSharedImageIndex = selectedSharedImageIndex,
-                incomingImageImported = incomingImageImported,
+                incomingImageUri = incomingImageUri,
                 openError = openError,
                 persistenceError = persistenceError,
                 showHelp = showHelp,
@@ -626,7 +631,7 @@ class MainActivity : ComponentActivity() {
         targetUrl: String?,
         validationMessage: String?,
         selectedSharedImageIndex: Int?,
-        incomingImageImported: Boolean,
+        incomingImageUri: Uri?,
         openError: String?,
         persistenceError: String?,
         showHelp: Boolean,
@@ -696,27 +701,38 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
-                    OutlinedButton(
-                        onClick = { selectedSharedImageIndex?.let(onImportImage) },
-                        enabled = selectedSharedImageIndex != null,
-                        shape = MaterialTheme.shapes.small,
-                    ) {
-                        Text("선택한 이미지 가져오기")
+                    if (incomingImageUri == null && !imageCapture.importing) {
+                        if (selectedSharedImageIndex != null) {
+                            Text("이미지 ${selectedSharedImageIndex + 1} 선택 · 가져온 뒤 첨부할 수 있어요.")
+                        }
+                        OutlinedButton(
+                            onClick = { selectedSharedImageIndex?.let(onImportImage) },
+                            enabled = selectedSharedImageIndex != null,
+                            shape = MaterialTheme.shapes.small,
+                        ) {
+                            Text("선택한 이미지 가져오기")
+                        }
                     }
                 }
+                if (imageCapture.importing) Text("공유 이미지를 가져오고 있어요.")
             }
 
             imageError?.let { message ->
                 StatusMessage(text = message, color = MaterialTheme.colorScheme.error)
             }
 
-            if (incomingImageImported) {
+            if (incomingImageUri != null) {
                 NoticeBox(color = MaterialTheme.colorScheme.tertiaryContainer) {
                     Text(
-                        text = "공유 이미지를 임시로 가져왔습니다.",
+                        text = if (capture.imageUris.size > 1 && selectedSharedImageIndex != null) {
+                            "가져온 사진 · 이미지 ${selectedSharedImageIndex + 1}"
+                        } else {
+                            "공유 이미지를 임시로 가져왔습니다."
+                        },
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text("원본은 변경하지 않았습니다. 가져온 이미지는 24시간 동안 임시로 보관됩니다.")
+                    SharedImagePreview(incomingImageUri)
+                    Text("원본은 그대로 두고 24시간 동안 임시 보관해요.")
                     OutlinedButton(
                         onClick = { onSave(targetUrl, input) },
                         shape = MaterialTheme.shapes.small,

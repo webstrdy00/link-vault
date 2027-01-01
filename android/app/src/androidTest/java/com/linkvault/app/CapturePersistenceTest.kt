@@ -216,6 +216,50 @@ class CapturePersistenceTest {
     }
 
     @Test
+    fun switchingSelectionHidesTheOldDraftUntilTheSelectedImageIsImported(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<LinkVaultApplication>()
+        val directory = File(app.cacheDir, "fixture_images").apply { mkdirs() }
+        val sources = (1..2).map { number ->
+            File(directory, "switch-$number.png").apply { writeBytes(byteArrayOf(number.toByte())) }
+        }
+        val intent = Intent(app, MainActivity::class.java).apply {
+            action = Intent.ACTION_SEND_MULTIPLE
+            type = "image/png"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(sources.map(FixtureImageProvider::uriForFile)))
+        }
+        val proceed = "공유 이미지를 첨부할 항목 선택"
+        fun tap(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+        fun awaitImport(number: Int) {
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText("가져온 사진 · 이미지 $number").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(proceed).assertExists()
+            val draft = requireNotNull(app.incomingImageStore.draft.value)
+            assertTrue(File(requireNotNull(draft.uri.path)).readBytes().contentEquals(sources[number - 1].readBytes()))
+        }
+        app.incomingImageStore.clear()
+        try {
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                tap("이미지 1")
+                tap("선택한 이미지 가져오기")
+                awaitImport(1)
+                tap("이미지 2")
+                compose.onNodeWithText(proceed).assertDoesNotExist()
+                scenario.recreate()
+                compose.onNodeWithText(proceed).assertDoesNotExist()
+                tap("선택한 이미지 가져오기")
+                awaitImport(2)
+                scenario.recreate()
+                awaitImport(2)
+            }
+        } finally {
+            app.incomingImageStore.clear()
+            sources.forEach(File::delete)
+        }
+    }
+
+    @Test
     fun multipleImageShareRequiresOneSelectionAndRetainsItAcrossRecreation() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<LinkVaultApplication>()
         val sourceDirectory = File(app.cacheDir, "fixture_images").apply {

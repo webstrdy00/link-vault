@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -18,16 +19,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -56,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,12 +69,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -78,14 +94,18 @@ import com.linkvault.app.capture.CaptureInput
 import com.linkvault.app.capture.InvalidUrlReason
 import com.linkvault.app.capture.ParseResult
 import com.linkvault.app.discovery.DiscoveryScreen
+import com.linkvault.app.library.LIBRARY_SHARED_TEXT_MAX_CODE_POINTS
 import com.linkvault.app.library.LibraryScreen
+import com.linkvault.app.library.codePointLength
 import com.linkvault.app.privacy.PrivacyScreen
 import com.linkvault.app.ui.NestedTopBar
 import com.linkvault.app.ui.NoticeBox
 import com.linkvault.app.ui.StatusMessage
 import com.linkvault.app.ui.VaultTheme
+import com.linkvault.app.ui.isCompactHeight
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -215,7 +235,6 @@ class MainActivity : ComponentActivity() {
         var routedSessionGeneration by rememberSaveable { mutableStateOf<Long?>(null) }
         var routedSessionOwner by rememberSaveable { mutableStateOf<String?>(null) }
 
-        /** Clears the typed capture once its save request is durable, so it is not offered again. */
         fun clearInput() {
             draftTouched = true
             input = ""
@@ -227,7 +246,8 @@ class MainActivity : ComponentActivity() {
         fun discardAcceptedCapture(): Boolean {
             if (!captureAccepted) return false
             captureAccepted = false
-            clearInput()
+            // A link-only save did not submit the draft text. Keep it available in 이어쓰기.
+            if (saveSharedText.isNotEmpty()) clearInput()
             return true
         }
 
@@ -581,6 +601,17 @@ class MainActivity : ComponentActivity() {
                 "유효하지 않은 주소는 제외했습니다. 아래 후보를 확인하세요."
             else -> null
         }
+        val remaining = remember(input) {
+            LIBRARY_SHARED_TEXT_MAX_CODE_POINTS - input.codePointLength()
+        }
+        val overLimit = remaining < 0
+        val counter = when {
+            input.isBlank() || parsed.inputTooLong -> null
+            overLimit -> "${-remaining}자 초과 · 공유 글은 ${LIBRARY_SHARED_TEXT_MAX_CODE_POINTS}자까지 저장할 수 있어요."
+            else -> "공유 글 ${remaining}자 남음"
+        }
+        val compactHeight = isCompactHeight()
+        val keyboardOpen = isKeyboardOpen()
 
         Column(
             modifier = Modifier
@@ -588,23 +619,30 @@ class MainActivity : ComponentActivity() {
                 .safeDrawingPadding()
                 .testTag("capture-screen"),
         ) {
-            NestedTopBar(
-                title = if (capture.isRestoredDraft && input.isNotBlank()) {
-                    "링크 저장 · 이어쓰기"
-                } else {
-                    "링크 저장"
-                },
-                navigationLabel = "링크 저장 닫기",
-                navigationIcon = Icons.Outlined.Close,
-                navigationTag = "capture-close",
-                onNavigate = onClose,
-            )
+            // A landscape keyboard leaves about two lines; give them to the text being written.
+            if (!(keyboardOpen && compactHeight)) {
+                NestedTopBar(
+                    title = if (capture.isRestoredDraft && input.isNotBlank()) {
+                        "링크 저장 · 이어쓰기"
+                    } else {
+                        "링크 저장"
+                    },
+                    navigationLabel = "링크 저장 닫기",
+                    navigationIcon = Icons.Outlined.Close,
+                    navigationTag = "capture-close",
+                    onNavigate = onClose,
+                )
+            }
             CaptureForm(
+                modifier = Modifier.weight(1f),
+                keyboardOpen = keyboardOpen,
                 capture = capture,
                 input = input,
                 parsed = parsed,
                 targetUrl = targetUrl,
-                validationMessage = validationMessage,
+                overLimit = overLimit,
+                guidance = listOfNotNull(validationMessage, counter.takeUnless { keyboardOpen })
+                    .joinToString("\n"),
                 selectedSharedImageIndex = selectedSharedImageIndex,
                 incomingImageUri = incomingImageUri,
                 openError = openError,
@@ -620,16 +658,45 @@ class MainActivity : ComponentActivity() {
                 onOpenOriginal = onOpenOriginal,
                 onSave = onSave,
             )
+            // Pinned above the keyboard, which would otherwise cover the count under the field.
+            if (keyboardOpen && counter != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = counter,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (overLimit) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = if (compactHeight) 1 else Int.MAX_VALUE,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 
     @Composable
+    private fun isKeyboardOpen(): Boolean {
+        val ime = WindowInsets.ime
+        val density = LocalDensity.current
+        return remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }.value
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Composable
     private fun CaptureForm(
+        modifier: Modifier,
+        keyboardOpen: Boolean,
         capture: IncomingCapture,
         input: String,
         parsed: ParseResult,
         targetUrl: String?,
-        validationMessage: String?,
+        overLimit: Boolean,
+        guidance: String,
         selectedSharedImageIndex: Int?,
         incomingImageUri: Uri?,
         openError: String?,
@@ -645,9 +712,50 @@ class MainActivity : ComponentActivity() {
         onOpenOriginal: (String) -> Unit,
         onSave: (String?, String) -> Unit,
     ) {
+        var visibleHeight by remember { mutableIntStateOf(0) }
+        val density = LocalDensity.current
+        val fieldPadding = with(density) { FIELD_PADDING.toPx() }
+        // Half of the label sits above the outline.
+        val textTop = with(density) { MaterialTheme.typography.bodySmall.lineHeight.toPx() / 2 } + fieldPadding
+        // Large font scales are not linear, so the line follows the font size as the text layout does.
+        val lineHeight = MaterialTheme.typography.bodyLarge.run {
+            with(density) { fontSize.toPx() } * (lineHeight.value / fontSize.value)
+        }
+        // The field scrolls to its cursor, so it must not grow past the space above the keyboard.
+        val fieldLines by remember(keyboardOpen, textTop, lineHeight) {
+            derivedStateOf {
+                if (keyboardOpen) {
+                    ((visibleHeight - textTop) / lineHeight).toInt().coerceIn(1, FIELD_MAX_LINES)
+                } else {
+                    FIELD_MAX_LINES
+                }
+            }
+        }
+        val fieldPosition = remember { BringIntoViewRequester() }
+        var resetScroll by remember { mutableStateOf(false) }
+        LaunchedEffect(keyboardOpen, textTop, lineHeight) {
+            if (!keyboardOpen) return@LaunchedEffect
+            snapshotFlow { visibleHeight }.collectLatest { height ->
+                // Every step of the keyboard animation restarts this, so only its final height counts.
+                repeat(KEYBOARD_SETTLE_FRAMES) { withFrameNanos {} }
+                try {
+                    resetScroll = true
+                    repeat(2) { withFrameNanos {} }
+                } finally {
+                    resetScroll = false
+                }
+                val textBottom = textTop + fieldLines * lineHeight
+                // When even one line is tight, the label gives way to the text.
+                val top = if (textBottom <= height) 0f else textTop
+                fieldPosition.bringIntoView(
+                    Rect(0f, top, 1f, minOf(textBottom + fieldPadding, top + height)),
+                )
+            }
+        }
         Column(
-            modifier = Modifier
-                .fillMaxSize()
+            modifier = modifier
+                .fillMaxWidth()
+                .onSizeChanged { visibleHeight = it.height }
                 .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -734,7 +842,9 @@ class MainActivity : ComponentActivity() {
                     SharedImagePreview(incomingImageUri)
                     Text("원본은 그대로 두고 24시간 동안 임시 보관해요.")
                     OutlinedButton(
-                        onClick = { onSave(targetUrl, input) },
+                        onClick = {
+                            if (overLimit) onSave(null, "") else onSave(targetUrl, input)
+                        },
                         shape = MaterialTheme.shapes.small,
                     ) {
                         Text("공유 이미지를 첨부할 항목 선택")
@@ -745,15 +855,17 @@ class MainActivity : ComponentActivity() {
             OutlinedTextField(
                 value = input,
                 onValueChange = onInputChange,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(fieldPosition),
                 label = { Text("공유 텍스트 또는 원문 URL") },
-                minLines = 3,
-                maxLines = 8,
-                isError = parsed.inputTooLong ||
+                minLines = minOf(3, fieldLines),
+                maxLines = fieldLines,
+                isError = overLimit || parsed.inputTooLong ||
                     (input.isNotBlank() && parsed.urls.isEmpty()),
-                supportingText = validationMessage?.let { message ->
-                    { Text(message) }
-                },
+                // An empty line here would take the space of a text line above the keyboard.
+                supportingText = if (keyboardOpen && guidance.isEmpty()) null else ({ Text(guidance) }),
+                visualTransformation = if (resetScroll) CursorAtStart else VisualTransformation.None,
             )
 
             persistenceError?.let { message ->
@@ -804,15 +916,21 @@ class MainActivity : ComponentActivity() {
                 StatusMessage(text = message, color = MaterialTheme.colorScheme.error)
             }
 
+            if (overLimit && targetUrl != null) {
+                Text(
+                    text = "링크만 저장하면 공유 글은 이 기기의 ‘이어쓰기’에 남아요.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             Button(
-                onClick = { onSave(targetUrl, input) },
+                onClick = { onSave(targetUrl, if (overLimit) "" else input) },
                 enabled = targetUrl != null && !parsed.inputTooLong,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("capture-save"),
                 shape = MaterialTheme.shapes.small,
             ) {
-                Text("다음")
+                Text(if (overLimit && targetUrl != null) "링크만 저장" else "다음")
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1023,6 +1141,32 @@ class MainActivity : ComponentActivity() {
 
 /** Keeps lines readable and controls within reach on tablets; phones are narrower than this. */
 private val CONTENT_MAX_WIDTH = 640.dp
+
+/** Space between the outline of a Material text field and its text. */
+private val FIELD_PADDING = 16.dp
+private const val FIELD_MAX_LINES = 8
+private const val KEYBOARD_SETTLE_FRAMES = 6
+
+/**
+ * The same text with its cursor shown at the start. A text field scrolls to its cursor only when the
+ * cursor moves, so a field that shrinks above the keyboard can hide the tapped line or stop halfway
+ * through one. Passing through the start scrolls it back to whole lines around the cursor.
+ *
+ * The invisible annotation makes this a different text: only then is the cursor handle placed again.
+ */
+private val CursorAtStart = VisualTransformation { text ->
+    TransformedText(
+        buildAnnotatedString {
+            append(text)
+            addStringAnnotation(tag = "cursor", annotation = "start", start = 0, end = 0)
+        },
+        object : OffsetMapping {
+            override fun originalToTransformed(offset: Int) = 0
+
+            override fun transformedToOriginal(offset: Int) = offset
+        },
+    )
+}
 
 private fun Modifier.centeredContentWidth(): Modifier =
     wrapContentWidth(Alignment.CenterHorizontally)

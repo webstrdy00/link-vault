@@ -48,6 +48,39 @@ class CapturePersistenceTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test
+    fun shareLimitCountsCodePointsAndLinkOnlyRequiresOneValidUrl() {
+        val app = ApplicationProvider.getApplicationContext<LinkVaultApplication>()
+        val prefix = "https://example.com/one "
+        val exact = prefix.padEnd(3999, '가') + "📷"
+        val intent = Intent(app, MainActivity::class.java).apply {
+            action = Intent.ACTION_SEND
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, exact)
+        }
+        try {
+            ActivityScenario.launch<MainActivity>(intent).use {
+                val field = compose.onNodeWithText("공유 텍스트 또는 원문 URL")
+                compose.onNodeWithText("공유 글 0자 남음").assertExists()
+                compose.onNodeWithTag("capture-save").performScrollTo().assertIsEnabled()
+                field.performScrollTo().performTextReplacement(exact + "끝")
+                compose.onNodeWithText("1자 초과", substring = true).assertExists()
+                compose.onNodeWithText("링크만 저장").performScrollTo().assertIsEnabled()
+                compose.onNodeWithText("다음").assertDoesNotExist()
+                field.performScrollTo().performTextReplacement(exact + " https://example.com/two")
+                compose.onNodeWithTag("capture-save").performScrollTo().assertIsNotEnabled()
+                compose.onNodeWithText("https://example.com/two").performScrollTo().performClick()
+                compose.onNodeWithText("링크만 저장").performScrollTo().assertIsEnabled()
+                field.performScrollTo().performTextReplacement("가".repeat(4001))
+                compose.onNodeWithTag("capture-save").performScrollTo().assertIsNotEnabled()
+                field.performScrollTo().performTextReplacement(prefix)
+                compose.onNodeWithText("다음").performScrollTo().assertIsEnabled()
+            }
+        } finally {
+            app.persistCapture("", null)
+        }
+    }
+
+    @Test
     fun sharedTextAndSelectionSurviveFreshActivity(): Unit = runBlocking {
         val app = ApplicationProvider.getApplicationContext<LinkVaultApplication>()
         val text = "https://example.com/draft-first https://example.com/draft-second"

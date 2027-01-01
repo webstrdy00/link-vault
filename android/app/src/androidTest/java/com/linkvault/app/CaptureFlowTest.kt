@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Instrumentation.ActivityResult
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -14,6 +16,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -22,15 +25,25 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasData
@@ -96,6 +109,8 @@ class CaptureFlowTest {
 
     private fun rotateToLandscapePhone() {
         compose.runOnUiThread {
+            // showKeyboard() stands in for the real one, which would also outlive the test.
+            compose.activity.window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
             compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
         compose.waitUntil(10_000) {
@@ -105,6 +120,22 @@ class CaptureFlowTest {
         assumeTrue(compose.activity.resources.configuration.screenHeightDp < 480)
     }
 
+    /** Sends keyboard insets straight to the content, so the result does not depend on the installed IME. */
+    private fun showKeyboard(height: Int) {
+        compose.runOnUiThread {
+            val content = compose.activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+            val current = checkNotNull(ViewCompat.getRootWindowInsets(content))
+            ViewCompat.dispatchApplyWindowInsets(
+                content,
+                WindowInsetsCompat.Builder(current)
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
+                    .setVisible(WindowInsetsCompat.Type.ime(), height > 0)
+                    .build(),
+            )
+        }
+        compose.waitForIdle()
+    }
+
     @Test
     fun landscapeAddButtonNeverFloatsOverListContent() {
         rotateToLandscapePhone()
@@ -112,6 +143,49 @@ class CaptureFlowTest {
         val rowEnd = compose.onNodeWithText("내 보관함").getUnclippedBoundsInRoot().right
         val button = compose.onNodeWithTag("root-capture").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("$rowEnd overlaps ${button.left}", rowEnd <= button.left)
+    }
+
+    @Test
+    fun landscapeKeyboardLeavesTheTextAndRemainingCountVisible() {
+        val text = "https://example.com/long ".padEnd(4000, '가')
+        rotateToLandscapePhone()
+        share(text)
+        compose.onNodeWithTag("capture-close").assertExists()
+        val root = compose.onRoot().getUnclippedBoundsInRoot()
+        val keyboard = root.height * 0.62f
+        showKeyboard(with(compose.density) { keyboard.roundToPx() })
+
+        val count = compose.onNodeWithText("공유 글 0자 남음").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("$count is behind the keyboard", count.bottom <= root.bottom - keyboard)
+        val field = compose.onNodeWithText("공유 텍스트 또는 원문 URL").assertTextContains(text)
+        // Label overhang, top padding and one 24dp line must fit between the top and the count.
+        val visible = field.getBoundsInRoot()
+        assertTrue("$visible hides the text", visible.height >= 48.dp && visible.bottom <= count.top)
+        compose.onNodeWithTag("capture-close").assertDoesNotExist()
+
+        showKeyboard(0)
+        compose.onNodeWithTag("capture-close").assertExists()
+        compose.onNodeWithText("공유 글 0자 남음").assertExists()
+    }
+
+    @Test
+    fun landscapeKeyboardKeepsTheCursorLineInTheField() {
+        val cursor = 300
+        rotateToLandscapePhone()
+        share("https://example.com/long ".padEnd(4000, '가'))
+        val field = compose.onNodeWithText("공유 텍스트 또는 원문 URL")
+        field.performSemanticsAction(SemanticsActions.SetSelection) { it(cursor, cursor, false) }
+        showKeyboard(with(compose.density) { (compose.onRoot().getUnclippedBoundsInRoot().height * 0.62f).roundToPx() })
+
+        // Whatever line the field shows is the one a tap lands on.
+        field.performTouchInput { click(center) }
+        compose.waitForIdle()
+        val layout = mutableListOf<TextLayoutResult>()
+        field.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+        val tapped = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange].start
+        val lines = layout.single()
+        val distance = lines.getLineForOffset(cursor) - lines.getLineForOffset(tapped)
+        assertTrue("The cursor is $distance lines away from the visible text", distance in 0..1)
     }
 
     @Test

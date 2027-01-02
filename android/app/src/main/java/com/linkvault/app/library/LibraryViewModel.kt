@@ -35,13 +35,20 @@ class LibraryViewModel internal constructor(
     private val sessionGeneration: Long,
     initialUrl: String?,
     sharedText: String,
+    initialTitle: String,
+    initialNote: String,
     initialItemId: String?,
 ) : ViewModel() {
     private val listRecoveryPolicy = LibraryListRecoveryPolicy()
     private val mutableUiState = MutableStateFlow(
         LibraryUiState(
             availability = LibraryAvailability.Checking,
-            form = LibrarySaveForm(initialUrl = initialUrl, sharedText = sharedText),
+            form = LibrarySaveForm(
+                initialUrl = initialUrl,
+                sharedText = sharedText,
+                title = initialTitle,
+                note = initialNote,
+            ),
         ),
     )
     val uiState: StateFlow<LibraryUiState> = mutableUiState.asStateFlow()
@@ -2103,6 +2110,8 @@ class LibraryViewModel internal constructor(
             sessionGeneration: Long,
             initialUrl: String?,
             sharedText: String,
+            initialTitle: String,
+            initialNote: String,
             initialItemId: String? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -2116,6 +2125,8 @@ class LibraryViewModel internal constructor(
                     sessionGeneration,
                     initialUrl,
                     sharedText,
+                    initialTitle,
+                    initialNote,
                     initialItemId,
                 ) as T
             }

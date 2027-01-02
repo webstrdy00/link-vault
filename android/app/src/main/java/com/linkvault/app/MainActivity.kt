@@ -94,6 +94,7 @@ import com.linkvault.app.capture.CaptureInput
 import com.linkvault.app.capture.InvalidUrlReason
 import com.linkvault.app.capture.ParseResult
 import com.linkvault.app.discovery.DiscoveryScreen
+import com.linkvault.app.library.DiscardEditDialog
 import com.linkvault.app.library.LIBRARY_SHARED_TEXT_MAX_CODE_POINTS
 import com.linkvault.app.library.LibraryScreen
 import com.linkvault.app.library.codePointLength
@@ -208,7 +209,12 @@ class MainActivity : ComponentActivity() {
         var discoveryEntryId by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
         var saveUrl by rememberSaveable { mutableStateOf<String?>(null) }
         var saveSharedText by rememberSaveable { mutableStateOf("") }
+        var saveTitle by rememberSaveable { mutableStateOf("") }
+        var saveNote by rememberSaveable { mutableStateOf("") }
         var captureAccepted by rememberSaveable { mutableStateOf(false) }
+        var unsavedSaveFlowEdit by rememberSaveable { mutableStateOf(false) }
+        var unsavedDiscoveryEdit by rememberSaveable { mutableStateOf(false) }
+        var rootAfterDiscard by rememberSaveable { mutableStateOf<Int?>(null) }
 
         var input by rememberSaveable { mutableStateOf(capture.text) }
         var selectedUrl by rememberSaveable { mutableStateOf(capture.selectedUrl) }
@@ -243,9 +249,15 @@ class MainActivity : ComponentActivity() {
             app.persistCapture("", null)
         }
 
+        fun finishAcceptedCapture() {
+            captureAccepted = false
+            saveTitle = ""
+            saveNote = ""
+        }
+
         fun discardAcceptedCapture(): Boolean {
             if (!captureAccepted) return false
-            captureAccepted = false
+            finishAcceptedCapture()
             // A link-only save did not submit the draft text. Keep it available in 이어쓰기.
             if (saveSharedText.isNotEmpty()) clearInput()
             return true
@@ -260,10 +272,17 @@ class MainActivity : ComponentActivity() {
             selectedRootOrdinal = destination.ordinal
         }
 
+        /** The library keeps its edit while another tab is open. These screens would lose it. */
+        fun selectRoot(destination: RootDestination) {
+            val losesEdit = (saveFlowActive && unsavedSaveFlowEdit) ||
+                (discoveryItemId != null && unsavedDiscoveryEdit)
+            if (losesEdit) rootAfterDiscard = destination.ordinal else openRoot(destination)
+        }
+
         fun leaveSaveFlow() {
             saveFlowActive = false
             if (discardAcceptedCapture()) {
-                selectedRootOrdinal = RootDestination.LIBRARY.ordinal
+                if (discoveryItemId == null) selectedRootOrdinal = RootDestination.LIBRARY.ordinal
             } else {
                 showCapture = true
             }
@@ -275,6 +294,9 @@ class MainActivity : ComponentActivity() {
             discoveryItemId = null
             saveUrl = null
             saveSharedText = ""
+            saveTitle = ""
+            saveNote = ""
+            rootAfterDiscard = null
             rootLibraryEntryId = UUID.randomUUID().toString()
             saveEntryId = UUID.randomUUID().toString()
             discoveryEntryId = UUID.randomUUID().toString()
@@ -328,10 +350,10 @@ class MainActivity : ComponentActivity() {
                 openError = null
                 selectedSharedImageIndex = if (capture.imageUris.size == 1) 0 else null
                 if (capture.isExternalShare) {
-                    captureAccepted = false
+                    if (captureAccepted) finishAcceptedCapture()
                     saveFlowActive = false
                     showPrivacy = false
-                    discoveryItemId = null
+                    if (!unsavedDiscoveryEdit) discoveryItemId = null
                     showCapture = true
                 }
             }
@@ -346,8 +368,8 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = showCapture || saveFlowActive || discoveryItemId != null) {
             when {
                 saveFlowActive -> leaveSaveFlow()
-                discoveryItemId != null -> discoveryItemId = null
                 showCapture -> showCapture = false
+                discoveryItemId != null -> discoveryItemId = null
             }
         }
 
@@ -371,12 +393,15 @@ class MainActivity : ComponentActivity() {
         }
         val openSaveFlow: (String?, String) -> Unit = { url, sharedText ->
             saveEntryId = UUID.randomUUID().toString()
+            if (url != saveUrl) {
+                saveTitle = ""
+                saveNote = ""
+            }
             saveUrl = url
             saveSharedText = sharedText
             captureAccepted = false
             showCapture = false
             showPrivacy = false
-            discoveryItemId = null
             saveFlowActive = true
         }
 
@@ -406,7 +431,7 @@ class MainActivity : ComponentActivity() {
                             label = "보관함",
                             image = Icons.AutoMirrored.Outlined.List,
                             testTag = "root-library",
-                            onClick = { openRoot(RootDestination.LIBRARY) },
+                            onClick = { selectRoot(RootDestination.LIBRARY) },
                         )
                         RootNavigationItem(
                             selected = !showCapture && !saveFlowActive &&
@@ -414,7 +439,7 @@ class MainActivity : ComponentActivity() {
                             label = "검색",
                             image = Icons.Outlined.Search,
                             testTag = "root-discovery",
-                            onClick = { openRoot(RootDestination.DISCOVERY) },
+                            onClick = { selectRoot(RootDestination.DISCOVERY) },
                         )
                         RootNavigationItem(
                             selected = !showCapture && !saveFlowActive &&
@@ -422,12 +447,23 @@ class MainActivity : ComponentActivity() {
                             label = "설정",
                             image = Icons.Outlined.Settings,
                             testTag = "root-account",
-                            onClick = { openRoot(RootDestination.ACCOUNT) },
+                            onClick = { selectRoot(RootDestination.ACCOUNT) },
                         )
                     }
                 }
             },
         ) { contentPadding ->
+            rootAfterDiscard?.let { root ->
+                DiscardEditDialog(
+                    onDiscard = {
+                        rootAfterDiscard = null
+                        unsavedSaveFlowEdit = false
+                        unsavedDiscoveryEdit = false
+                        openRoot(RootDestination.entries[root])
+                    },
+                    onKeepEditing = { rootAfterDiscard = null },
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -482,10 +518,17 @@ class MainActivity : ComponentActivity() {
                                 entryId = saveEntryId,
                                 initialUrl = saveUrl,
                                 sharedText = saveSharedText,
+                                initialTitle = saveTitle,
+                                initialNote = saveNote,
                                 incomingImageUri = attachableImage?.uri,
                                 onIncomingImageConsumed = consumeIncomingImage,
                                 onBack = { leaveSaveFlow() },
+                                onSaveTextChange = { title, note ->
+                                    saveTitle = title
+                                    saveNote = note
+                                },
                                 onSaveAcceptedChange = { accepted -> captureAccepted = accepted },
+                                onUnsavedEditChange = { unsaved -> unsavedSaveFlowEdit = unsaved },
                                 onSignIn = { openRoot(RootDestination.ACCOUNT) },
                                 onOpenOriginal = openFromLibrary,
                             )
@@ -504,6 +547,7 @@ class MainActivity : ComponentActivity() {
                                 incomingImageUri = attachableImage?.uri,
                                 onIncomingImageConsumed = consumeIncomingImage,
                                 onBack = { discoveryItemId = null },
+                                onUnsavedEditChange = { unsaved -> unsavedDiscoveryEdit = unsaved },
                                 onSignIn = { openRoot(RootDestination.ACCOUNT) },
                                 onOpenOriginal = openFromLibrary,
                             )

@@ -116,7 +116,11 @@ fun LibraryScreen(
     incomingImageUri: Uri? = null,
     onIncomingImageConsumed: () -> Unit = {},
     onAdd: (() -> Unit)? = null,
+    initialTitle: String = "",
+    initialNote: String = "",
+    onSaveTextChange: (title: String, note: String) -> Unit = { _, _ -> },
     onSaveAcceptedChange: (Boolean) -> Unit = {},
+    onUnsavedEditChange: (Boolean) -> Unit = {},
 ) {
     val sessionState by client.sessionState.collectAsState()
     val ownerId = sessionState.ownerId
@@ -136,6 +140,8 @@ fun LibraryScreen(
             sessionGeneration = sessionState.generation,
             initialUrl = initialUrl,
             sharedText = sharedText,
+            initialTitle = initialTitle,
+            initialNote = initialNote,
             initialItemId = initialItemId,
         )
     }
@@ -177,7 +183,14 @@ fun LibraryScreen(
     LaunchedEffect(saveAccepted) {
         onSaveAcceptedChange(saveAccepted)
     }
-    if (confirmDiscardEdit && state.edit?.hasUnsavedChanges == true) {
+    LaunchedEffect(state.form.title, state.form.note) {
+        onSaveTextChange(state.form.title, state.form.note)
+    }
+    val hasUnsavedEdit = state.edit?.hasUnsavedChanges == true
+    LaunchedEffect(hasUnsavedEdit) {
+        onUnsavedEditChange(hasUnsavedEdit)
+    }
+    if (confirmDiscardEdit && hasUnsavedEdit) {
         DiscardEditDialog(
             onDiscard = {
                 confirmDiscardEdit = false
@@ -655,7 +668,7 @@ internal fun SaveFormContent(
     val form = state.form
     val validationIssues = remember(form) { validateLibrarySaveForm(form) }
     var showOptionalDetails by rememberSaveable(form.initialUrl, form.sharedText) {
-        mutableStateOf(false)
+        mutableStateOf(form.title.isNotEmpty() || form.note.isNotEmpty())
     }
     val hasOptionalDetailsError = validationIssues.any {
         it.field == LibraryFormField.TITLE || it.field == LibraryFormField.NOTE
@@ -1430,7 +1443,7 @@ private fun DetailFailureContent(
 }
 
 @Composable
-private fun DiscardEditDialog(
+internal fun DiscardEditDialog(
     onDiscard: () -> Unit,
     onKeepEditing: () -> Unit,
 ) {

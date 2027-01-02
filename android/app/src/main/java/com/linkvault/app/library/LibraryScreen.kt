@@ -93,6 +93,7 @@ import com.linkvault.app.ui.SectionTitle
 import com.linkvault.app.ui.StatusMessage
 import com.linkvault.app.ui.WideButton
 import com.linkvault.app.ui.WideOutlinedButton
+import com.linkvault.app.ui.WideTextButton
 import com.linkvault.app.ui.formatCachedAt
 import com.linkvault.app.ui.isCompactHeight
 import java.time.Instant
@@ -302,6 +303,19 @@ fun LibraryScreen(
                                 StatusMessage(message, color = MaterialTheme.colorScheme.error)
                             }
                         }
+                        if (isRootList) {
+                            state.duplicateSaves.forEach { duplicate ->
+                                section("duplicate-${duplicate.requestId}") {
+                                    DuplicateSaveNotice(
+                                        duplicate = duplicate,
+                                        onMove = { libraryViewModel.moveDuplicateSave(duplicate) },
+                                        onRemove = {
+                                            libraryViewModel.acknowledgeSavedReceipts(setOf(duplicate.requestId))
+                                        },
+                                    )
+                                }
+                            }
+                        }
                         if (state.outboxEntries.isNotEmpty()) {
                             section("outbox") {
                                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -338,6 +352,11 @@ fun LibraryScreen(
                                                 onRetrySave = libraryViewModel::retrySave,
                                                 onEditAfterFailure = libraryViewModel::editAfterSaveFailure,
                                                 onReconfirmSave = libraryViewModel::reconfirmExpiredSave,
+                                                onOpenSaved = libraryViewModel::openDetail,
+                                                onMoveDuplicate = libraryViewModel::moveDuplicateSave,
+                                                onRemoveDuplicate = { requestId ->
+                                                    libraryViewModel.acknowledgeSavedReceipts(setOf(requestId))
+                                                },
                                             )
                                             HorizontalDivider()
                                         }
@@ -629,6 +648,9 @@ internal fun SaveFormContent(
     onRetrySave: () -> Unit,
     onEditAfterFailure: () -> Unit,
     onReconfirmSave: (String) -> Unit,
+    onOpenSaved: (String) -> Unit,
+    onMoveDuplicate: (DuplicateSave) -> Unit,
+    onRemoveDuplicate: (String) -> Unit,
 ) {
     val form = state.form
     val validationIssues = remember(form) { validateLibrarySaveForm(form) }
@@ -766,16 +788,24 @@ internal fun SaveFormContent(
             }
 
             is LibrarySaveStatus.Saved -> {
-                val resultMessage = if (saveStatus.result.duplicate) {
-                    "이미 저장된 링크예요."
+                val result = saveStatus.result
+                val unsavedText = state.duplicateSaves.lastOrNull { it.item.id == result.item.id }
+                if (unsavedText != null) {
+                    DuplicateSaveNotice(
+                        duplicate = unsavedText,
+                        onMove = { onMoveDuplicate(unsavedText) },
+                        onRemove = { onRemoveDuplicate(unsavedText.requestId) },
+                    )
                 } else {
-                    "저장했어요."
+                    StatusMessage(
+                        text = if (result.duplicate) "이미 저장된 링크예요." else "저장했어요.",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (result.duplicate) {
+                        WideOutlinedButton("기존 링크 열기", onClick = { onOpenSaved(result.item.id) })
+                    }
                 }
-                StatusMessage(
-                    text = resultMessage,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
             }
         }
 
@@ -789,6 +819,65 @@ internal fun SaveFormContent(
                 Text("저장")
             }
         }
+    }
+}
+
+/** Shows text that a duplicate save could not add, until the user moves it or removes it. */
+@Composable
+internal fun DuplicateSaveNotice(
+    duplicate: DuplicateSave,
+    onMove: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    var confirmRemoval by rememberSaveable(duplicate.requestId) { mutableStateOf(false) }
+    NoticeBox(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        StatusMessage(
+            text = "이미 저장된 링크예요. 새로 쓴 내용은 아직 추가되지 않았어요.",
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            text = duplicate.item.displayTitle?.takeUnless(String::isBlank) ?: duplicate.item.url,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        listOfNotNull(
+            duplicate.newTitle?.let { "제목: $it" },
+            duplicate.newNote?.let { "메모: $it" },
+            duplicate.newSharedText?.let { "공유 글: $it" },
+        ).forEach { text ->
+            Text(
+                text = text,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        WideButton("기존 링크에 옮기기", onClick = onMove)
+        WideTextButton("새 내용 지우기", onClick = { confirmRemoval = true })
+    }
+    if (confirmRemoval) {
+        AlertDialog(
+            onDismissRequest = { confirmRemoval = false },
+            title = { Text("새로 쓴 내용을 지울까요?") },
+            text = { Text("기존 링크는 그대로 남아요. 지운 내용은 되돌릴 수 없어요.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRemoval = false
+                        onRemove()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) {
+                    Text("지우기")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoval = false }) { Text("유지") }
+            },
+        )
     }
 }
 

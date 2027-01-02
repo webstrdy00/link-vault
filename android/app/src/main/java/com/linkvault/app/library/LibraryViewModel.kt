@@ -26,7 +26,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 class LibraryViewModel internal constructor(
     private val client: AccountClient,
@@ -67,6 +66,7 @@ class LibraryViewModel internal constructor(
     private var deletedItemIds: Set<String> = emptySet()
     private val preparedReceipts = mutableSetOf<String>()
     private val replacedRequestIds = mutableSetOf<String>()
+    private var duplicateToMove: DuplicateSave? = null
 
     init {
         when {
@@ -256,7 +256,30 @@ class LibraryViewModel internal constructor(
     }
 
     fun openDetail(itemId: String) {
+        duplicateToMove = null
         requestDetail(itemId = itemId, showLoading = true)
+    }
+
+    /** Opens the existing link with the text that its duplicate save could not add. */
+    fun moveDuplicateSave(duplicate: DuplicateSave) {
+        duplicateToMove = duplicate
+        requestDetail(itemId = duplicate.item.id, showLoading = true)
+    }
+
+    private fun editWithDuplicateText() {
+        val duplicate = duplicateToMove ?: return
+        val state = mutableUiState.value
+        val item = (state.detail as? LibraryDetailState.Loaded)?.item ?: return
+        duplicateToMove = null
+        // An edit restored from the queue waits for its own decision first.
+        if (state.edit != null) return
+        beginEdit()
+        mutableUiState.value = mutableUiState.value.copy(
+            edit = mutableUiState.value.edit?.copy(
+                form = duplicate.editForm(item),
+                duplicateRequestId = duplicate.requestId,
+            ),
+        )
     }
 
     fun refreshDetail(itemId: String) {
@@ -330,7 +353,7 @@ class LibraryViewModel internal constructor(
 
     fun retryDetail() {
         val itemId = (mutableUiState.value.detail as? LibraryDetailState.Failed)?.itemId ?: return
-        openDetail(itemId)
+        requestDetail(itemId = itemId, showLoading = true)
     }
 
     fun closeDetail() {
@@ -896,6 +919,7 @@ class LibraryViewModel internal constructor(
                     path = "/items/${operation.itemId}",
                     payloadJson = operation.body,
                 )
+                current.duplicateRequestId?.let { acknowledgeSavedReceipts(setOf(it)) }
                 val state = mutableUiState.value
                 val currentEdit = state.edit
                 if (
@@ -1210,6 +1234,12 @@ class LibraryViewModel internal constructor(
                 deletedItemIds = deletedItemIds + observedItemIds
                 val displayedDeletedItemIds = deletedItemIds.intersect(currentStateItemIds())
                 applyDeletedLocalState(requestOwner, displayedDeletedItemIds)
+                // Text for a link that no longer exists has nowhere to go.
+                acknowledgeSavedReceipts(
+                    mutableUiState.value.duplicateSaves
+                        .filter { it.item.id in deletedItemIds }
+                        .mapTo(mutableSetOf()) { it.requestId },
+                )
                 newlyDeletedItemIds.forEach { itemId ->
                     try {
                         attachments.cancelItem(requestOwner, itemId)
@@ -1255,7 +1285,13 @@ class LibraryViewModel internal constructor(
                     }
                     val visibleEntries = entries.filterNot { it.requestId in replacedRequestIds }
                         .filter(OutboxEntry::isLibraryOperation)
-                    mutableUiState.value = mutableUiState.value.copy(outboxEntries = visibleEntries)
+                    val duplicates = visibleEntries.mapNotNull(OutboxEntry::duplicateSaveOrNull)
+                    mutableUiState.value = mutableUiState.value.copy(
+                        outboxEntries = visibleEntries.filter { entry ->
+                            duplicates.none { it.requestId == entry.requestId }
+                        },
+                        duplicateSaves = duplicates,
+                    )
                     reconcileTerminallyRemovedSave(visibleEntries)
                     updateSaveFromOutbox(visibleEntries)
                     updateEditFromOutbox(visibleEntries)
@@ -1331,8 +1367,7 @@ class LibraryViewModel internal constructor(
         if (state.saveStatus is LibrarySaveStatus.Saved) return
         val requestId = pendingSaveRequestId ?: entries
             .asSequence()
-            .filter { it.method == "POST" && it.path == "/items" }
-            .filter { it.payloadUrlOrNull() == state.form.initialUrl }
+            .filter { it.isSaveOf(state.form) }
             .maxByOrNull { it.createdAt }
             ?.requestId
             ?.also { pendingSaveRequestId = it }
@@ -1461,6 +1496,7 @@ class LibraryViewModel internal constructor(
         val entries = mutableUiState.value.outboxEntries
         restoreBlockedEdit(entries)
         restoreDelete(entries)
+        editWithDuplicateText()
     }
 
     private suspend fun restoreBlockedEdit(entries: List<OutboxEntry>) {
@@ -1557,15 +1593,10 @@ class LibraryViewModel internal constructor(
                             pendingSaveRequestId = null
                         }
                     } else {
-                        val withoutSavedItem = mutableUiState.value.items.filterNot {
-                            it.id == result.item.id
-                        }
                         mutableUiState.value = mutableUiState.value.copy(
-                            items = listOf(result.item) + withoutSavedItem,
+                            items = mutableUiState.value.items.withSaved(result),
                         )
-                        if (pendingSaveRequestId == entry.requestId ||
-                            mutableUiState.value.form.initialUrl == result.item.url
-                        ) {
+                        if (pendingSaveRequestId == entry.requestId) {
                             pendingSaveRequestId = null
                             mutableUiState.value = mutableUiState.value.copy(
                                 saveStatus = LibrarySaveStatus.Saved(result),
@@ -1574,6 +1605,8 @@ class LibraryViewModel internal constructor(
                     }
                     listRecoveryPolicy.onSavedReceipt(entry.requestId)
                     recoverFailedListIfNeeded()
+                    // The receipt holds the only copy of this text until the user moves or removes it.
+                    if (!isDeleted && entry.duplicateSaveOrNull() != null) return
                 }
 
                 deleteItemId != null -> {
@@ -2107,6 +2140,7 @@ data class LibraryUiState(
     val delete: LibraryDeleteUiState? = null,
     val deletionNotice: String? = null,
     val outboxEntries: List<OutboxEntry> = emptyList(),
+    val duplicateSaves: List<DuplicateSave> = emptyList(),
     val receiptsAwaitingAcknowledgement: Set<String> = emptySet(),
 )
 
@@ -2270,6 +2304,8 @@ data class LibraryEditUiState(
     val form: LibraryEditForm,
     val status: LibraryEditStatus = LibraryEditStatus.Idle,
     val latestError: String? = null,
+    /** The duplicate save whose text fills this form; its receipt ends once this edit is queued. */
+    val duplicateRequestId: String? = null,
 ) {
     /** True while leaving the form would lose text that no request has captured yet. */
     val hasUnsavedChanges: Boolean
@@ -2364,10 +2400,6 @@ private fun CachedItem.parseSummaryOrNull(): Pair<LibraryItemSummary, Long>? = r
 
 private fun CachedItem.parseDetailOrNull(): LibraryItemDetail? = runCatching {
     parseLibraryDetailResponse(Json.parseToJsonElement(responseJson).jsonObject)
-}.getOrNull()
-
-private fun OutboxEntry.payloadUrlOrNull(): String? = runCatching {
-    Json.parseToJsonElement(payloadJson).jsonObject["url"]?.jsonPrimitive?.content
 }.getOrNull()
 
 private fun OutboxEntry.isLibraryOperation(): Boolean =

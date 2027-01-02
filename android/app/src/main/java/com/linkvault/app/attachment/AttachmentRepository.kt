@@ -341,6 +341,8 @@ class AttachmentRepository(
     private fun AccountClientException.batchResult(): AttachmentBatchResult =
         if (retryable) AttachmentBatchResult.Retry else AttachmentBatchResult.Complete
 
+    suspend fun unsavedCount(): Int = attachments.unsavedCount()
+
     suspend fun clearAll() {
         attachments.ownerIds().forEach { owner ->
             AttachmentWorker.cancel(applicationContext, owner)

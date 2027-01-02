@@ -150,7 +150,7 @@ class AccountViewModel internal constructor(
         mutableUiState.value = AccountUiState.Loading("정리할 기기 자료를 확인하고 있어요.")
         launchOperation {
             try {
-                val pendingCount = outbox.retainedCount()
+                val pendingCount = outbox.retainedCount() + attachments.unsavedCount()
                 mutableUiState.value = AccountUiState.ConfirmLogout(
                     previous = previous,
                     pendingCount = pendingCount,

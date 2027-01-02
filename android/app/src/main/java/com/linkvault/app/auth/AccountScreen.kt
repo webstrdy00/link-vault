@@ -440,13 +440,13 @@ private fun ConfirmLogoutContent(
         )
         if (state.canConfirm) {
             Text(
-                "서버 저장을 마치지 않은 요청 ${state.pendingCount}개를 포함해 기기에 남은 자료가 삭제됩니다.",
+                "서버 저장을 마치지 않은 요청과 이미지 ${state.pendingCount}개를 포함해 기기에 남은 자료가 삭제됩니다.",
             )
         } else {
             Text("대기 중인 저장 요청 수를 확인해야 로그아웃할 수 있어요.")
         }
         Text(
-            "임시 공유 입력, 동기화 캐시, 수정 충돌 자료, 아직 서버에 저장되지 않은 요청은 삭제 후 복구할 수 없어요.",
+            "임시 공유 입력, 동기화 캐시, 수정 충돌 자료, 기존 링크에 옮기지 않은 새 내용, 아직 서버에 저장되지 않은 요청과 이미지는 삭제 후 복구할 수 없어요.",
             color = MaterialTheme.colorScheme.error,
         )
         if (state.expectedSessionOwner != null) {

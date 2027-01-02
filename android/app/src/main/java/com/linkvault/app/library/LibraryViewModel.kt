@@ -2474,7 +2474,7 @@ private fun libraryErrorMessage(code: String?): String? = when (code) {
     else -> null
 }
 
-private fun OutboxEntry.failureMessage(): String =
+internal fun OutboxEntry.failureMessage(): String =
     libraryErrorMessage(if (errorCode == "INVALID_REQUEST_BODY") "INVALID_BODY" else errorCode)
         ?: errorMessage?.takeIf(String::isNotBlank)
         ?: "서버 저장에 실패했어요. 내용을 확인한 뒤 다시 시도해 주세요."

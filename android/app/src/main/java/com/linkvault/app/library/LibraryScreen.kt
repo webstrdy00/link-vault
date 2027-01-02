@@ -973,10 +973,8 @@ internal fun OutboxContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    entry.errorMessage?.takeUnless(String::isBlank)?.let { message ->
-                        if (entry.state == OutboxState.FAILED) {
-                            Text(message, color = MaterialTheme.colorScheme.error)
-                        }
+                    if (entry.state == OutboxState.FAILED) {
+                        Text(entry.failureMessage(), color = MaterialTheme.colorScheme.error)
                     }
                     if (onOpenItem != null && entry.method != "POST" &&
                         (entry.state == OutboxState.CONFLICT || entry.state == OutboxState.EXPIRED)

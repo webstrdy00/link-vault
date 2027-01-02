@@ -464,9 +464,7 @@ private fun ControlOutboxContent(
                     Text(entry.controlLabel(), fontWeight = FontWeight.SemiBold)
                     Text(entry.state.controlQueueMessage())
                     if (entry.state == OutboxState.FAILED) {
-                        entry.errorMessage?.takeUnless(String::isBlank)?.let { message ->
-                            Text(message, color = MaterialTheme.colorScheme.error)
-                        }
+                        Text(entry.failureMessage(), color = MaterialTheme.colorScheme.error)
                         Button(
                             onClick = { onRetry(entry.requestId) },
                             modifier = Modifier.fillMaxWidth(),

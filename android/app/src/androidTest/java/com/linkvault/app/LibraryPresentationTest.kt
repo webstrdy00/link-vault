@@ -129,6 +129,20 @@ class LibraryPresentationTest {
     }
 
     @Test
+    fun rejectedRequestExplainsTheReasonInsteadOfTheStatusCode() {
+        val rejected = queued.take(1).map {
+            it.copy(
+                state = OutboxState.FAILED,
+                errorCode = "ITEM_LIMIT_REACHED",
+                errorMessage = "요청을 처리하지 못했어요. (HTTP 409)",
+            )
+        }
+        compose.setContent { Queue(rejected, isRootList = true, onDiscard = {}) }
+        compose.onNodeWithText("보관 가능한 링크 수를 모두 사용했어요.").assertIsDisplayed()
+        compose.onNodeWithText("요청을 처리하지 못했어요. (HTTP 409)").assertDoesNotExist()
+    }
+
+    @Test
     fun duplicateSaveShowsUnsavedTextAndAsksBeforeRemovingIt() {
         var moved = 0
         var removed = 0

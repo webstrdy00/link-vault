@@ -78,6 +78,8 @@ data class PendingAttachment(
     val errorCode: String? = null,
     @ColumnInfo(name = "error_message")
     val errorMessage: String? = null,
+    /** The image that the member saw when attaching this one; null asks about every conflict. */
+    val basis: String? = null,
 )
 
 enum class AttachmentStage {
@@ -256,7 +258,11 @@ abstract class AttachmentDao {
     @Query(
         """
         UPDATE pending_attachments
-        SET stage = 'complete', lease_token = NULL, lease_until = NULL
+        SET stage = 'complete',
+            base_expected_version = :expectedVersion,
+            complete_body_json = :completeBodyJson,
+            lease_token = NULL,
+            lease_until = NULL
         WHERE operation_id = :operationId
           AND owner_id = :ownerId
           AND session_generation = :sessionGeneration
@@ -272,6 +278,8 @@ abstract class AttachmentDao {
         sessionGeneration: Long,
         leaseToken: String,
         now: Long,
+        expectedVersion: Long,
+        completeBodyJson: String,
     ): Int
 
     @Query(
@@ -306,6 +314,48 @@ abstract class AttachmentDao {
         leaseToken: String,
         reserveRequestId: String,
         now: Long,
+    ): Int
+
+    /** Starts the claimed image over on a newer item version: its old reservation is gone. */
+    @Query(
+        """
+        UPDATE pending_attachments
+        SET stage = 'retry',
+            resume_stage = 'reserve',
+            base_expected_version = :expectedVersion,
+            reserve_request_id = :reserveRequestId,
+            reserve_body_json = :reserveBodyJson,
+            complete_request_id = NULL,
+            complete_body_json = :completeBodyJson,
+            server_asset_id = NULL,
+            server_object_path = NULL,
+            reservation_expires_at = NULL,
+            reservation_received_at = NULL,
+            next_retry_at = :nextRetryAt,
+            lease_token = NULL,
+            lease_until = NULL,
+            error_code = NULL,
+            error_message = NULL
+        WHERE operation_id = :operationId
+          AND owner_id = :ownerId
+          AND session_generation = :sessionGeneration
+          AND lease_token = :leaseToken
+          AND lease_until > :now
+          AND expires_at > :now
+          AND stage IN ('reserve', 'complete')
+        """,
+    )
+    abstract suspend fun sendAgain(
+        ownerId: String,
+        operationId: String,
+        sessionGeneration: Long,
+        leaseToken: String,
+        now: Long,
+        expectedVersion: Long,
+        reserveRequestId: String,
+        reserveBodyJson: String,
+        completeBodyJson: String,
+        nextRetryAt: Long,
     ): Int
 
     @Query(

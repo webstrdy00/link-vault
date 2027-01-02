@@ -5,10 +5,12 @@ import androidx.room.withTransaction
 import com.linkvault.app.auth.ALLOWED_ASSET_MIME_TYPES
 import com.linkvault.app.auth.AccountClient
 import com.linkvault.app.auth.AccountClientException
+import com.linkvault.app.library.LibraryItemDetail
 import com.linkvault.app.storage.FailureAction
 import com.linkvault.app.storage.OutboxRepository
 import com.linkvault.app.storage.OutboxPolicy
 import com.linkvault.app.storage.VaultDatabase
+import com.linkvault.app.storage.imageBasis
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -69,6 +71,7 @@ class AttachmentRepository(
         return attachments.observe(owner, itemId.requireCanonicalUuid("Item ID"))
     }
 
+    /** [seen] is the item the member was looking at; without it every conflict asks the member. */
     suspend fun enqueuePrepared(
         ownerId: String,
         itemId: String,
@@ -80,6 +83,7 @@ class AttachmentRepository(
         ocrTruncated: Boolean,
         operationId: String,
         expectedSessionGeneration: Long,
+        seen: LibraryItemDetail? = null,
     ): PendingAttachment {
         val owner = ownerId.requireCanonicalUuid("Owner ID")
         val item = itemId.requireCanonicalUuid("Item ID")
@@ -118,6 +122,7 @@ class AttachmentRepository(
                 ocrTruncated = ocrTruncated,
             ),
             nextRetryAt = now,
+            basis = seen.imageBasisAt(expectedVersion),
         )
 
         val queued = try {
@@ -201,6 +206,7 @@ class AttachmentRepository(
         ownerId: String,
         oldOperationId: String,
         newExpectedVersion: Long,
+        seen: LibraryItemDetail? = null,
     ): PendingAttachment {
         val owner = ownerId.requireCanonicalUuid("Owner ID")
         val oldOperation = oldOperationId.requireCanonicalUuid("Attachment operation ID")
@@ -254,6 +260,7 @@ class AttachmentRepository(
             leaseUntil = null,
             errorCode = null,
             errorMessage = null,
+            basis = seen.imageBasisAt(newExpectedVersion),
         )
 
         try {
@@ -416,17 +423,11 @@ class AttachmentRepository(
                     failureNow,
                 )
             }
-            persistFailure(
-                session,
-                entry,
-                leaseToken,
-                AttachmentFailure.Remote(
-                    retryable = error.retryable,
-                    code = error.code,
-                    message = error.message,
-                    retryAfterSeconds = error.retryAfterSeconds,
-                ),
-            )
+            if (error.code == VERSION_CONFLICT) {
+                resolveConflict(session, entry, leaseToken, error)
+            } else {
+                persistFailure(session, entry, leaseToken, error.asFailure())
+            }
         } catch (error: AttachmentResponseException) {
             persistFailure(
                 session,
@@ -464,6 +465,49 @@ class AttachmentRepository(
                 ),
             )
         }
+    }
+
+    /** Sends the image again on the newer version unless another image took its place meanwhile. */
+    private suspend fun resolveConflict(
+        session: AttachmentSession,
+        entry: PendingAttachment,
+        leaseToken: String,
+        conflict: AccountClientException,
+    ): AttachmentOutcome {
+        val expectedVersion = try {
+            newerVersion(entry)
+        } catch (error: AccountClientException) {
+            return persistFailure(session, entry, leaseToken, error.asFailure())
+        } ?: return persistFailure(session, entry, leaseToken, conflict.asFailure())
+        return try {
+            val now = System.currentTimeMillis()
+            val queued = withBoundSession(session) {
+                attachments.sendAgain(
+                    ownerId = entry.ownerId,
+                    operationId = entry.operationId,
+                    sessionGeneration = session.generation,
+                    leaseToken = leaseToken,
+                    now = now,
+                    expectedVersion = expectedVersion,
+                    reserveRequestId = UUID.randomUUID().toString(),
+                    reserveBodyJson = reserveBody(expectedVersion, entry.mimeType),
+                    completeBodyJson = entry.completeBody(expectedVersion),
+                    nextRetryAt = OutboxPolicy.conflictRetryAt(now, entry.attemptCount),
+                )
+            }
+            if (queued == 1) AttachmentOutcome.Continue else AttachmentOutcome.Pause
+        } catch (_: AccountClientException) {
+            AttachmentOutcome.Pause
+        }
+    }
+
+    private suspend fun newerVersion(entry: PendingAttachment): Long? {
+        val basis = entry.basis ?: return null
+        return outboxRepository.newerVersion(
+            ownerId = entry.ownerId,
+            itemId = entry.itemId,
+            expectedVersion = entry.baseExpectedVersion,
+        ) { latest -> latest.imageBasis() == basis }
     }
 
     private suspend fun rotateReservation(
@@ -543,6 +587,12 @@ class AttachmentRepository(
         } catch (error: AccountClientException) {
             if (error.code != ASSET_OBJECT_EXISTS) throw error
         }
+        // A conflict at completion makes the server drop the uploaded image, so catch up before it.
+        val expectedVersion = try {
+            newerVersion(entry)
+        } catch (_: AccountClientException) {
+            null
+        } ?: entry.baseExpectedVersion
         val changed = withBoundSession(session) {
             attachments.completeUpload(
                 ownerId = entry.ownerId,
@@ -550,6 +600,8 @@ class AttachmentRepository(
                 sessionGeneration = session.generation,
                 leaseToken = leaseToken,
                 now = System.currentTimeMillis(),
+                expectedVersion = expectedVersion,
+                completeBodyJson = entry.completeBody(expectedVersion),
             )
         }
         return if (changed == 1) AttachmentOutcome.Continue else AttachmentOutcome.Pause
@@ -878,6 +930,7 @@ class AttachmentRepository(
         const val QUEUE_DIRECTORY = "attachment_queue"
         const val ASSET_OBJECT_EXISTS = "ASSET_OBJECT_EXISTS"
         const val RESERVATION_EXPIRED = "RESERVATION_EXPIRED"
+        const val VERSION_CONFLICT = "VERSION_CONFLICT"
     }
 }
 
@@ -918,6 +971,13 @@ private sealed interface AttachmentFailure {
     ) : AttachmentFailure
 }
 
+private fun AccountClientException.asFailure() = AttachmentFailure.Remote(
+    retryable = retryable,
+    code = code,
+    message = message,
+    retryAfterSeconds = retryAfterSeconds,
+)
+
 private data class AttachmentFailureDecision(
     val stage: AttachmentStage,
     val resumeStage: AttachmentStage?,
@@ -944,6 +1004,13 @@ private fun completeBody(
     if (ocrText != null) put("ocr_text", ocrText)
     put("ocr_truncated", ocrTruncated)
 }.toString()
+
+private fun PendingAttachment.completeBody(expectedVersion: Long): String =
+    completeBody(expectedVersion, ocrState, ocrText, ocrTruncated)
+
+/** Only an item of exactly this version shows what the member saw. */
+private fun LibraryItemDetail?.imageBasisAt(version: Long): String? =
+    this?.takeIf { it.version == version }?.imageBasis()
 
 private fun JsonObject.requireString(field: String): String {
     val primitive = this[field] as? JsonPrimitive

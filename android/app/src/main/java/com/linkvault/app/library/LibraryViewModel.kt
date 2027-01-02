@@ -752,6 +752,7 @@ class LibraryViewModel internal constructor(
                     method = "PATCH",
                     path = "/items/${operation.itemId}",
                     payloadJson = operation.body,
+                    seen = ready.latest,
                 )
                 outbox.discard(boundOwner, ready.requestId)
                 releaseEditRequestOwnership(boundOwner, ready.requestId)
@@ -918,6 +919,12 @@ class LibraryViewModel internal constructor(
         if (!acquireEditRequestOwnership(operation.ownerId, operation.requestId)) return
         pendingEditRequestId = operation.requestId
         pendingEditItemId = operation.itemId
+        // The detail may have moved on since the member opened the form.
+        val seen = (mutableUiState.value.detail as? LibraryDetailState.Loaded)?.item?.copy(
+            version = current.expectedVersion,
+            userTitle = current.originalTitle,
+            note = current.originalNote,
+        )
         mutableUiState.value = mutableUiState.value.copy(
             edit = current.copy(status = LibraryEditStatus.Queuing),
         )
@@ -929,6 +936,7 @@ class LibraryViewModel internal constructor(
                     method = "PATCH",
                     path = "/items/${operation.itemId}",
                     payloadJson = operation.body,
+                    seen = seen,
                 )
                 current.duplicateRequestId?.let { acknowledgeSavedReceipts(setOf(it)) }
                 val state = mutableUiState.value

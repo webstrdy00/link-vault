@@ -502,6 +502,40 @@ class VaultDatabaseTest {
     }
 
     @Test
+    fun changeSentAgainKeepsItsRowAndOnlyTheCurrentLeaseMayDoIt() = runBlocking {
+        val now = 12_000L
+        val entry = outboxEntry(
+            requestId = UUID.randomUUID().toString(),
+            ownerId = "owner-a",
+            payload = "{\"expected_version\":1}",
+            createdAt = now,
+        )
+        val outbox = database.outboxDao()
+        outbox.insertImmutable(entry)
+        outbox.claimNext("owner-a", now, now + 1_000L)
+        val newRequestId = UUID.randomUUID().toString()
+        suspend fun sendAgain(leaseUntil: Long) = outbox.sendAgain(
+            ownerId = "owner-a",
+            requestId = entry.requestId,
+            leaseUntil = leaseUntil,
+            payloadJson = "{\"expected_version\":2}",
+            sendRequestId = newRequestId,
+            nextAttemptAt = now + 5L,
+        )
+
+        assertEquals(0, sendAgain(now + 999L))
+        assertEquals(1, sendAgain(now + 1_000L))
+
+        val queued = outbox.findByRequestId(entry.requestId)
+        assertEquals(OutboxState.PENDING, queued?.state)
+        assertEquals("{\"expected_version\":2}", queued?.payloadJson)
+        assertEquals(newRequestId, queued?.sendRequestId)
+        assertNull(queued?.leaseUntil)
+        assertNull(outbox.claimNext("owner-a", now + 4L, now + 2_000L))
+        assertEquals(2, outbox.claimNext("owner-a", now + 5L, now + 2_000L)?.attemptCount)
+    }
+
+    @Test
     fun lateResultCannotOverwriteReclaimedLeaseAndSavedReceiptSurvivesReopen() = runBlocking {
         val now = 15_000L
         val entry = outboxEntry(

@@ -8,6 +8,7 @@ object OutboxPolicy {
     const val CLAIM_LEASE_MILLIS = 5L * 60L * 1_000L
     const val MIN_BACKOFF_MILLIS = 30_000L
     private const val MAX_BACKOFF_MILLIS = 6L * 60L * 60L * 1_000L
+    private const val IMMEDIATE_CONFLICT_ATTEMPTS = 5
 
     fun expiresAt(createdAt: Long): Long = createdAt + REQUEST_LIFETIME_MILLIS
 
@@ -56,6 +57,14 @@ object OutboxPolicy {
         val exponential = (MIN_BACKOFF_MILLIS shl exponent).coerceAtMost(MAX_BACKOFF_MILLIS)
         return max(exponential, (retryAfterSeconds ?: 0) * 1_000L)
     }
+
+    /** Changes waiting side by side settle within a few attempts; anything longer has to slow down. */
+    fun conflictRetryAt(now: Long, attemptCount: Int): Long =
+        if (attemptCount <= IMMEDIATE_CONFLICT_ATTEMPTS) {
+            now
+        } else {
+            now + retryDelayMillis(attemptCount - IMMEDIATE_CONFLICT_ATTEMPTS, retryAfterSeconds = null)
+        }
 
     private val TERMINAL_ERROR_CODES = setOf(
         "ACCOUNT_DELETING",

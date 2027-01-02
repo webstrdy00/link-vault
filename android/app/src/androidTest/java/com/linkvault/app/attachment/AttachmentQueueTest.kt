@@ -457,6 +457,55 @@ class AttachmentQueueTest {
     }
 
     @Test
+    fun imageSentAgainStartsOverOnTheNewerVersion() = runBlocking {
+        val now = 1_000L
+        val entry = attachment(createdAt = now).copy(basis = "none")
+        val dao = database.attachmentDao()
+        dao.insertImmutable(entry)
+        dao.claimNext(OWNER_A, 7L, now, now + 500L, LEASE_A)
+        dao.completeReservation(
+            OWNER_A, entry.operationId, 7L, LEASE_A, now, COMPLETE_REQUEST_A, ASSET_A,
+            "$OWNER_A/$ITEM_A/$ASSET_A", now + FIFTEEN_MINUTES,
+        )
+        dao.claimNext(OWNER_A, 7L, now, now + 500L, LEASE_A)
+        assertEquals(
+            1,
+            dao.completeUpload(OWNER_A, entry.operationId, 7L, LEASE_A, now, 4L, "{\"expected_version\":4}"),
+        )
+        val uploaded = dao.claimNext(OWNER_A, 7L, now, now + 500L, LEASE_A)!!
+        assertEquals(AttachmentStage.COMPLETE, uploaded.stage)
+        assertEquals(4L, uploaded.baseExpectedVersion)
+        assertEquals("{\"expected_version\":4}", uploaded.completeBodyJson)
+
+        val newReserveRequest = UUID.randomUUID().toString()
+        suspend fun sendAgain(leaseToken: String) = dao.sendAgain(
+            ownerId = OWNER_A,
+            operationId = entry.operationId,
+            sessionGeneration = 7L,
+            leaseToken = leaseToken,
+            now = now,
+            expectedVersion = 5L,
+            reserveRequestId = newReserveRequest,
+            reserveBodyJson = "{\"expected_version\":5}",
+            completeBodyJson = "{\"expected_version\":5,\"ocr_state\":\"ready\"}",
+            nextRetryAt = now,
+        )
+        assertEquals(0, sendAgain(LEASE_B))
+        assertEquals(1, sendAgain(LEASE_A))
+
+        val restarted = dao.claimNext(OWNER_A, 7L, now, now + 500L, LEASE_B)!!
+        assertEquals(AttachmentStage.RESERVE, restarted.stage)
+        assertEquals(5L, restarted.baseExpectedVersion)
+        assertEquals(newReserveRequest, restarted.reserveRequestId)
+        assertEquals("{\"expected_version\":5}", restarted.reserveBodyJson)
+        assertEquals("none", restarted.basis)
+        assertEquals(entry.expiresAt, restarted.expiresAt)
+        assertNull(restarted.completeRequestId)
+        assertNull(restarted.serverAssetId)
+        assertNull(restarted.reservationExpiresAt)
+    }
+
+    @Test
     fun expiryAndOrphanCleanupDeleteOnlyQueueFilesAndNeverAnExternalPrivateSource() = runBlocking {
         val ownerDirectory = File(context.noBackupFilesDir, "attachment_queue/$OWNER_A")
         assertTrue(ownerDirectory.mkdirs() || ownerDirectory.isDirectory)

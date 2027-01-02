@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.linkvault.app.auth.AccountClient
 import com.linkvault.app.auth.AccountClientException
+import com.linkvault.app.library.LibraryItemDetail
+import com.linkvault.app.library.parseLibraryDetailResponse
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
@@ -32,12 +34,14 @@ class OutboxRepository(
     private val drafts = database.pendingInputDao()
     private val deletedItems = database.deletedItems()
 
+    /** [seen] is the item the member was looking at; without it every conflict asks the member. */
     suspend fun enqueue(
         ownerId: String,
         requestId: String,
         method: String,
         path: String,
         payloadJson: String,
+        seen: LibraryItemDetail? = null,
     ) {
         val normalizedOwnerId = ownerId.requireOwnerId()
         val normalizedRequestId = requestId.requireCanonicalUuid()
@@ -61,6 +65,8 @@ class OutboxRepository(
             createdAt = now,
             expiresAt = OutboxPolicy.expiresAt(now),
             nextAttemptAt = now,
+            basis = seen?.takeIf { it.version == payload.expectedVersionOrNull() }
+                ?.let { changeBasis(method, path, payload, it) },
         )
         client.withSessionOwner(normalizedOwnerId) {
             database.withTransaction {
@@ -293,7 +299,7 @@ class OutboxRepository(
                 path = entry.path,
                 method = entry.method,
                 body = entry.payloadJson,
-                requestId = entry.requestId,
+                requestId = entry.sendRequestId ?: entry.requestId,
             )
             val responseEffect = mapOutboxResponse(entry, response, System.currentTimeMillis())
             val persisted = client.withSessionOwner(entry.ownerId) {
@@ -327,7 +333,11 @@ class OutboxRepository(
             }
             if (persisted) UploadOutcome.Continue else UploadOutcome.Pause
         } catch (error: AccountClientException) {
-            completeFailure(entry, leaseUntil, error)
+            if (error.code == "VERSION_CONFLICT") {
+                resolveConflict(entry, leaseUntil, error)
+            } else {
+                completeFailure(entry, leaseUntil, error)
+            }
         } catch (error: InvalidServerResponseException) {
             completeFailure(
                 entry = entry,
@@ -337,6 +347,69 @@ class OutboxRepository(
                 errorMessage = error.message,
                 retryAfterSeconds = null,
             )
+        }
+    }
+
+    /** Sends the change again on the newer version unless it would overwrite something unseen. */
+    private suspend fun resolveConflict(
+        entry: OutboxEntry,
+        leaseUntil: Long,
+        conflict: AccountClientException,
+    ): UploadOutcome {
+        val payload = json.decodeFromString<JsonObject>(entry.payloadJson)
+        val expectedVersion = payload.expectedVersionOrNull()
+        if (entry.basis == null || expectedVersion == null) {
+            return completeFailure(entry, leaseUntil, conflict)
+        }
+        val newerVersion = try {
+            newerVersion(
+                ownerId = entry.ownerId,
+                itemId = entry.path.removePrefix("/items/").substringBefore('/'),
+                expectedVersion = expectedVersion,
+            ) { latest -> changeBasis(entry.method, entry.path, payload, latest) == entry.basis }
+        } catch (error: AccountClientException) {
+            return completeFailure(entry, leaseUntil, error)
+        } ?: return completeFailure(entry, leaseUntil, conflict)
+        return try {
+            val queued = client.withSessionOwner(entry.ownerId) {
+                outbox.sendAgain(
+                    ownerId = entry.ownerId,
+                    requestId = entry.requestId,
+                    leaseUntil = leaseUntil,
+                    payloadJson = JsonObject(
+                        payload + (EXPECTED_VERSION to JsonPrimitive(newerVersion)),
+                    ).toString(),
+                    sendRequestId = UUID.randomUUID().toString(),
+                    nextAttemptAt = OutboxPolicy.conflictRetryAt(
+                        now = System.currentTimeMillis(),
+                        attemptCount = entry.attemptCount,
+                    ),
+                )
+            }
+            if (queued == 1) UploadOutcome.Continue else UploadOutcome.Pause
+        } catch (_: AccountClientException) {
+            pauseForSessionChange(entry, leaseUntil)
+        }
+    }
+
+    /**
+     * The latest version of an item when it is newer than [expectedVersion] and a change made on that
+     * version still [fits] it. Null leaves the decision to the member.
+     */
+    internal suspend fun newerVersion(
+        ownerId: String,
+        itemId: String,
+        expectedVersion: Long,
+        fits: (LibraryItemDetail) -> Boolean,
+    ): Long? {
+        val response = client.libraryRequest(expectedOwnerId = ownerId, path = "/items/$itemId")
+        val latest = try {
+            parseLibraryDetailResponse(response)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        return latest.version?.takeIf {
+            it > expectedVersion && latest.id.equals(itemId, ignoreCase = true) && fits(latest)
         }
     }
 
@@ -806,7 +879,7 @@ internal sealed interface OutboxRoute {
 
 private class InvalidServerResponseException(message: String) : Exception(message)
 
-private fun parseOutboxRoute(method: String, path: String): OutboxRoute? {
+internal fun parseOutboxRoute(method: String, path: String): OutboxRoute? {
     if (method == "POST" && path == "/items") return OutboxRoute.CreateItem
     if (method == "POST" && path == "/categories") return OutboxRoute.CreateCategory
 

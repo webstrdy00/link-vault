@@ -28,6 +28,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.linkvault.app.attachment.AttachmentOcrState
+import com.linkvault.app.attachment.AttachmentStage
+import com.linkvault.app.attachment.PendingAttachment
 import com.linkvault.app.library.DuplicateSave
 import com.linkvault.app.library.DuplicateSaveNotice
 import com.linkvault.app.library.LibraryCategoryRef
@@ -69,6 +72,7 @@ class LibraryPresentationTest {
         VaultTheme {
             OutboxContent(
                 entries = entries,
+                images = emptyList(),
                 items = emptyList(),
                 detail = null,
                 isRootList = isRootList,
@@ -76,6 +80,7 @@ class LibraryPresentationTest {
                 delete = null,
                 onRetry = {},
                 onAskDiscard = queueDiscardConfirmation("session", entries, emptyList(), null, onDiscard),
+                onAskDiscardImage = {},
                 onReconfirmSave = {},
                 onLoadLatest = {},
                 onLoadLatestDelete = {},
@@ -140,6 +145,63 @@ class LibraryPresentationTest {
         compose.setContent { Queue(rejected, isRootList = true, onDiscard = {}) }
         compose.onNodeWithText("보관 가능한 링크 수를 모두 사용했어요.").assertIsDisplayed()
         compose.onNodeWithText("요청을 처리하지 못했어요. (HTTP 409)").assertDoesNotExist()
+    }
+
+    @Test
+    fun stoppedImageExplainsTheReasonAndLeadsToItsLink() {
+        val image = PendingAttachment(
+            operationId = "image-1",
+            ownerId = "owner",
+            itemId = "item-a",
+            baseExpectedVersion = 1L,
+            sessionGeneration = 1L,
+            localFileName = "image.asset",
+            mimeType = "image/png",
+            ocrState = AttachmentOcrState.FAILED,
+            ocrText = null,
+            ocrTruncated = false,
+            createdAt = 1000L,
+            expiresAt = 3000L,
+            stage = AttachmentStage.FAILED,
+            reserveRequestId = "reserve-1",
+            reserveBodyJson = "{}",
+            completeBodyJson = "{}",
+            nextRetryAt = 1000L,
+            errorCode = "STORAGE_LIMIT_REACHED",
+        )
+        val opened = mutableListOf<String>()
+        val discarded = mutableListOf<String>()
+        compose.setContent {
+            VaultTheme {
+                OutboxContent(
+                    entries = emptyList(),
+                    images = listOf(image),
+                    items = listOf(
+                        LibraryItemSummary("item-a", url = "https://example.com/a", displayTitle = "기존 제목"),
+                    ),
+                    detail = null,
+                    isRootList = true,
+                    edit = null,
+                    delete = null,
+                    onRetry = {},
+                    onAskDiscard = {},
+                    onAskDiscardImage = { discarded += it.operationId },
+                    onReconfirmSave = {},
+                    onLoadLatest = {},
+                    onLoadLatestDelete = {},
+                    onOpenItem = opened::add,
+                )
+            }
+        }
+        compose.onNodeWithText("동기화 1건").assertIsDisplayed()
+        compose.onNodeWithText("기존 제목").assertIsDisplayed()
+        compose.onNodeWithText("이미지 저장 용량 한도에 도달했어요.").assertIsDisplayed()
+        compose.onNodeWithText("링크 열어 확인").performClick()
+        compose.onNodeWithText("변경 취소").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("item-a"), opened)
+            assertEquals(listOf("image-1"), discarded)
+        }
     }
 
     @Test

@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -82,6 +83,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.linkvault.app.R
 import com.linkvault.app.attachment.AttachmentControls
 import com.linkvault.app.attachment.AttachmentRepository
+import com.linkvault.app.attachment.AttachmentStage
+import com.linkvault.app.attachment.PendingAttachment
+import com.linkvault.app.attachment.attachmentFailureMessage
+import com.linkvault.app.attachment.queueMessage
 import com.linkvault.app.auth.AccountClient
 import com.linkvault.app.discovery.DiscoverySource
 import com.linkvault.app.storage.OutboxEntry
@@ -212,6 +217,13 @@ fun LibraryScreen(
         detail = (state.detail as? LibraryDetailState.Loaded)?.item,
         onDiscard = libraryViewModel::discardOperation,
     )
+    val askDiscardImage = discardConfirmation(
+        sessionKey = viewModelKey,
+        requests = state.stoppedImages,
+        key = { "${it.operationId}:${it.stage}" },
+        target = { it.queueTarget(state.items, (state.detail as? LibraryDetailState.Loaded)?.item) },
+        onDiscard = { libraryViewModel.discardStoppedImage(it.operationId) },
+    )
 
     val rootAdd = onAdd.takeIf { state.detail is LibraryDetailState.None }
     val isRootList = rootAdd != null
@@ -327,11 +339,14 @@ fun LibraryScreen(
                                 }
                             }
                         }
-                        if (state.outboxEntries.isNotEmpty()) {
+                        // The open link's own page already shows its image.
+                        val stoppedImages = state.stoppedImages.filter { it.itemId != detailItemId }
+                        if (state.outboxEntries.isNotEmpty() || stoppedImages.isNotEmpty()) {
                             section("outbox") {
                                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                     OutboxContent(
                                         entries = state.outboxEntries,
+                                        images = stoppedImages,
                                         items = state.items,
                                         detail = (state.detail as? LibraryDetailState.Loaded)?.item,
                                         isRootList = isRootList,
@@ -339,6 +354,7 @@ fun LibraryScreen(
                                         delete = state.delete,
                                         onRetry = libraryViewModel::retryOperation,
                                         onAskDiscard = askDiscard,
+                                        onAskDiscardImage = askDiscardImage,
                                         onReconfirmSave = libraryViewModel::reconfirmExpiredSave,
                                         onLoadLatest = libraryViewModel::loadLatestForEdit,
                                         onLoadLatestDelete = libraryViewModel::loadLatestForDelete,
@@ -918,6 +934,7 @@ internal fun DuplicateSaveNotice(
 @Composable
 internal fun OutboxContent(
     entries: List<OutboxEntry>,
+    images: List<PendingAttachment>,
     items: List<LibraryItemSummary>,
     detail: LibraryItemDetail?,
     isRootList: Boolean,
@@ -925,6 +942,7 @@ internal fun OutboxContent(
     delete: LibraryDeleteUiState?,
     onRetry: (String) -> Unit,
     onAskDiscard: (OutboxEntry) -> Unit,
+    onAskDiscardImage: (PendingAttachment) -> Unit,
     onReconfirmSave: (String) -> Unit,
     onLoadLatest: () -> Unit,
     onLoadLatestDelete: () -> Unit,
@@ -938,12 +956,12 @@ internal fun OutboxContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "동기화 ${entries.size}건",
+                text = "동기화 ${entries.size + images.size}건",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
-            if (related.size < entries.size) {
+            if (related.size < entries.size + images.size) {
                 TextButton(onClick = { expanded = !expanded }) {
                     Text(if (expanded) "접기" else "전체 보기")
                 }
@@ -951,83 +969,118 @@ internal fun OutboxContent(
         }
         (if (expanded) entries else related).forEach { entry ->
             val target = remember(entry, items, detail) { entry.queueTarget(items, detail) }
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ),
+            QueueCard(
+                target = target,
+                status = entry.queueMessage(),
+                onDiscard = { onAskDiscard(entry) }.takeIf {
+                    entry.state != OutboxState.RUNNING && entry.state != OutboxState.SAVED
+                },
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    QueueTargetLabel(target, compact = true)
+                if (entry.method == "DELETE" && entry.state != OutboxState.SAVED) {
                     Text(
-                        text = "${target.action} · ${target.time}",
+                        text = "삭제가 동기화될 때까지 이 링크가 보일 수 있어요.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
                     )
-                    if (entry.method == "DELETE" && entry.state != OutboxState.SAVED) {
-                        Text(
-                            text = "삭제가 동기화될 때까지 이 링크가 보일 수 있어요.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (entry.state == OutboxState.FAILED) {
-                        Text(entry.failureMessage(), color = MaterialTheme.colorScheme.error)
-                    }
-                    if (onOpenItem != null && entry.method != "POST" &&
-                        (entry.state == OutboxState.CONFLICT || entry.state == OutboxState.EXPIRED)
-                    ) {
-                        Button(
-                            onClick = { onOpenItem(entry.path.removePrefix("/items/")) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.small,
-                        ) {
-                            Text("링크 열어 확인")
-                        }
-                    }
-                    if (entry.state == OutboxState.FAILED) {
-                        WideButton("다시 시도", onClick = { onRetry(entry.requestId) })
-                    }
-                    if (entry.state == OutboxState.CONFLICT || entry.state == OutboxState.EXPIRED) {
-                        if (entry.method == "POST") {
-                            if (entry.state == OutboxState.EXPIRED) {
-                                WideButton(
-                                    "다시 확인하고 저장",
-                                    onClick = { onReconfirmSave(entry.requestId) },
-                                )
-                            }
-                        } else if (delete?.status?.requestIdOrNull() == entry.requestId) {
+                }
+                if (entry.state == OutboxState.FAILED) {
+                    Text(entry.failureMessage(), color = MaterialTheme.colorScheme.error)
+                }
+                if (onOpenItem != null && entry.method != "POST" &&
+                    (entry.state == OutboxState.CONFLICT || entry.state == OutboxState.EXPIRED)
+                ) {
+                    OpenItemButton(onClick = { onOpenItem(entry.path.removePrefix("/items/")) })
+                }
+                if (entry.state == OutboxState.FAILED) {
+                    WideButton("다시 시도", onClick = { onRetry(entry.requestId) })
+                }
+                if (entry.state == OutboxState.CONFLICT || entry.state == OutboxState.EXPIRED) {
+                    if (entry.method == "POST") {
+                        if (entry.state == OutboxState.EXPIRED) {
                             WideButton(
-                                "최신 내용 확인",
-                                onClick = onLoadLatestDelete,
-                                enabled = delete.status is LibraryDeleteStatus.Blocked,
-                            )
-                        } else if (edit?.status?.requestIdOrNull() == entry.requestId) {
-                            WideButton(
-                                "최신 내용 확인",
-                                onClick = onLoadLatest,
-                                enabled = edit.status is LibraryEditStatus.Blocked,
+                                "다시 확인하고 저장",
+                                onClick = { onReconfirmSave(entry.requestId) },
                             )
                         }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = entry.queueMessage(),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium,
+                    } else if (delete?.status?.requestIdOrNull() == entry.requestId) {
+                        WideButton(
+                            "최신 내용 확인",
+                            onClick = onLoadLatestDelete,
+                            enabled = delete.status is LibraryDeleteStatus.Blocked,
                         )
-                        if (entry.state != OutboxState.RUNNING && entry.state != OutboxState.SAVED) {
-                            TextButton(onClick = { onAskDiscard(entry) }) { Text("변경 취소") }
-                        }
+                    } else if (edit?.status?.requestIdOrNull() == entry.requestId) {
+                        WideButton(
+                            "최신 내용 확인",
+                            onClick = onLoadLatest,
+                            enabled = edit.status is LibraryEditStatus.Blocked,
+                        )
                     }
                 }
             }
         }
+        if (expanded) images.forEach { image ->
+            QueueCard(
+                target = remember(image, items, detail) { image.queueTarget(items, detail) },
+                status = image.stage.queueMessage(),
+                onDiscard = { onAskDiscardImage(image) },
+            ) {
+                image.errorCode?.takeIf { image.stage == AttachmentStage.FAILED }?.let { code ->
+                    Text(attachmentFailureMessage(code), color = MaterialTheme.colorScheme.error)
+                }
+                if (onOpenItem != null) OpenItemButton(onClick = { onOpenItem(image.itemId) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueCard(
+    target: QueueTarget,
+    status: String,
+    onDiscard: (() -> Unit)?,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            QueueTargetLabel(target, compact = true)
+            Text(
+                text = "${target.action} · ${target.time}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            content()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = status,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (onDiscard != null) {
+                    TextButton(onClick = onDiscard) { Text("변경 취소") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenItemButton(onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+    ) {
+        Text("링크 열어 확인")
     }
 }
 
@@ -1050,11 +1103,6 @@ private fun QueueTargetLabel(target: QueueTarget, compact: Boolean) {
     }
 }
 
-/**
- * Asks before cancelling a queued request and returns the callback that opens the question.
- * The choice is saved outside the scrolling list, so rotation cannot close it. It closes by itself
- * when the request leaves the queue or changes state.
- */
 @Composable
 internal fun queueDiscardConfirmation(
     sessionKey: String,
@@ -1062,25 +1110,43 @@ internal fun queueDiscardConfirmation(
     items: List<LibraryItemSummary>,
     detail: LibraryItemDetail?,
     onDiscard: (String) -> Unit,
-): (OutboxEntry) -> Unit {
+): (OutboxEntry) -> Unit = discardConfirmation(
+    sessionKey = sessionKey,
+    requests = entries,
+    key = { "${it.requestId}:${it.state}" },
+    target = { it.queueTarget(items, detail) },
+    onDiscard = { onDiscard(it.requestId) },
+)
+
+/**
+ * Asks before cancelling a queued request and returns the callback that opens the question.
+ * The choice is saved outside the scrolling list, so rotation cannot close it. It closes by itself
+ * when the request leaves the queue or changes state.
+ */
+@Composable
+private fun <T> discardConfirmation(
+    sessionKey: String,
+    requests: List<T>,
+    key: (T) -> String,
+    target: (T) -> QueueTarget,
+    onDiscard: (T) -> Unit,
+): (T) -> Unit {
     var selected by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
-    val entry = entries.firstOrNull { it.discardKey() == selected }
-    if (entry == null) {
+    val request = requests.firstOrNull { key(it) == selected }
+    if (request == null) {
         LaunchedEffect(Unit) { selected = null }
     } else {
         QueueDiscardDialog(
-            target = remember(entry, items, detail) { entry.queueTarget(items, detail) },
+            target = target(request),
             onKeep = { selected = null },
             onDiscard = {
                 selected = null
-                onDiscard(entry.requestId)
+                onDiscard(request)
             },
         )
     }
-    return { selected = it.discardKey() }
+    return { selected = key(it) }
 }
-
-private fun OutboxEntry.discardKey() = "$requestId:$state"
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

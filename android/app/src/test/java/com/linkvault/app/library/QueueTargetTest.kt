@@ -1,5 +1,8 @@
 package com.linkvault.app.library
 
+import com.linkvault.app.attachment.AttachmentOcrState
+import com.linkvault.app.attachment.AttachmentStage
+import com.linkvault.app.attachment.PendingAttachment
 import com.linkvault.app.storage.OutboxEntry
 import com.linkvault.app.storage.OutboxState
 import org.junit.Assert.assertEquals
@@ -41,6 +44,35 @@ class QueueTargetTest {
         assertEquals("기존 제목", deletion.queueTarget(listOf(item), unrelated).title)
         assertEquals("example.com/a", deletion.queueTarget(listOf(item), unrelated).address)
         assertEquals("링크 요청 · aa012345", deletion.queueTarget(emptyList(), unrelated).title)
+    }
+
+    @Test
+    fun imageIsNamedAfterTheLinkItBelongsTo() {
+        val image = PendingAttachment(
+            operationId = "bb012345-1234-4321-9123-123456789012",
+            ownerId = "owner",
+            itemId = "a",
+            baseExpectedVersion = 1L,
+            sessionGeneration = 1L,
+            localFileName = "image.asset",
+            mimeType = "image/png",
+            ocrState = AttachmentOcrState.FAILED,
+            ocrText = null,
+            ocrTruncated = false,
+            createdAt = 1000,
+            expiresAt = 2000,
+            stage = AttachmentStage.FAILED,
+            reserveRequestId = "cc012345-1234-4321-9123-123456789012",
+            reserveBodyJson = "{}",
+            completeBodyJson = "{}",
+            nextRetryAt = 1000,
+        )
+        val item = LibraryItemSummary(id = "a", url = "https://example.com/a?q=1", displayTitle = "기존 제목")
+        val target = image.queueTarget(listOf(item), null)
+        assertEquals("이미지 첨부", target.action)
+        assertEquals("기존 제목", target.title)
+        assertEquals("example.com/a", target.address)
+        assertEquals("링크 요청 · bb012345", image.queueTarget(emptyList(), null).title)
     }
 
     @Test

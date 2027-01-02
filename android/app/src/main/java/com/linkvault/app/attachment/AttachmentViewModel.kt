@@ -336,9 +336,8 @@ internal class AttachmentViewModel(
                 )
                 val ocr = OcrProcessor.recognize(context.applicationContext, prepared.file)
                 if (!identityMatches()) return@launch
-                val expectedVersion = checkNotNull(
-                    attachmentExpectedVersion(selectedOn, mutableUiState.value.item),
-                )
+                val current = mutableUiState.value.item
+                val expectedVersion = checkNotNull(attachmentExpectedVersion(selectedOn, current))
                 attachments.enqueuePrepared(
                     ownerId = boundOwner,
                     itemId = itemId,
@@ -350,6 +349,7 @@ internal class AttachmentViewModel(
                     ocrTruncated = ocr.truncated,
                     operationId = token.operationId,
                     expectedSessionGeneration = token.sessionGeneration,
+                    seen = if (expectedVersion == current.version) current else selectedOn,
                 )
                 if (!identityMatches()) return@launch
                 mutableUiState.value = mutableUiState.value.copy(
@@ -470,6 +470,7 @@ internal class AttachmentViewModel(
                     method = "PATCH",
                     path = "/items/$itemId/assets/${asset.id}/ocr",
                     payloadJson = body,
+                    seen = mutableUiState.value.item,
                 )
                 if (!identityMatches()) {
                     return@launch
@@ -563,6 +564,7 @@ internal class AttachmentViewModel(
                 ownerId = boundOwner,
                 oldOperationId = entry.operationId,
                 newExpectedVersion = review.reviewedVersion,
+                seen = mutableUiState.value.item,
             )
             mutableUiState.value = mutableUiState.value.copy(
                 queueReview = null,
@@ -641,6 +643,7 @@ internal class AttachmentViewModel(
         replacesRequestId: String?,
     ) {
         val boundOwner = ownerId ?: return
+        val seen = mutableUiState.value.item
         mutableUiState.value = mutableUiState.value.copy(
             actionRunning = true,
             actionError = null,
@@ -649,7 +652,7 @@ internal class AttachmentViewModel(
         actionJob = viewModelScope.launch {
             try {
                 val requestId = UUID.randomUUID().toString()
-                outbox.enqueue(boundOwner, requestId, method, path, body)
+                outbox.enqueue(boundOwner, requestId, method, path, body, seen)
                 if (!identityMatches()) return@launch
                 if (replacesRequestId != null) {
                     replacedOutboxRequests += replacesRequestId

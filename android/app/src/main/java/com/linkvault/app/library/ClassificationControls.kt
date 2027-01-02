@@ -593,6 +593,8 @@ private class ClassificationControlsViewModel(
     private var pollingJob: Job? = null
     private var visible = false
     private var deliveredRefreshGeneration = 0L
+    /** The item whose categories the member started to change. */
+    private var categoryBase = initialItem
 
     init {
         if (ownerId.isNullOrBlank() || !identityMatches()) {
@@ -656,6 +658,7 @@ private class ClassificationControlsViewModel(
             )
             return
         }
+        if (!currentState.categoryIntent.isDirty) categoryBase = currentState.item
         mutableUiState.value = currentState.copy(
             categoryIntent = currentState.categoryIntent.toggle(categoryId),
             selectionError = null,
@@ -819,6 +822,7 @@ private class ClassificationControlsViewModel(
                 outbox.discard(boundOwner, entry.requestId)
                 val currentState = mutableUiState.value
                 val categoryIntent = if (entry.controlKind() == ControlKind.CATEGORIES) {
+                    categoryBase = currentState.item
                     currentState.categoryIntent.discardAt(currentState.item.version)
                 } else {
                     currentState.categoryIntent
@@ -901,6 +905,7 @@ private class ClassificationControlsViewModel(
             return
         }
         val operation = (preparation as LibraryCategoryEditPreparation.Valid).operation
+        val seen = mutableUiState.value.item.takeIf { it.version == expectedVersion } ?: categoryBase
         mutableUiState.value = mutableUiState.value.copy(
             categoryQueuing = true,
             selectionError = null,
@@ -915,6 +920,7 @@ private class ClassificationControlsViewModel(
                     method = "PATCH",
                     path = "/items/${operation.itemId}",
                     payloadJson = operation.body,
+                    seen = seen,
                 )
                 if (replacesRequestId != null) {
                     replacedRequestIds += replacesRequestId
@@ -943,6 +949,7 @@ private class ClassificationControlsViewModel(
         ) {
             return
         }
+        val seen = mutableUiState.value.item
         mutableUiState.value = mutableUiState.value.copy(
             commandQueuing = true,
             actionError = null,
@@ -956,6 +963,7 @@ private class ClassificationControlsViewModel(
                     method = "POST",
                     path = path,
                     payloadJson = body,
+                    seen = seen,
                 )
                 mutableUiState.value = mutableUiState.value.copy(
                     commandQueuing = false,

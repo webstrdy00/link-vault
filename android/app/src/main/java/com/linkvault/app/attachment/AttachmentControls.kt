@@ -773,7 +773,7 @@ internal fun metadataStatusMessage(item: LibraryItemDetail): String = when (item
     else -> "링크 정보 상태를 확인할 수 없어요."
 }
 
-private fun AttachmentStage.queueMessage(): String = when (this) {
+internal fun AttachmentStage.queueMessage(): String = when (this) {
     AttachmentStage.RESERVE -> "전송 준비 중"
     AttachmentStage.UPLOAD -> "이미지 전송 중"
     AttachmentStage.COMPLETE -> "전송 확인 중"
@@ -802,7 +802,7 @@ private fun OutboxState.commandQueueMessage(): String = when (this) {
     OutboxState.SAVED -> "저장 마무리 중"
 }
 
-private fun attachmentFailureMessage(code: String): String = when (code) {
+internal fun attachmentFailureMessage(code: String): String = when (code) {
     "VERSION_CONFLICT" -> "다른 변경이 먼저 저장되어 최신 내용 확인이 필요해요."
     "ASSET_RESERVATION_EXISTS" -> "이미 다른 이미지 첨부가 진행 중이에요."
     "STORAGE_LIMIT_REACHED" -> "이미지 저장 용량 한도에 도달했어요."

@@ -58,6 +58,11 @@ data class OutboxEntry(
     val errorMessage: String? = null,
     @ColumnInfo(name = "lease_until")
     val leaseUntil: Long? = null,
+    /** What the member saw when making this change; see [changeBasis]. */
+    val basis: String? = null,
+    /** Replaces [requestId] on the wire once the change was sent again on a newer item version. */
+    @ColumnInfo(name = "send_request_id")
+    val sendRequestId: String? = null,
 )
 
 enum class OutboxState {
@@ -265,6 +270,31 @@ abstract class OutboxDao {
         nextAttemptAt: Long,
         errorCode: String?,
         errorMessage: String?,
+    ): Int
+
+    /**
+     * Queues the claimed change again on a newer item version. The server remembers the conflict of
+     * the old request ID, so it is sent under a new one while screens keep following the row.
+     */
+    @Query(
+        """
+        UPDATE outbox
+        SET state = 'pending', payload_json = :payloadJson,
+            send_request_id = :sendRequestId, next_attempt_at = :nextAttemptAt,
+            error_code = NULL, error_message = NULL, lease_until = NULL
+        WHERE owner_id = :ownerId
+          AND request_id = :requestId
+          AND state = 'running'
+          AND lease_until = :leaseUntil
+        """,
+    )
+    abstract suspend fun sendAgain(
+        ownerId: String,
+        requestId: String,
+        leaseUntil: Long,
+        payloadJson: String,
+        sendRequestId: String,
+        nextAttemptAt: Long,
     ): Int
 
     @Query(
@@ -735,7 +765,7 @@ class VaultConverters {
         PendingAttachment::class,
         ItemDeletionTombstone::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(VaultConverters::class)
@@ -788,7 +818,7 @@ abstract class VaultDatabase : RoomDatabase() {
             context.applicationContext,
             VaultDatabase::class.java,
             DATABASE_NAME,
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
     }
 }
 
@@ -877,5 +907,14 @@ internal val MIGRATION_3_4 = object : Migration(3, 4) {
             )
             """.trimIndent(),
         )
+    }
+}
+
+/** Requests queued before this version have no basis, so their conflicts still ask the member. */
+internal val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL("ALTER TABLE `outbox` ADD COLUMN `basis` TEXT")
+        database.execSQL("ALTER TABLE `outbox` ADD COLUMN `send_request_id` TEXT")
+        database.execSQL("ALTER TABLE `pending_attachments` ADD COLUMN `basis` TEXT")
     }
 }

@@ -409,6 +409,7 @@ class AttachmentSchedulingTest {
         leaseToken: String = checkNotNull(entry.leaseToken),
     ): Int = database.attachmentDao().completeUpload(
         ownerId, entry.operationId, generation, leaseToken, dependencies.now.get(),
+        entry.baseExpectedVersion, entry.completeBodyJson,
     )
 
     private fun enqueueReady(ownerId: String = OWNER_A): WorkInfo {
@@ -516,7 +517,10 @@ class AttachmentSchedulingTest {
                             return AttachmentBatchResult.Retry
                         }
                         uploaded += claimed.operationId
-                        check(dao.completeUpload(ownerId, claimed.operationId, boundGeneration, token, now.get()) == 1)
+                        check(dao.completeUpload(
+                            ownerId, claimed.operationId, boundGeneration, token, now.get(),
+                            claimed.baseExpectedVersion, claimed.completeBodyJson,
+                        ) == 1)
                     }
                     AttachmentStage.COMPLETE -> {
                         check(dao.completeSaved(ownerId, claimed.operationId, boundGeneration, token, now.get()) == 1)

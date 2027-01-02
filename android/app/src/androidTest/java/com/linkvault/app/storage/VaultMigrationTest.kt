@@ -294,6 +294,7 @@ class VaultMigrationTest {
 
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         var reopened = Room.databaseBuilder(context, VaultDatabase::class.java, databaseName)
+            .addMigrations(MIGRATION_4_5)
             .build()
         try {
             assertTrue(
@@ -312,6 +313,7 @@ class VaultMigrationTest {
         }
 
         reopened = Room.databaseBuilder(context, VaultDatabase::class.java, databaseName)
+            .addMigrations(MIGRATION_4_5)
             .build()
         try {
             assertTrue(reopened.deletedItems().isDeleted(OWNER_A, ITEM_ID))
@@ -368,6 +370,51 @@ class VaultMigrationTest {
         } finally {
             reopened.close()
             context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
+    fun migration4To5KeepsQueuedRequestsWithoutABasis() {
+        val databaseName = "vault-basis-migration-${UUID.randomUUID()}.db"
+        helper.createDatabase(databaseName, 4).apply {
+            execSQL(
+                """
+                INSERT INTO outbox (
+                    request_id, owner_id, method, path, payload_json, state,
+                    attempt_count, created_at, expires_at, next_attempt_at
+                ) VALUES ('$RETRY_REQUEST_ID', '$OWNER_A', 'PATCH', '/items/$ITEM_ID',
+                    '{"expected_version":3,"note":"memo"}', 'retry', 2, 1000, 90000, 2000)
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO pending_attachments (
+                    operation_id, owner_id, item_id, base_expected_version, session_generation,
+                    local_file_name, mime_type, ocr_state, ocr_truncated, created_at, expires_at,
+                    stage, reserve_request_id, reserve_body_json, complete_body_json,
+                    attempt_count, next_retry_at
+                ) VALUES ('$SAVED_REQUEST_ID', '$OWNER_A', '$ITEM_ID', 3, 7,
+                    'image.asset', 'image/png', 'failed', 0, 1000, 90000,
+                    'reserve', '$DELETE_REQUEST_ID', '{}', '{}', 0, 1000)
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        helper.runMigrationsAndValidate(databaseName, 5, true, MIGRATION_4_5).apply {
+            query("SELECT payload_json, state, basis, send_request_id FROM outbox").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("{\"expected_version\":3,\"note\":\"memo\"}", cursor.getString(0))
+                assertEquals("retry", cursor.getString(1))
+                assertTrue(cursor.isNull(2))
+                assertTrue(cursor.isNull(3))
+            }
+            query("SELECT stage, basis FROM pending_attachments").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("reserve", cursor.getString(0))
+                assertTrue(cursor.isNull(1))
+            }
+            close()
         }
     }
 

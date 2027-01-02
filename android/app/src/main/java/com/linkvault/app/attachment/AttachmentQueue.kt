@@ -145,6 +145,18 @@ abstract class AttachmentDao {
     )
     abstract fun observe(ownerId: String, itemId: String): Flow<List<PendingAttachment>>
 
+    /** Images of every link that wait for the member. */
+    @Query(
+        """
+        SELECT * FROM pending_attachments
+        WHERE owner_id = :ownerId
+          AND stage IN ('failed', 'conflict', 'expired')
+          AND COALESCE(error_code, '') != 'ITEM_DELETED'
+        ORDER BY created_at ASC, operation_id ASC
+        """,
+    )
+    abstract fun observeStopped(ownerId: String): Flow<List<PendingAttachment>>
+
     @Query(
         """
         SELECT * FROM pending_attachments

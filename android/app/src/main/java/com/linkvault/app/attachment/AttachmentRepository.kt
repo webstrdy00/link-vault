@@ -71,6 +71,10 @@ class AttachmentRepository(
         return attachments.observe(owner, itemId.requireCanonicalUuid("Item ID"))
     }
 
+    /** Images of every link that wait for the member. */
+    fun observeStopped(ownerId: String): Flow<List<PendingAttachment>> =
+        attachments.observeStopped(ownerId.requireCanonicalUuid("Owner ID"))
+
     /** [seen] is the item the member was looking at; without it every conflict asks the member. */
     suspend fun enqueuePrepared(
         ownerId: String,

@@ -506,6 +506,28 @@ class AttachmentQueueTest {
     }
 
     @Test
+    fun onlyImagesThatWaitForTheMemberAreObservedAsStopped() = runBlocking {
+        val dao = database.attachmentDao()
+        fun stopped(stage: AttachmentStage, code: String?, ownerId: String = OWNER_A) =
+            attachment(operationId = UUID.randomUUID().toString(), ownerId = ownerId, createdAt = 1_000L)
+                .copy(stage = stage, errorCode = code, reserveRequestId = UUID.randomUUID().toString())
+        val failed = stopped(AttachmentStage.FAILED, "STORAGE_QUOTA_EXCEEDED")
+        val conflict = stopped(AttachmentStage.CONFLICT, "VERSION_CONFLICT").copy(itemId = ITEM_B)
+        listOf(
+            failed,
+            conflict,
+            stopped(AttachmentStage.FAILED, "ITEM_DELETED"),
+            stopped(AttachmentStage.RETRY, "DEPENDENCY_UNAVAILABLE"),
+            stopped(AttachmentStage.FAILED, null, ownerId = OWNER_B),
+        ).forEach { dao.insertImmutable(it) }
+
+        assertEquals(
+            setOf(failed.operationId, conflict.operationId),
+            dao.observeStopped(OWNER_A).first().map { it.operationId }.toSet(),
+        )
+    }
+
+    @Test
     fun expiryAndOrphanCleanupDeleteOnlyQueueFilesAndNeverAnExternalPrivateSource() = runBlocking {
         val ownerDirectory = File(context.noBackupFilesDir, "attachment_queue/$OWNER_A")
         assertTrue(ownerDirectory.mkdirs() || ownerDirectory.isDirectory)

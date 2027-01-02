@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.linkvault.app.attachment.AttachmentRepository
+import com.linkvault.app.attachment.PendingAttachment
 import com.linkvault.app.auth.AccountAuthenticationRequiredException
 import com.linkvault.app.auth.AccountClient
 import com.linkvault.app.auth.AccountClientException
@@ -61,6 +62,7 @@ class LibraryViewModel internal constructor(
     private var restoreJob: Job? = null
     private var cacheJob: Job? = null
     private var outboxJob: Job? = null
+    private var stoppedImagesJob: Job? = null
     private var deletedItemsJob: Job? = null
     private var pendingSaveRequestId: String? = null
     private var pendingEditRequestId: String? = null
@@ -98,6 +100,7 @@ class LibraryViewModel internal constructor(
                 observeDeletedItems(ownerId)
                 observeCache(ownerId)
                 observeOutbox(ownerId)
+                observeStoppedImages(ownerId)
                 resumeAndLoad(ownerId)
                 initialItemId?.takeUnless(String::isBlank)?.let(::openDetail)
             }
@@ -850,6 +853,10 @@ class LibraryViewModel internal constructor(
         }
     }
 
+    fun discardStoppedImage(operationId: String) {
+        mutateOutbox(operationId) { boundOwner -> attachments.discard(boundOwner, operationId) }
+    }
+
     fun acknowledgeSavedReceipts(receiptIds: Set<String>) {
         if (receiptIds.isEmpty()) return
         val boundOwner = ownerId ?: return
@@ -1325,6 +1332,19 @@ class LibraryViewModel internal constructor(
                 } catch (_: AccountAuthenticationRequiredException) {
                     invalidateIdentity()
                 }
+            }
+        }
+    }
+
+    /** Images on their way stay on their link's page; only those that wait for the member show up here. */
+    private fun observeStoppedImages(requestOwner: String) {
+        stoppedImagesJob = viewModelScope.launch {
+            attachments.observeStopped(requestOwner).collect { images ->
+                if (!responseBelongsTo(requestOwner)) {
+                    invalidateIdentity()
+                    return@collect
+                }
+                mutableUiState.value = mutableUiState.value.copy(stoppedImages = images)
             }
         }
     }
@@ -2083,6 +2103,7 @@ class LibraryViewModel internal constructor(
         restoreJob?.cancel()
         cacheJob?.cancel()
         outboxJob?.cancel()
+        stoppedImagesJob?.cancel()
         deletedItemsJob?.cancel()
         listJob = null
         saveJob = null
@@ -2092,6 +2113,7 @@ class LibraryViewModel internal constructor(
         restoreJob = null
         cacheJob = null
         outboxJob = null
+        stoppedImagesJob = null
         deletedItemsJob = null
         pendingSaveRequestId = null
         cachedItems = emptyList()
@@ -2163,6 +2185,7 @@ data class LibraryUiState(
     val delete: LibraryDeleteUiState? = null,
     val deletionNotice: String? = null,
     val outboxEntries: List<OutboxEntry> = emptyList(),
+    val stoppedImages: List<PendingAttachment> = emptyList(),
     val duplicateSaves: List<DuplicateSave> = emptyList(),
     val receiptsAwaitingAcknowledgement: Set<String> = emptySet(),
 )

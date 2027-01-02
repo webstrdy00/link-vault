@@ -68,6 +68,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -215,6 +216,8 @@ class MainActivity : ComponentActivity() {
         var unsavedSaveFlowEdit by rememberSaveable { mutableStateOf(false) }
         var unsavedDiscoveryEdit by rememberSaveable { mutableStateOf(false) }
         var rootAfterDiscard by rememberSaveable { mutableStateOf<Int?>(null) }
+        // Keeps the scroll position of the library and the search while another screen covers them.
+        val rootScreens = rememberSaveableStateHolder()
 
         var input by rememberSaveable { mutableStateOf(capture.text) }
         var selectedUrl by rememberSaveable { mutableStateOf(capture.selectedUrl) }
@@ -253,6 +256,8 @@ class MainActivity : ComponentActivity() {
             captureAccepted = false
             saveTitle = ""
             saveNote = ""
+            // The new link is on top of the library, so show the top.
+            rootScreens.removeState(rootLibraryEntryId)
         }
 
         fun discardAcceptedCapture(): Boolean {
@@ -297,6 +302,8 @@ class MainActivity : ComponentActivity() {
             saveTitle = ""
             saveNote = ""
             rootAfterDiscard = null
+            rootScreens.removeState(rootLibraryEntryId)
+            rootScreens.removeState(RootDestination.DISCOVERY.name)
             rootLibraryEntryId = UUID.randomUUID().toString()
             saveEntryId = UUID.randomUUID().toString()
             discoveryEntryId = UUID.randomUUID().toString()
@@ -555,35 +562,39 @@ class MainActivity : ComponentActivity() {
 
                     selectedRoot == RootDestination.LIBRARY ->
                         PrivateRoute(privateRoutesReady, privateViewModelStoreOwner) {
-                            LibraryScreen(
-                                client = app.accountClient,
-                                outbox = app.outboxRepository,
-                                attachments = app.attachmentRepository,
-                                entryId = rootLibraryEntryId,
-                                onAdd = openCapture,
-                                initialUrl = null,
-                                sharedText = "",
-                                incomingImageUri = attachableImage?.uri,
-                                onIncomingImageConsumed = consumeIncomingImage,
-                                onBack = {},
-                                onSignIn = { openRoot(RootDestination.ACCOUNT) },
-                                onDiscover = { openRoot(RootDestination.DISCOVERY) },
-                                onOpenOriginal = openFromLibrary,
-                            )
+                            rootScreens.SaveableStateProvider(rootLibraryEntryId) {
+                                LibraryScreen(
+                                    client = app.accountClient,
+                                    outbox = app.outboxRepository,
+                                    attachments = app.attachmentRepository,
+                                    entryId = rootLibraryEntryId,
+                                    onAdd = openCapture,
+                                    initialUrl = null,
+                                    sharedText = "",
+                                    incomingImageUri = attachableImage?.uri,
+                                    onIncomingImageConsumed = consumeIncomingImage,
+                                    onBack = {},
+                                    onSignIn = { openRoot(RootDestination.ACCOUNT) },
+                                    onDiscover = { openRoot(RootDestination.DISCOVERY) },
+                                    onOpenOriginal = openFromLibrary,
+                                )
+                            }
                         }
 
                     selectedRoot == RootDestination.DISCOVERY ->
                         PrivateRoute(privateRoutesReady, privateViewModelStoreOwner) {
-                            DiscoveryScreen(
-                                client = app.accountClient,
-                                outbox = app.outboxRepository,
-                                onBack = { openRoot(RootDestination.LIBRARY) },
-                                onSignIn = { openRoot(RootDestination.ACCOUNT) },
-                                onOpenItem = { itemId ->
-                                    discoveryEntryId = UUID.randomUUID().toString()
-                                    discoveryItemId = itemId
-                                },
-                            )
+                            rootScreens.SaveableStateProvider(RootDestination.DISCOVERY.name) {
+                                DiscoveryScreen(
+                                    client = app.accountClient,
+                                    outbox = app.outboxRepository,
+                                    onBack = { openRoot(RootDestination.LIBRARY) },
+                                    onSignIn = { openRoot(RootDestination.ACCOUNT) },
+                                    onOpenItem = { itemId ->
+                                        discoveryEntryId = UUID.randomUUID().toString()
+                                        discoveryItemId = itemId
+                                    },
+                                )
+                            }
                         }
 
                     else -> if (showPrivacy) {

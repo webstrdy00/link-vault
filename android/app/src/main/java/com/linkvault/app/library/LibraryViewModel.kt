@@ -208,6 +208,10 @@ class LibraryViewModel internal constructor(
         saveJob = job
     }
 
+    fun closeDeletionNotice() {
+        mutableUiState.value = mutableUiState.value.copy(deletionNotice = null)
+    }
+
     fun refresh() {
         if (mutableUiState.value.availability !is LibraryAvailability.Ready) return
         val boundOwner = ownerId ?: return
@@ -2300,7 +2304,7 @@ internal fun LibraryUiState.withoutListItems(itemIds: Set<String>): LibraryUiSta
     )
 }
 
-private fun LibraryDetailState.itemIdOrNull(): String? = when (this) {
+internal fun LibraryDetailState.itemIdOrNull(): String? = when (this) {
     LibraryDetailState.None -> null
     is LibraryDetailState.Loading -> itemId
     is LibraryDetailState.Loaded -> item.id

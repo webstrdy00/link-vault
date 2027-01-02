@@ -26,11 +26,14 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -149,7 +152,9 @@ fun LibraryScreen(
         key = viewModelKey,
         factory = factory,
     )
-    val state by libraryViewModel.uiState.collectAsState()
+    // A plain value: a list that reads newer state before recomposition would lay out the detail
+    // with the scroll position of the library and lose that position.
+    val state = libraryViewModel.uiState.collectAsState().value
     LibraryRecoveryEffect(
         libraryViewModel = libraryViewModel,
         authenticated = state.availability is LibraryAvailability.Ready,
@@ -213,6 +218,9 @@ fun LibraryScreen(
     // In landscape the add button would float over row actions, so it gets a column of its own.
     val fabBesideList = isRootList && isCompactHeight()
     val isReady = state.availability is LibraryAvailability.Ready
+    val listState = rememberLazyListState()
+    val detailItemId = state.detail.itemIdOrNull()
+    val detailState = rememberSaveable(detailItemId, saver = LazyListState.Saver) { LazyListState() }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -260,10 +268,16 @@ fun LibraryScreen(
                 )
                 HorizontalDivider()
             }
+            // Outside the list, because deleting a link keeps the list at the place of that link.
+            state.deletionNotice?.let { message ->
+                DeletionNotice(message, onClose = libraryViewModel::closeDeletionNotice)
+            }
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .testTag("library-content"),
+                // The detail scrolls on its own, so closing it returns to the same place in the list.
+                state = if (detailItemId == null) listState else detailState,
                 contentPadding = PaddingValues(
                     start = 20.dp,
                     top = 20.dp,
@@ -278,22 +292,6 @@ fun LibraryScreen(
                             isRefreshing = state.isListLoading,
                             onDiscover = if (isReady) onDiscover else null,
                         )
-                    }
-                }
-
-                state.deletionNotice?.let { message ->
-                    section("deletion-notice") {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = MaterialTheme.shapes.medium,
-                        ) {
-                            StatusMessage(
-                                text = message,
-                                modifier = Modifier.padding(16.dp),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
                     }
                 }
 
@@ -830,6 +828,29 @@ internal fun SaveFormContent(
                 shape = MaterialTheme.shapes.small,
             ) {
                 Text("저장")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeletionNotice(message: String, onClose: () -> Unit) {
+    Surface(
+        modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusMessage(
+                text = message,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 16.dp, top = 12.dp, bottom = 12.dp),
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+            )
+            IconButton(onClick = onClose, modifier = Modifier.testTag("deletion-notice-close")) {
+                Icon(Icons.Outlined.Close, contentDescription = "삭제 안내 닫기")
             }
         }
     }

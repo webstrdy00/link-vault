@@ -128,7 +128,7 @@ class DiscoveryViewModel internal constructor(
         if (mutableUiState.value.appliedQuery == null) {
             applyFilterIntent(mutableUiState.value.filters)
         } else {
-            restartAppliedSearch(clearExisting = true)
+            restartAppliedSearch(clearExisting = false)
         }
     }
 
@@ -728,18 +728,26 @@ class DiscoveryViewModel internal constructor(
             queryKey = snapshot.queryKey,
         )
         val requestToken = currentRequestToken(requestOwner)
+        val loadedRows = mutableUiState.value.nextOffset
         mutableUiState.value = mutableUiState.value.copy(
             isSearchLoading = true,
+            isSearchRefresh = replace,
             searchError = null,
             failedOffset = null,
         )
+        suspend fun fetch(from: Int, limit: Int) = parseLibraryListResponse(
+            client.libraryRequest(
+                expectedOwnerId = requestOwner,
+                path = snapshot.itemsPath(from, limit),
+            ),
+        )
         val job = screenScope?.launch {
             try {
-                val response = client.libraryRequest(
-                    expectedOwnerId = requestOwner,
-                    path = snapshot.itemsPath(offset),
-                )
-                val page = parseLibraryListResponse(response)
+                val page = if (replace) {
+                    reloadDiscoveryRows(loadedRows, ::fetch)
+                } else {
+                    fetch(offset, DISCOVERY_PAGE_SIZE)
+                }
                 val deletedIds = outbox.observeDeletedItemIds(requestOwner).first().toSet()
                 val current = mutableUiState.value
                 if (
@@ -1184,6 +1192,7 @@ data class DiscoveryUiState(
     val hasMore: Boolean = false,
     val nextOffset: Int = 0,
     val isSearchLoading: Boolean = false,
+    val isSearchRefresh: Boolean = false,
     val searchError: String? = null,
     val failedOffset: Int? = null,
     val categories: List<DiscoveryCategory> = emptyList(),

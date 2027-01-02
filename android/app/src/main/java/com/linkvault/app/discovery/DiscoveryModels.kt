@@ -75,8 +75,8 @@ data class DiscoveryQuerySnapshot internal constructor(
     val needsCues: Boolean,
     val queryKey: String,
 ) {
-    fun itemsPath(offset: Int = 0): String =
-        "/items?$queryKey&limit=$DISCOVERY_PAGE_SIZE&offset=$offset"
+    fun itemsPath(offset: Int = 0, limit: Int = DISCOVERY_PAGE_SIZE): String =
+        "/items?$queryKey&limit=$limit&offset=$offset"
 }
 
 data class DiscoverySearchToken(

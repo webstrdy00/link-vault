@@ -499,6 +499,18 @@ class AttachmentQueueTest {
         assertTrue(userSource.delete())
     }
 
+    @Test
+    fun unsavedCountLeavesOutOnlySavedImages() = runBlocking {
+        val dao = database.attachmentDao()
+        assertEquals(0, dao.unsavedCount())
+        dao.insertImmutable(attachment(createdAt = 1_000L))
+        assertEquals(1, dao.unsavedCount())
+        database.openHelper.writableDatabase.execSQL("UPDATE pending_attachments SET stage = 'expired'")
+        assertEquals(1, dao.unsavedCount())
+        database.openHelper.writableDatabase.execSQL("UPDATE pending_attachments SET stage = 'saved'")
+        assertEquals(0, dao.unsavedCount())
+    }
+
     private fun attachment(
         operationId: String = OPERATION_A,
         ownerId: String = OWNER_A,

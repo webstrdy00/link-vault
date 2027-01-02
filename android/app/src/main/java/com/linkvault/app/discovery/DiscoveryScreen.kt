@@ -150,7 +150,7 @@ fun DiscoveryScreen(
     )
     val state by discoveryViewModel.uiState.collectAsState()
     // Keep only applied filters from this search session, never a cross-account history.
-    var recentCategoryIds by remember(viewModelKey) { mutableStateOf(emptyList<String>()) }
+    var recentCategoryIds by rememberSaveable(viewModelKey) { mutableStateOf(emptyList<String>()) }
     val appliedCategoryId = state.appliedQuery?.categoryId
     LaunchedEffect(viewModelKey, appliedCategoryId) {
         if (appliedCategoryId != null) {
@@ -952,7 +952,13 @@ private fun LazyListScope.searchResultItems(
             }
             if (state.isSearchLoading) {
                 discoverySection("results-more-loading") {
-                    LoadingMessage("다음 결과를 불러오고 있어요.")
+                    LoadingMessage(
+                        if (state.isSearchRefresh) {
+                            "최신 결과를 확인하고 있어요."
+                        } else {
+                            "다음 결과를 불러오고 있어요."
+                        },
+                    )
                 }
             } else if (state.hasMore && state.searchError == null) {
                 discoverySection("results-load-more") {

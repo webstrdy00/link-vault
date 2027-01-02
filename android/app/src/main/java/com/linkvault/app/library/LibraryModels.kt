@@ -204,19 +204,20 @@ fun prepareLibrarySave(
     val issues = validateLibrarySaveForm(form)
     if (issues.isNotEmpty()) return LibrarySavePreparation.Invalid(issues)
 
-    val body = buildJsonObject {
-        put("url", form.initialUrl!!)
-        form.title.takeUnless(String::isBlank)?.let { put("title", it) }
-        form.note.takeUnless(String::isBlank)?.let { put("note", it) }
-        form.sharedText.takeUnless(String::isBlank)?.let { put("shared_text", it) }
-    }.toString()
     return LibrarySavePreparation.Valid(
         LibrarySaveOperation(
             ownerId = ownerId,
             requestId = requestId,
-            body = body,
+            body = form.toPayload().toString(),
         ),
     )
+}
+
+internal fun LibrarySaveForm.toPayload(): JsonObject = buildJsonObject {
+    put("url", initialUrl)
+    title.takeUnless(String::isBlank)?.let { put("title", it) }
+    note.takeUnless(String::isBlank)?.let { put("note", it) }
+    sharedText.takeUnless(String::isBlank)?.let { put("shared_text", it) }
 }
 
 fun validateLibraryEditForm(form: LibraryEditForm): List<LibraryFormIssue> = buildList {

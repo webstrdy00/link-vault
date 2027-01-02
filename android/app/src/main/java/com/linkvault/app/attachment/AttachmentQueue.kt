@@ -530,6 +530,9 @@ abstract class AttachmentDao {
         now: Long,
     ): Long?
 
+    @Query("SELECT COUNT(*) FROM pending_attachments WHERE stage != 'saved'")
+    abstract suspend fun unsavedCount(): Int
+
     @Query("SELECT DISTINCT owner_id FROM pending_attachments")
     abstract suspend fun ownerIds(): List<String>
 

@@ -26,11 +26,14 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -93,6 +96,7 @@ import com.linkvault.app.ui.SectionTitle
 import com.linkvault.app.ui.StatusMessage
 import com.linkvault.app.ui.WideButton
 import com.linkvault.app.ui.WideOutlinedButton
+import com.linkvault.app.ui.WideTextButton
 import com.linkvault.app.ui.formatCachedAt
 import com.linkvault.app.ui.isCompactHeight
 import java.time.Instant
@@ -115,7 +119,11 @@ fun LibraryScreen(
     incomingImageUri: Uri? = null,
     onIncomingImageConsumed: () -> Unit = {},
     onAdd: (() -> Unit)? = null,
+    initialTitle: String = "",
+    initialNote: String = "",
+    onSaveTextChange: (title: String, note: String) -> Unit = { _, _ -> },
     onSaveAcceptedChange: (Boolean) -> Unit = {},
+    onUnsavedEditChange: (Boolean) -> Unit = {},
 ) {
     val sessionState by client.sessionState.collectAsState()
     val ownerId = sessionState.ownerId
@@ -135,6 +143,8 @@ fun LibraryScreen(
             sessionGeneration = sessionState.generation,
             initialUrl = initialUrl,
             sharedText = sharedText,
+            initialTitle = initialTitle,
+            initialNote = initialNote,
             initialItemId = initialItemId,
         )
     }
@@ -142,7 +152,9 @@ fun LibraryScreen(
         key = viewModelKey,
         factory = factory,
     )
-    val state by libraryViewModel.uiState.collectAsState()
+    // A plain value: a list that reads newer state before recomposition would lay out the detail
+    // with the scroll position of the library and lose that position.
+    val state = libraryViewModel.uiState.collectAsState().value
     LibraryRecoveryEffect(
         libraryViewModel = libraryViewModel,
         authenticated = state.availability is LibraryAvailability.Ready,
@@ -176,7 +188,14 @@ fun LibraryScreen(
     LaunchedEffect(saveAccepted) {
         onSaveAcceptedChange(saveAccepted)
     }
-    if (confirmDiscardEdit && state.edit?.hasUnsavedChanges == true) {
+    LaunchedEffect(state.form.title, state.form.note) {
+        onSaveTextChange(state.form.title, state.form.note)
+    }
+    val hasUnsavedEdit = state.edit?.hasUnsavedChanges == true
+    LaunchedEffect(hasUnsavedEdit) {
+        onUnsavedEditChange(hasUnsavedEdit)
+    }
+    if (confirmDiscardEdit && hasUnsavedEdit) {
         DiscardEditDialog(
             onDiscard = {
                 confirmDiscardEdit = false
@@ -199,6 +218,9 @@ fun LibraryScreen(
     // In landscape the add button would float over row actions, so it gets a column of its own.
     val fabBesideList = isRootList && isCompactHeight()
     val isReady = state.availability is LibraryAvailability.Ready
+    val listState = rememberLazyListState()
+    val detailItemId = state.detail.itemIdOrNull()
+    val detailState = rememberSaveable(detailItemId, saver = LazyListState.Saver) { LazyListState() }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -246,10 +268,16 @@ fun LibraryScreen(
                 )
                 HorizontalDivider()
             }
+            // Outside the list, because deleting a link keeps the list at the place of that link.
+            state.deletionNotice?.let { message ->
+                DeletionNotice(message, onClose = libraryViewModel::closeDeletionNotice)
+            }
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .testTag("library-content"),
+                // The detail scrolls on its own, so closing it returns to the same place in the list.
+                state = if (detailItemId == null) listState else detailState,
                 contentPadding = PaddingValues(
                     start = 20.dp,
                     top = 20.dp,
@@ -264,22 +292,6 @@ fun LibraryScreen(
                             isRefreshing = state.isListLoading,
                             onDiscover = if (isReady) onDiscover else null,
                         )
-                    }
-                }
-
-                state.deletionNotice?.let { message ->
-                    section("deletion-notice") {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = MaterialTheme.shapes.medium,
-                        ) {
-                            StatusMessage(
-                                text = message,
-                                modifier = Modifier.padding(16.dp),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
                     }
                 }
 
@@ -300,6 +312,19 @@ fun LibraryScreen(
                         state.queueError?.let { message ->
                             section("queue-error") {
                                 StatusMessage(message, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        if (isRootList) {
+                            state.duplicateSaves.forEach { duplicate ->
+                                section("duplicate-${duplicate.requestId}") {
+                                    DuplicateSaveNotice(
+                                        duplicate = duplicate,
+                                        onMove = { libraryViewModel.moveDuplicateSave(duplicate) },
+                                        onRemove = {
+                                            libraryViewModel.acknowledgeSavedReceipts(setOf(duplicate.requestId))
+                                        },
+                                    )
+                                }
                             }
                         }
                         if (state.outboxEntries.isNotEmpty()) {
@@ -338,6 +363,11 @@ fun LibraryScreen(
                                                 onRetrySave = libraryViewModel::retrySave,
                                                 onEditAfterFailure = libraryViewModel::editAfterSaveFailure,
                                                 onReconfirmSave = libraryViewModel::reconfirmExpiredSave,
+                                                onOpenSaved = libraryViewModel::openDetail,
+                                                onMoveDuplicate = libraryViewModel::moveDuplicateSave,
+                                                onRemoveDuplicate = { requestId ->
+                                                    libraryViewModel.acknowledgeSavedReceipts(setOf(requestId))
+                                                },
                                             )
                                             HorizontalDivider()
                                         }
@@ -629,11 +659,14 @@ internal fun SaveFormContent(
     onRetrySave: () -> Unit,
     onEditAfterFailure: () -> Unit,
     onReconfirmSave: (String) -> Unit,
+    onOpenSaved: (String) -> Unit,
+    onMoveDuplicate: (DuplicateSave) -> Unit,
+    onRemoveDuplicate: (String) -> Unit,
 ) {
     val form = state.form
     val validationIssues = remember(form) { validateLibrarySaveForm(form) }
     var showOptionalDetails by rememberSaveable(form.initialUrl, form.sharedText) {
-        mutableStateOf(false)
+        mutableStateOf(form.title.isNotEmpty() || form.note.isNotEmpty())
     }
     val hasOptionalDetailsError = validationIssues.any {
         it.field == LibraryFormField.TITLE || it.field == LibraryFormField.NOTE
@@ -766,16 +799,24 @@ internal fun SaveFormContent(
             }
 
             is LibrarySaveStatus.Saved -> {
-                val resultMessage = if (saveStatus.result.duplicate) {
-                    "이미 저장된 링크예요."
+                val result = saveStatus.result
+                val unsavedText = state.duplicateSaves.lastOrNull { it.item.id == result.item.id }
+                if (unsavedText != null) {
+                    DuplicateSaveNotice(
+                        duplicate = unsavedText,
+                        onMove = { onMoveDuplicate(unsavedText) },
+                        onRemove = { onRemoveDuplicate(unsavedText.requestId) },
+                    )
                 } else {
-                    "저장했어요."
+                    StatusMessage(
+                        text = if (result.duplicate) "이미 저장된 링크예요." else "저장했어요.",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (result.duplicate) {
+                        WideOutlinedButton("기존 링크 열기", onClick = { onOpenSaved(result.item.id) })
+                    }
                 }
-                StatusMessage(
-                    text = resultMessage,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
             }
         }
 
@@ -789,6 +830,88 @@ internal fun SaveFormContent(
                 Text("저장")
             }
         }
+    }
+}
+
+@Composable
+private fun DeletionNotice(message: String, onClose: () -> Unit) {
+    Surface(
+        modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusMessage(
+                text = message,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 16.dp, top = 12.dp, bottom = 12.dp),
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+            )
+            IconButton(onClick = onClose, modifier = Modifier.testTag("deletion-notice-close")) {
+                Icon(Icons.Outlined.Close, contentDescription = "삭제 안내 닫기")
+            }
+        }
+    }
+}
+
+/** Shows text that a duplicate save could not add, until the user moves it or removes it. */
+@Composable
+internal fun DuplicateSaveNotice(
+    duplicate: DuplicateSave,
+    onMove: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    var confirmRemoval by rememberSaveable(duplicate.requestId) { mutableStateOf(false) }
+    NoticeBox(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        StatusMessage(
+            text = "이미 저장된 링크예요. 새로 쓴 내용은 아직 추가되지 않았어요.",
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            text = duplicate.item.displayTitle?.takeUnless(String::isBlank) ?: duplicate.item.url,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        listOfNotNull(
+            duplicate.newTitle?.let { "제목: $it" },
+            duplicate.newNote?.let { "메모: $it" },
+            duplicate.newSharedText?.let { "공유 글: $it" },
+        ).forEach { text ->
+            Text(
+                text = text,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        WideButton("기존 링크에 옮기기", onClick = onMove)
+        WideTextButton("새 내용 지우기", onClick = { confirmRemoval = true })
+    }
+    if (confirmRemoval) {
+        AlertDialog(
+            onDismissRequest = { confirmRemoval = false },
+            title = { Text("새로 쓴 내용을 지울까요?") },
+            text = { Text("기존 링크는 그대로 남아요. 지운 내용은 되돌릴 수 없어요.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRemoval = false
+                        onRemove()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) {
+                    Text("지우기")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoval = false }) { Text("유지") }
+            },
+        )
     }
 }
 
@@ -850,10 +973,8 @@ internal fun OutboxContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    entry.errorMessage?.takeUnless(String::isBlank)?.let { message ->
-                        if (entry.state == OutboxState.FAILED) {
-                            Text(message, color = MaterialTheme.colorScheme.error)
-                        }
+                    if (entry.state == OutboxState.FAILED) {
+                        Text(entry.failureMessage(), color = MaterialTheme.colorScheme.error)
                     }
                     if (onOpenItem != null && entry.method != "POST" &&
                         (entry.state == OutboxState.CONFLICT || entry.state == OutboxState.EXPIRED)
@@ -1341,7 +1462,7 @@ private fun DetailFailureContent(
 }
 
 @Composable
-private fun DiscardEditDialog(
+internal fun DiscardEditDialog(
     onDiscard: () -> Unit,
     onKeepEditing: () -> Unit,
 ) {

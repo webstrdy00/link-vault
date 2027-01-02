@@ -28,6 +28,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.linkvault.app.library.DuplicateSave
+import com.linkvault.app.library.DuplicateSaveNotice
 import com.linkvault.app.library.LibraryCategoryRef
 import com.linkvault.app.library.LibraryItemCard
 import com.linkvault.app.library.LibraryItemSummary
@@ -124,6 +126,48 @@ class LibraryPresentationTest {
         compose.onNodeWithText("변경 취소").performClick()
         compose.onNodeWithText("요청 취소").performClick()
         compose.runOnIdle { assertEquals(listOf("request-2"), discarded) }
+    }
+
+    @Test
+    fun rejectedRequestExplainsTheReasonInsteadOfTheStatusCode() {
+        val rejected = queued.take(1).map {
+            it.copy(
+                state = OutboxState.FAILED,
+                errorCode = "ITEM_LIMIT_REACHED",
+                errorMessage = "요청을 처리하지 못했어요. (HTTP 409)",
+            )
+        }
+        compose.setContent { Queue(rejected, isRootList = true, onDiscard = {}) }
+        compose.onNodeWithText("보관 가능한 링크 수를 모두 사용했어요.").assertIsDisplayed()
+        compose.onNodeWithText("요청을 처리하지 못했어요. (HTTP 409)").assertDoesNotExist()
+    }
+
+    @Test
+    fun duplicateSaveShowsUnsavedTextAndAsksBeforeRemovingIt() {
+        var moved = 0
+        var removed = 0
+        compose.setContent {
+            VaultTheme {
+                DuplicateSaveNotice(
+                    duplicate = DuplicateSave(
+                        requestId = "request-1",
+                        item = LibraryItemSummary("item-a", url = "https://example.com/a", displayTitle = "기존 제목"),
+                        newTitle = null,
+                        newNote = "새로 쓴 메모",
+                        newSharedText = null,
+                    ),
+                    onMove = { moved += 1 },
+                    onRemove = { removed += 1 },
+                )
+            }
+        }
+        compose.onNodeWithText("기존 제목").assertIsDisplayed()
+        compose.onNodeWithText("메모: 새로 쓴 메모").assertIsDisplayed()
+        compose.onNodeWithText("기존 링크에 옮기기").performClick()
+        compose.onNodeWithText("새 내용 지우기").performClick()
+        compose.runOnIdle { assertEquals(1 to 0, moved to removed) }
+        compose.onNodeWithText("지우기").performClick()
+        compose.runOnIdle { assertEquals(1 to 1, moved to removed) }
     }
 
     @Test

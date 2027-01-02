@@ -400,6 +400,9 @@ class LinkFirstSaveFormTest {
                             onRetrySave = {},
                             onEditAfterFailure = {},
                             onReconfirmSave = {},
+                            onOpenSaved = {},
+                            onMoveDuplicate = {},
+                            onRemoveDuplicate = {},
                         )
                     }
                 }

@@ -973,7 +973,7 @@ class MainActivity : ComponentActivity() {
 
             if (overLimit && targetUrl != null) {
                 Text(
-                    text = "링크만 저장하면 공유 글은 이 기기의 ‘이어쓰기’에 남아요.",
+                    text = "링크만 저장하면 공유 글은 ‘이어쓰기’에 최대 24시간 남아요. 그 전에 다른 글을 공유하면 바뀌어요.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
